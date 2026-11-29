@@ -137,7 +137,7 @@ Baseline: `main` at `7c42cfd` (clean), `ags version 3.1.0`, `node v26.13.0`,
 7. **`manifestRegister`'s output path is provisional**
    (`<templateDir>/<group>-<variant>.svg`) pending the assets slice's artifact
    naming rule; `template`/`output` are the only two knobs the pinned verb has.
-8. **Group data is the canonical mockup subset** (6 groups, 15 variants), not
+8. **Group data is the canonical mockup subset** (6 groups, 18 variants), not
    the live 106-template corpus: the workbench consumes the schema_major 2
    model that `dotfiles-assets` (slice 3) and the manifest producer (slice 6)
    have not published yet.
