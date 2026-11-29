@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.8.0 — 2026-11-29
+
+- Build the Icon Workbench (the `dotfiles-v3` REQ-149 slice 4b): the app window
+  is now the desktop mirror at true sizes - scene 1920x1080, a 48px transparent
+  bar with 28px icons over the live wallpaper, and the 340px dark-glass panel
+  with 44px rows and 20px icons. Ink comes from the surface contract
+  (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`) and is rendered,
+  never asked for.
+- Labeled zoom (fit / 1:1 / 2x inspection); slots are derived from the declared
+  app layout and identified by `(group, surface, state-key)`, so a new binding
+  is one layout row, not a registry entry.
+- The 300px slot popover: title, ink line (swatch + sentence, role secondary),
+  group-scoped inspection tiles (the live state ringed; clicking a tile never
+  re-points a state), the fixed read-only state map, the style axis with
+  name-only `+ style` creation (then one SVG per state, dashed placeholders for
+  unloaded states), the per-variant placeholder editor (`COLOR_*` role pins,
+  `OPACITY_*` numbers 0..1, live save-truth preview), guarded delete and the
+  import tile.
+- Import: reuse-or-create corpus search, drop/paste, real parsing (shapes,
+  literal colors, existing tokens), family-typed token proposal, ladder
+  detection (one template + `OPACITY_*`), name -> staged variant, and a
+  first-class new category (name + surface + serves -> one staged row).
+- The changes drawer: human sentences plus the exact `icons.yaml` diff,
+  Save -> write the authoring checkout -> `icme.saved` -> regenerate -> refresh,
+  Discard, and the promotion note (commit/tag/pin stay a manual git step).
+  Browsing never mutates the live desktop; staging is the only mutation.
+- The 8-fixture acceptance suite (`node tests/workbench-fixtures.mjs`) and the
+  engine unit suite (`node tests/workbench.mjs`) join `make test`.
+- The GJS executor writes placeholder pins through `itr mapping set` and
+  imported art through the template file + `itr mapping register`. Style,
+  category, style-art and delete rows are rejected before any write until the
+  schema_major 2 manifest writer lands (itr slices 2/3); staging survives.
+- The legacy three-pane editor assembly is no longer the window body. Its
+  modules stay as the shell library for the follow-up template-surgery slice.
+
 ## v0.7.0 — 2026-11-29
 
 - Mirror itr v0.3.2's family-typed placeholder substitution in

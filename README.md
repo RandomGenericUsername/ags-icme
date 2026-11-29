@@ -116,8 +116,65 @@ one JSON-encoded string naming the requested `genHash`, via
 `ags-platform/ports/appearance-refresh`. A wallpaper change never restarts the
 process.
 
-## Editing flow
+## The Icon Workbench screen
 
+The window body is the workbench (REQ-149, `dotfiles-v3` slice 4b): one screen,
+two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
+
+- **Canvas** - the desktop at true sizes: scene 1920x1080, a 48px transparent
+  bar with 28px icons over the live wallpaper, and the 340px dark-glass panel
+  with 44px rows and 20px icons. Ink is the surface contract's result
+  (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`). Inert chrome is
+  dimmed; only icon slots are interactive. Zoom is explicit: fit / 1:1 / 2x
+  inspection.
+- **Slots** - every icon call site is `(group, surface, state-key)`, derived
+  from the declared layout in `lib/workbench/layout.ts`; there is no per-slot
+  registry.
+- **Slot popover** (300px anchored) - title, ink line (swatch + sentence, role
+  name secondary), group-scoped variant tiles (inspection only: the live
+  state's variant is ringed and a tile click never re-points a state), the
+  fixed read-only state map, the style axis (`+ style` is name-only, then one
+  SVG per state; unloaded states show a dashed placeholder; there are no
+  parameter knobs), the per-variant placeholder editor (`COLOR_*` pins a
+  palette role, `OPACITY_*` takes 0..1, preview is the save-truth bytes),
+  guarded delete, and the import tile.
+- **Import** - reuse-or-create corpus search first (a hit means bind it in
+  code), then drop/paste SVG. Art is parsed for real (shapes, literal colors,
+  existing tokens), tokens are proposed family-typed, geometry-identical files
+  become one template plus `OPACITY_*` params (the volume ladder idiom), a name
+  stages the variant. A new category is name + surface + serves -> one staged
+  row.
+- **Changes drawer** - staged sentences plus the exact `icons.yaml` diff.
+  Save writes the authoring checkout, fires `icme.saved` and lets the runtime
+  regenerate; Discard reverts. Corpus promotion (commit + tag + pin bump)
+  stays a manual git step: the tool never writes a pin or a tag. Browsing
+  never mutates the live desktop.
+
+`lib/workbench/` is pure (node-testable): `layout.ts` (geometry + the declared
+call sites), `art.ts` (canonical schema_major 2 art, the fixed state map, the
+surface contract), `serialize.ts` (import normalisation/parsing), `import.ts`
+(the token/ladder proposal) and `engine.ts` (staging, popover models, save
+pipeline). `ui/workbench/` is the GTK view plus the GJS write executor.
+
+The executable acceptance contract is the eight-fixture suite adapted from the
+validated mockup:
+
+```sh
+node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
+                                    # import, save, byteidentity - 8/8
+node tests/workbench.mjs            # engine unit suite
+```
+
+Both run inside `make test`. The fixture file's header records the two honest
+adaptations: the mockup was a browser page (so `syntax` is module-load +
+ASCII-chrome audit and compile is `make typecheck`/`make bundle`), and GTK
+widget pixels are not measurable from node (so `paint` pins the true-size
+contract and every slot's save-truth bytes, while the GTK view renders them).
+
+## Legacy editing flow (shell library)
+
+The three-pane mapping/template editor is no longer the window body; its
+modules stay as the shell library for the follow-up template-surgery slice.
 Picks never write to disk. They accumulate in a pending set (keyed by group,
 variant-or-null, placeholder) with a live YAML diff sourced from
 `itr mapping set --dry-run --diff`. **Save mappings** applies each edit
@@ -205,12 +262,18 @@ lib/templates.ts            template edit model (pure)
 lib/diff.ts                 YAML diff rendering (pure)
 lib/substitute.ts           family-typed {{PLACEHOLDER}} substitution (pure)
 lib/targets.ts              pure installed/repo target paths (node-tested)
+lib/workbench/layout.ts     scene/chrome metrics + the declared app call sites
+lib/workbench/art.ts        canonical schema-v2 art, surfaces, fixed state map
+lib/workbench/serialize.ts  import SVG normalisation/parsing + signatures
+lib/workbench/import.ts     family-typed token proposal + ladder detection
+lib/workbench/engine.ts     staging, popover models, save pipeline (pure)
 lib/inputs.ts               target detection + input resolution (GJS)
 lib/itr.ts                  typed `itr mapping ...` CLI wrapper (GJS)
 lib/icme-saved.ts           pure `icme.saved` emit shape (generated binding)
 lib/icme-saved-gio.ts       hub `Emit` transport (GJS)
 lib/generated/contract.ts   VENDORED generated event contract (pinned)
-ui/                         EditorWindow + panels
+ui/                         EditorWindow + the workbench view
+ui/workbench/               canvas, slot popover, drawer, save executor
 tests/                      pure library suites, publisher smoke, drift,
                             manifest/handler/template conformance
 tickets/                    LIFECYCLE, INDEX, _template, this repo's tickets
