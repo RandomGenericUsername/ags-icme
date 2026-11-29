@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared fixtures pinning agreement between lib/substitute.ts and PlaceholderSubstitutionService. Cases with 'expected' must be produced byte-identically by both. Cases with 'unresolved: true' must render the TS marker in substitute.ts and raise python_error in the Python service.",
+  "_comment": "Shared fixtures pinning agreement between lib/substitute.ts and PlaceholderSubstitutionService. Cases with 'expected' must be produced byte-identically by both. Cases with 'unresolved: true' must render the TS marker in substitute.ts preview mode and raise python_error in the Python service's safe mode. 'unsafe_expected' (optional) is the itr --unsafe / TS unsafe-mode output; 'message' (optional) pins the safe-mode error text.",
   "unresolved_marker": "url(#icme-unresolved)",
   "cases": [
     {
@@ -63,6 +63,81 @@
       "unresolved": true,
       "python_error": "MissingMappingError",
       "expected": "<path fill=\"#1a1a2e\" stroke=\"url(#icme-unresolved)\"/>"
+    },
+    {
+      "name": "unquoted OPACITY numeric scalar (0.50) normalizes to the text form 0.5",
+      "svg": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>",
+      "mappings": { "OPACITY_BAR_1": "0.5" },
+      "scheme": {},
+      "expected": "<path fill-opacity=\"0.5\"/>",
+      "unsafe_expected": "<path fill-opacity=\"0.5\"/>"
+    },
+    {
+      "name": "quoted OPACITY scalar ('0.50') keeps its authored spelling",
+      "svg": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>",
+      "mappings": { "OPACITY_BAR_1": "0.50" },
+      "scheme": {},
+      "expected": "<path fill-opacity=\"0.50\"/>",
+      "unsafe_expected": "<path fill-opacity=\"0.50\"/>"
+    },
+    {
+      "name": "OPACITY numeric never consults the scheme",
+      "svg": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>",
+      "mappings": { "OPACITY_BAR_1": "0.5" },
+      "scheme": { "0.5": "#123456" },
+      "expected": "<path fill-opacity=\"0.5\"/>"
+    },
+    {
+      "name": "out-of-range OPACITY fails safe and stays verbatim unsafe",
+      "svg": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>",
+      "mappings": { "OPACITY_BAR_1": "1.5" },
+      "scheme": {},
+      "unresolved": true,
+      "python_error": "InvalidOpacityValueError",
+      "message": "Mapping for 'OPACITY_BAR_1' must be a numeric literal in [0, 1], got '1.5'",
+      "expected": "<path fill-opacity=\"url(#icme-unresolved)\"/>",
+      "unsafe_expected": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>"
+    },
+    {
+      "name": "non-numeric OPACITY fails safe and stays verbatim unsafe",
+      "svg": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>",
+      "mappings": { "OPACITY_BAR_1": "half" },
+      "scheme": {},
+      "unresolved": true,
+      "python_error": "InvalidOpacityValueError",
+      "message": "Mapping for 'OPACITY_BAR_1' must be a numeric literal in [0, 1], got 'half'",
+      "expected": "<path fill-opacity=\"url(#icme-unresolved)\"/>",
+      "unsafe_expected": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>"
+    },
+    {
+      "name": "hex literal is not an opacity value",
+      "svg": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>",
+      "mappings": { "OPACITY_BAR_1": "#ff0066" },
+      "scheme": {},
+      "unresolved": true,
+      "python_error": "InvalidOpacityValueError",
+      "message": "Mapping for 'OPACITY_BAR_1' must be a numeric literal in [0, 1], got '#ff0066'",
+      "expected": "<path fill-opacity=\"url(#icme-unresolved)\"/>",
+      "unsafe_expected": "<path fill-opacity=\"{{OPACITY_BAR_1}}\"/>"
+    },
+    {
+      "name": "COLOR_* still rejects an opacity number",
+      "svg": "<path fill=\"{{COLOR_ACCENT}}\"/>",
+      "mappings": { "COLOR_ACCENT": "0.5" },
+      "scheme": { "foreground": "#e0e0e0" },
+      "unresolved": true,
+      "python_error": "ColorSchemeKeyNotFoundError",
+      "message": "color_mappings entry for 'COLOR_ACCENT' references color scheme key '0.5' which does not exist",
+      "expected": "<path fill=\"url(#icme-unresolved)\"/>",
+      "unsafe_expected": "<path fill=\"{{COLOR_ACCENT}}\"/>"
+    },
+    {
+      "name": "mixed COLOR_* and OPACITY_* families resolve together",
+      "svg": "<g fill=\"{{COLOR_ACCENT}}\" fill-opacity=\"{{OPACITY_BAR_1}}\"><path stroke=\"{{SOLID}}\"/></g>",
+      "mappings": { "COLOR_ACCENT": "foreground", "OPACITY_BAR_1": "0.25", "SOLID": "#ff0066" },
+      "scheme": { "foreground": "#e0e0e0" },
+      "expected": "<g fill=\"#e0e0e0\" fill-opacity=\"0.25\"><path stroke=\"#ff0066\"/></g>",
+      "unsafe_expected": "<g fill=\"#e0e0e0\" fill-opacity=\"0.25\"><path stroke=\"#ff0066\"/></g>"
     }
   ]
 }

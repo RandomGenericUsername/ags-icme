@@ -22,7 +22,8 @@ ags list`, and requires `manifest.configDir == the deployed link basename`.
 must stay `live` and preserve pending work across palette refresh.
 
 The canonical specification lives in
-`dotfiles-v3/openspec/changes/add-icon-color-mapping-editor/`;
+`dotfiles-v3/openspec/changes/add-icon-color-mapping-editor/`; the family-typed
+token contract is `dotfiles-v3/openspec/changes/add-icon-workbench/` §6;
 `tests/fixtures/substitution.json` is the preview-fidelity contract.
 
 ## Thin platform consumer
@@ -129,6 +130,39 @@ Scopes: *Whole group* writes `<group>.color_mappings` (default),
 *This variant only* adds a `variants[].color_mappings` override, *All icons*
 retargets `defaults.yaml` and names the groups shadowing the placeholder.
 
+## Token families (preview substitution)
+
+`lib/substitute.ts` is the display-only mirror of itr v0.3.2's
+`PlaceholderSubstitutionService`. The family comes from the placeholder name
+(schema_major 2):
+
+| Placeholder | Family | Mapping value | Rendered |
+| --- | --- | --- | --- |
+| `{{COLOR_ACCENT}}` | color | palette role (or `#rrggbb`) | the role's hex |
+| `{{OPACITY_BAR_1}}` | opacity | numeric literal `0..1` | the literal, verbatim |
+| `{{FG}}` | other | role or `#rrggbb` | the v1 behaviour |
+
+An `OPACITY_*` value must match itr's grammar
+(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$`) and stay within `0..1`;
+the authored spelling is emitted unchanged (`0.50` stays `0.50`). An unquoted
+YAML numeric scalar is normalized to its text form by itr's config loader
+(`0.50` arrives as `0.5`). A valid opacity never consults the palette.
+
+`substitute(svg, mappings, palette, mode)` has three modes:
+
+- `preview` (default, the UI): an unresolvable or invalid placeholder renders
+  `url(#icme-unresolved)`; the preview never raises.
+- `safe` (itr's default): missing mapping, missing scheme key and invalid
+  opacity raise `MissingMappingError`, `ColorSchemeKeyNotFoundError` and
+  `InvalidOpacityValueError` with itr's exact messages.
+- `unsafe` (itr's `--unsafe`): every unresolvable or invalid token is left
+  verbatim, so an out-of-range opacity is never emitted.
+
+`tests/fixtures/substitution.json` pins both implementations
+(`make test` runs `tests/contract.mjs` against it); the Python agreement test
+lives in itr's `tests/unit/domain/test_substitution_agreement.py`. Any
+substitution change lands in both repos plus the fixture.
+
 ## Local development
 
 The program tuple is `ags-platform` `v1.2.0` (Generations v3 Appearance
@@ -169,7 +203,7 @@ lib/model.ts                pure selection/pending model (node-tested)
 lib/svg.ts                  template parsing + preview painting (pure)
 lib/templates.ts            template edit model (pure)
 lib/diff.ts                 YAML diff rendering (pure)
-lib/substitute.ts           display-only {{PLACEHOLDER}} substitution (pure)
+lib/substitute.ts           family-typed {{PLACEHOLDER}} substitution (pure)
 lib/targets.ts              pure installed/repo target paths (node-tested)
 lib/inputs.ts               target detection + input resolution (GJS)
 lib/itr.ts                  typed `itr mapping ...` CLI wrapper (GJS)
@@ -203,5 +237,11 @@ those repos; it proves only the app-side contract.
 ## Known divergence
 
 Python `\w` matches Unicode word characters while the TypeScript `/\w/` is
-ASCII-only. Placeholder names are `COLOR_*` ASCII by vocabulary convention, so
-the substitution contract holds for all real inputs.
+ASCII-only. Placeholder names are `COLOR_*`/`OPACITY_*` ASCII by vocabulary
+convention, so the substitution contract holds for all real inputs.
+
+The preview mode renders the unresolved marker where itr's safe mode raises
+(and where itr's unsafe mode leaves the token verbatim). That display-only
+difference is pinned by the fixture's `expected` / `python_error` /
+`unsafe_expected` fields; `safe` and `unsafe` mode reproduce itr byte for byte.
+
