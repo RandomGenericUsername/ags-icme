@@ -56,11 +56,24 @@ export interface ImportedArt {
   env: Record<string, string>;
 }
 
-type StyleArtStore = Record<string, Record<string, ImportedArt>>;
+type StyleArtStore = Record<string, Record<string, Record<string, ImportedArt>>>;
+type ImportStore = Record<string, Record<string, ImportedArt>>;
 type PinStore = Record<string, Record<string, Record<string, string>>>;
+
+/**
+ * One typed write the executor must perform. Rows are `icons.yaml` edits the
+ * pinned itr CLI cannot express yet (style / category / style-art); the GJS
+ * writer rejects them instead of guessing YAML.
+ */
+export type WriteInstruction =
+  | { kind: "pin"; group: string; variant: string; token: string; value: string }
+  | { kind: "template"; group: string; variant: string; style?: string; svg: string }
+  | { kind: "register"; group: string; variant: string; templateRel: string; outputRel: string }
+  | { kind: "row"; group: string; yaml: string };
 
 export interface SavePlan {
   ops: StagedOp[];
+  writes: WriteInstruction[];
 }
 
 /** The write seam: GJS implementation in `save-gio.ts`; tests inject a fake. */
@@ -248,6 +261,7 @@ export interface PopoverModel {
   tokens?: {
     group: string;
     variant: string;
+    style: string;
     fields: TokenField[];
     preview: string;
     note: string;
@@ -301,7 +315,7 @@ export class Workbench {
   readonly slots: readonly Slot[];
   groups: Record<string, GroupDef>;
 
-  private imported: StyleArtStore = {};
+  private imported: ImportStore = {};
   private newGroups: Record<string, { surface: Surface; serves: Surface[] }> = {};
   private stagedStyles: Record<string, Record<string, true>> = {};
   private stagedStyleArt: StyleArtStore = {};
@@ -609,6 +623,7 @@ export class Workbench {
       model.tokens = {
         group: target.group,
         variant: target.variant,
+        style: target.style,
         fields: this.tokenFields(target.group, target.variant, target.surface, target.style),
         preview: this.render(target.group, target.variant, target.surface, target.style),
         note: TOKEN_NOTE,
@@ -1037,7 +1052,7 @@ export class Workbench {
    * cleared only after the write succeeds.
    */
   async save(writer?: SaveWriter): Promise<SaveResult> {
-    const plan: SavePlan = { ops: this.ops() };
+    const plan: SavePlan = { ops: this.ops(), writes: this.writeInstructions() };
     this.pipeline = [];
     this.busy = true;
     this.onBusy?.(true);
@@ -1055,6 +1070,48 @@ export class Workbench {
       this.busy = false;
       this.onBusy?.(false);
     }
+  }
+
+  private writeInstructions(): WriteInstruction[] {
+    const writes: WriteInstruction[] = [];
+    for (const [groupName, variants] of Object.entries(this.stagedTokens)) {
+      for (const [variant, pins] of Object.entries(variants)) {
+        for (const [token, value] of Object.entries(pins)) {
+          if (value !== "") writes.push({ kind: "pin", group: groupName, variant, token, value });
+        }
+      }
+    }
+    for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
+      for (const [style, art] of Object.entries(styles)) {
+        for (const [variant, loaded] of Object.entries(art)) {
+          writes.push({ kind: "template", group: groupName, variant, style, svg: loaded.tpl });
+        }
+      }
+    }
+    for (const [groupName, variants] of Object.entries(this.imported)) {
+      for (const [variant, art] of Object.entries(variants)) {
+        writes.push({ kind: "template", group: groupName, variant, svg: art.tpl });
+        writes.push({
+          kind: "register",
+          group: groupName,
+          variant,
+          templateRel: `${groupName}/${variant}.svg`,
+          outputRel: `${groupName}-${variant}.svg`,
+        });
+      }
+    }
+    for (const op of this.stagedOps) {
+      if (
+        op.kind === "style" ||
+        op.kind === "newGroup" ||
+        op.kind === "newStyle" ||
+        op.kind === "delete" ||
+        op.kind === "styleArt"
+      ) {
+        writes.push({ kind: "row", group: op.group, yaml: op.yaml });
+      }
+    }
+    return writes;
   }
 
   /** Promote staged rows to the model's saved state (post-write). */

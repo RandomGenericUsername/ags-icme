@@ -574,3 +574,155 @@ window#icon-color-mapping-editor-window {
      scroll container, kept transparent. */
   background-color: transparent;
 }
+
+/* ==========================================================================
+ * Icon Workbench (REQ-149): the desktop mirror, its two overlays and footer.
+ * Every colour is a palette.v1 role; the only literals are the black shading
+ * alpha() calls the rest of the sheet already uses.
+ * ========================================================================== */
+
+.wb-root { background-color: alpha(#000000, 0.92); }
+.wb-stage { background-color: alpha(#000000, 1); }
+
+/* the live wallpaper band; the gradient is the fallback when no artifact */
+.wb-wallpaper {
+  background-image: linear-gradient(to bottom, @primary 0 96px, @surface 96px);
+  background-size: cover;
+  background-position: center;
+}
+
+/* bar: 48px, transparent over the band; ink is baked into the glyphs */
+.wb-bar { background-color: transparent; }
+.wb-bar-text, .wb-clock { color: @on_backdrop; font-size: 12px; font-weight: 600; }
+
+.wb-spot {
+  min-width: 40px;
+  min-height: 38px;
+  padding: 0 6px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  box-shadow: none;
+}
+.wb-spot:hover { background-color: alpha(@on_backdrop, 0.18); border-color: alpha(@on_backdrop, 0.35); }
+.wb-staged { outline: 2px solid @tertiary; outline-offset: 2px; }
+
+/* dark-glass panel: 340px wide, 44px rows, 20px icons */
+.wb-panel {
+  background-color: alpha(@surface, 0.94);
+  border: 1px solid alpha(@on_surface, 0.09);
+  border-radius: 16px;
+  padding: 10px;
+}
+.wb-panel-title { color: @on_surface_variant; font-size: 10px; letter-spacing: 0.12em; padding: 6px 8px; }
+.wb-prow {
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  box-shadow: none;
+}
+.wb-prow:hover { background-color: alpha(@on_surface, 0.05); }
+.wb-prow-glyph { min-width: 20px; }
+.wb-prow-title { color: @on_surface; font-size: 13px; font-weight: 600; }
+.wb-prow-sub { color: @on_surface_variant; font-size: 11px; }
+
+/* footer: one line */
+.wb-foot {
+  min-height: 44px;
+  padding: 0 16px;
+  background-color: alpha(#000000, 0.9);
+  border-top: 1px solid alpha(@on_surface, 0.09);
+}
+.wb-brand { color: @on_surface; font-weight: 700; }
+.wb-meta { color: @on_surface_variant; font-size: 10.5px; }
+.wb-chg { color: @on_surface_variant; font-size: 12px; }
+.wb-link { background: none; box-shadow: none; border: none; color: @on_surface_variant; text-decoration: underline; font-size: 12px; }
+.wb-link:hover { color: @on_surface; }
+.wb-zseg { border: 1px solid alpha(@on_surface, 0.09); border-radius: 8px; }
+.wb-zbtn { background-color: transparent; box-shadow: none; border: none; color: @on_surface_variant; font-size: 11px; padding: 4px 10px; }
+.wb-zbtn.wb-sel { color: @primary; background-color: alpha(@primary, 0.12); }
+.wb-ghost { background-color: transparent; border: 1px solid alpha(@on_surface, 0.09); border-radius: 8px; color: @on_surface_variant; font-size: 11.5px; padding: 4px 11px; }
+.wb-ghost:hover { color: @on_surface; }
+.wb-savebtn { background-color: @primary; color: @on_primary; border: none; border-radius: 8px; padding: 5px 13px; font-weight: 700; }
+.wb-savebtn:disabled, .wb-ghost:disabled { opacity: 0.4; }
+
+/* changes drawer */
+.wb-drawer {
+  padding: 14px 18px;
+  background-color: alpha(#000000, 0.96);
+  border-top: 1px solid alpha(@on_surface, 0.09);
+}
+.wb-drawer-title { color: @on_surface_variant; font-size: 10px; letter-spacing: 0.12em; }
+.wb-drawer-cols { margin-top: 9px; }
+.wb-sent { color: @tertiary; font-size: 12px; }
+.wb-diff { font-family: monospace; font-size: 11px; color: @on_surface; }
+.wb-status { color: @tertiary; font-size: 12px; margin-top: 10px; }
+.wb-promo { color: @on_surface_variant; font-size: 10.5px; margin-top: 10px; }
+.wb-notice { color: @error; font-size: 11.5px; padding: 4px 16px; }
+.wb-toastlabel {
+  background-color: alpha(@surface, 0.97);
+  border: 1px solid @primary;
+  border-radius: 11px;
+  padding: 10px 16px;
+  color: @on_surface;
+  font-size: 12px;
+}
+
+/* overlay A: the slot popover (300px) */
+.wb-popover { background-color: transparent; }
+.wb-pop {
+  background-color: alpha(@surface, 0.97);
+  border: 1px solid alpha(@on_surface, 0.16);
+  border-radius: 14px;
+}
+.wb-po-head { padding: 13px 14px 9px; border-bottom: 1px solid alpha(@on_surface, 0.09); }
+.wb-po-title { color: @on_surface; font-size: 14px; font-weight: 700; }
+.wb-po-live { color: @on_surface_variant; font-size: 11px; }
+.wb-iconbtn { background: none; border: none; box-shadow: none; min-width: 22px; min-height: 22px; padding: 0; border-radius: 7px; color: @on_surface_variant; }
+.wb-iconbtn:hover { background-color: alpha(@on_surface, 0.08); }
+.wb-danger:hover { color: @error; }
+.wb-inkline { padding: 9px 14px; border-bottom: 1px solid alpha(@on_surface, 0.09); }
+.wb-ink-sentence { color: @on_surface_variant; font-size: 11px; }
+.wb-ink-role { color: @on_surface_variant; font-family: monospace; font-size: 10.5px; }
+.wb-po-body { padding: 11px 14px 14px; }
+.wb-sec { color: @on_surface_variant; font-size: 10px; letter-spacing: 0.12em; margin: 12px 0 7px; }
+.wb-axis { }
+.wb-axisbtn { background-color: transparent; border: 1px solid alpha(@on_surface, 0.09); border-radius: 8px; color: @on_surface_variant; font-size: 12px; padding: 5px 11px; }
+.wb-axisbtn.wb-sel { border-color: @primary; color: @primary; background-color: alpha(@primary, 0.08); }
+.wb-axisbtn.wb-staged-new { border-color: @tertiary; color: @tertiary; }
+.wb-dashed { border-style: dashed; }
+.wb-note { color: @on_surface_variant; font-size: 10.5px; margin-top: 9px; }
+.wb-vgrid { margin-top: 2px; }
+.wb-tile { border-radius: 11px; background-color: alpha(@on_surface, 0.045); border: 1px solid alpha(@on_surface, 0.09); padding: 5px; }
+.wb-tile.wb-sel { border-color: @primary; background-color: alpha(@primary, 0.1); }
+.wb-tile.wb-staged-new { border-color: @tertiary; }
+.wb-tile-tools { min-height: 16px; }
+.wb-tile-art { border-radius: 7px; }
+.wb-tile-cap { color: @on_surface; font-size: 10.5px; }
+.wb-band-wallpaper { background-color: alpha(@primary, 0.55); }
+.wb-band-glass { background-color: alpha(#000000, 0.25); }
+.wb-add { border-style: dashed; background-color: transparent; box-shadow: none; color: @on_surface_variant; }
+.wb-add:hover { border-color: @primary; color: @on_surface; }
+.wb-map { border: 1px solid alpha(@on_surface, 0.09); border-radius: 10px; }
+.wb-maprow { padding: 4px 10px; border-bottom: 1px solid alpha(@on_surface, 0.09); }
+.wb-map-key { color: @on_surface_variant; font-family: monospace; font-size: 10.5px; }
+.wb-map-value { color: @on_surface; font-size: 11.5px; }
+.wb-field-label { color: @on_surface_variant; font-size: 11px; margin: 10px 0 4px; }
+.wb-input, .wb-pop entry, .wb-pop text, .wb-pop dropdown { background-color: alpha(@on_surface, 0.05); border: 1px solid alpha(@on_surface, 0.09); border-radius: 9px; color: @on_surface; }
+.wb-drop { border: 1.5px dashed alpha(@on_surface_variant, 0.5); border-radius: 10px; padding: 18px 12px; color: @on_surface_variant; font-size: 12px; background: none; box-shadow: none; }
+.wb-drop:hover { border-color: @primary; color: @on_surface; }
+.wb-paste { background-color: alpha(@on_surface, 0.04); border-radius: 9px; }
+.wb-shapes { font-family: monospace; font-size: 11px; background-color: alpha(@on_surface, 0.04); border-radius: 9px; padding: 9px 11px; color: @on_surface_variant; }
+.wb-tokrow { font-family: monospace; font-size: 11px; }
+.wb-tok-name { color: @primary; }
+.wb-fbtn { background-color: @primary; color: @on_primary; border: none; border-radius: 9px; padding: 7px 13px; font-weight: 700; margin-top: 11px; }
+.wb-fbtn.wb-ghost { background-color: transparent; color: @on_surface_variant; border: 1px solid alpha(@on_surface, 0.09); font-weight: 400; }
+.wb-laddbtn { background-color: transparent; border: 1px solid alpha(@on_surface, 0.09); border-radius: 8px; color: @on_surface_variant; font-size: 11px; padding: 4px 10px; }
+.wb-laddbtn:checked { border-color: @tertiary; color: @tertiary; }
+.wb-reslist { border: 1px solid alpha(@on_surface, 0.09); border-radius: 10px; }
+.wb-resrow { background: none; border: none; box-shadow: none; border-radius: 0; color: @on_surface; font-size: 12px; padding: 8px 10px; }
+.wb-resrow:hover { background-color: alpha(@on_surface, 0.06); }
+.wb-res-empty { color: @tertiary; font-size: 12px; padding: 8px 10px; }
+.wb-hint { color: @on_surface_variant; font-size: 10.5px; padding: 8px 10px; }

@@ -43,6 +43,7 @@ import { DiffPane } from "./DiffPane";
 import { GroupTree } from "./GroupTree";
 import { InputsPanel } from "./InputsPanel";
 import { Preview } from "./Preview";
+import { WorkbenchView } from "./workbench/Workbench";
 import { ScopeSwitch } from "./ScopeSwitch";
 import { SelectionPanel, type CurrentToken } from "./SelectionPanel";
 import { TokenPicker } from "./TokenPicker";
@@ -444,172 +445,21 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
     }
   });
 
-  const left = new Gtk.Box({
-    orientation: Gtk.Orientation.VERTICAL,
-    css_classes: ["icme-left"],
-  });
-  left.append(
-    InputsPanel({
-      inputs,
-      target,
-      targets,
-      // Every pending kind locks the target picker: switching targets runs
-      // load(), which discards all staging.
-      pendingCount: totalPending,
-      onChangeTarget: (next) => {
-        setTarget(next);
-        load(resolveInputs(next, targets));
-      },
-    }),
-  );
-  left.append(status);
-  const treeScroll = new Gtk.ScrolledWindow({
-    hscrollbar_policy: Gtk.PolicyType.NEVER,
-    vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-    hexpand: true,
-    vexpand: true,
-  });
-  treeScroll.set_child(
-    GroupTree({
-      show,
-      groupName,
-      activeVariant,
-      onSelectGroup: (group) => {
-        setGroupName(group);
-        const first = show()?.groups.find((g) => g.group === group)?.variants[0];
-        if (first) setActiveVariant(first.variant);
-        setSelection(null);
-      },
-      onSelectVariant: (variant) => {
-        setActiveVariant(variant);
-        setSelection(null);
-      },
-    }),
-  );
-  left.append(treeScroll);
 
-  const right = new Gtk.Box({
-    orientation: Gtk.Orientation.VERTICAL,
-    css_classes: ["icme-right"],
+  // One screen, two overlays, one footer: the workbench IS the window body.
+  // The legacy per-panel assembly above is retired with it; its modules stay
+  // as the shell library for the follow-up template-surgery slice.
+  const workbenchRoot = WorkbenchView({
+    palette,
+    inputs,
+    notice: () => loadError() ?? (show() ? null : "Loading mappings..."),
+    onBusy: (busy: boolean) => setSaving(busy),
+    onSaved: () => {
+      // The runtime regenerates on icme.saved; the editor reloads the show so
+      // the next open reads the written checkout.
+      void refreshShow();
+    },
   });
-  const rightScroll = new Gtk.ScrolledWindow({
-    hscrollbar_policy: Gtk.PolicyType.NEVER,
-    vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-    hexpand: true,
-    vexpand: true,
-  });
-  const rightInner = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
-  rightInner.append(
-    SelectionPanel({
-      show,
-      palette,
-      groupName,
-      activeVariant,
-      selection,
-      currentToken,
-      templatePending,
-      newPlaceholders,
-      inspectorMode,
-      onSetInspectorMode: (mode) => setInspectorMode(mode),
-      onSelectShapeId: selectShapeId,
-      onStageTemplate: stageTemplate,
-      onStageNewPlaceholder: stageNewPlaceholder,
-    }),
-  );
-  // Color-mapping widgets are only meaningful when inspecting a templated
-  // shape — hide them while the user is in placeholder-assignment mode.
-  const mappingWidgets = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
-  mappingWidgets.append(
-    ScopeSwitch({
-      scope,
-      show,
-      groupName,
-      activeVariant,
-      selection,
-      onScope: (next) => setScope(next),
-    }),
-  );
-  mappingWidgets.append(
-    TokenPicker({
-      palette,
-      placeholder: () => selection()?.placeholder ?? null,
-      currentToken: () => currentToken()?.token ?? null,
-      onPick: pick,
-    }),
-  );
-  createEffect(() => {
-    mappingWidgets.set_visible(inspectorMode() === "mapping");
-  });
-  rightInner.append(mappingWidgets);
-  rightScroll.set_child(rightInner);
-  right.append(rightScroll);
-
-  const saveErrorLabel = new Gtk.Label({
-    css_classes: ["save-error"],
-    xalign: 0,
-    wrap: true,
-  });
-  const reloadButton = new Gtk.Button({ label: "Reload", css_classes: ["toggle"] });
-  reloadButton.connect("clicked", () => load(inputs()));
-  const saveButton = new Gtk.Button({
-    label: "Save changes",
-    css_classes: ["btn", "primary"],
-    hexpand: true,
-  });
-  saveButton.connect("clicked", () => void save());
-  const revertButton = new Gtk.Button({ label: "Revert", css_classes: ["btn"] });
-  revertButton.connect("clicked", () => {
-    setPending(new Map());
-    setVocabPending(new Map());
-    setTemplatePending(new Map());
-    setNewPlaceholders(new Map());
-    setManifestPendings([]);
-    templateMtimes.clear();
-    setSaveError(null);
-  });
-  const footerButtons = new Gtk.Box({
-    orientation: Gtk.Orientation.HORIZONTAL,
-    spacing: 8,
-    css_classes: ["footer"],
-  });
-  footerButtons.append(revertButton);
-  footerButtons.append(saveButton);
-  const footer = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
-  footer.append(saveErrorLabel);
-  footer.append(reloadButton);
-  footer.append(footerButtons);
-  right.append(footer);
-
-  createEffect(() => {
-    const hasPending = totalPending() > 0;
-    const busy = saving();
-    saveButton.set_sensitive(hasPending && !busy);
-    revertButton.set_sensitive(hasPending && !busy);
-    saveButton.set_label(busy ? "Saving…" : "Save changes");
-    const error = saveError();
-    saveErrorLabel.set_label(error ?? "");
-    saveErrorLabel.set_visible(error !== null);
-    reloadButton.set_visible(stale());
-  });
-
-  const center = new Gtk.Box({
-    orientation: Gtk.Orientation.VERTICAL,
-    css_classes: ["icme-center"],
-    hexpand: true,
-    vexpand: true,
-  });
-
-  // Unified 3-column layout — no top-level tab bar.
-  const unifiedRoot = new Gtk.Box({
-    orientation: Gtk.Orientation.HORIZONTAL,
-    spacing: 0,
-    css_classes: ["icme-root"],
-    hexpand: true,
-    vexpand: true,
-  });
-  unifiedRoot.append(left);
-  unifiedRoot.append(center);
-  unifiedRoot.append(right);
 
   return (
     <window
@@ -649,41 +499,9 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
             // A failed palette read must never break the window show.
           }
         });
-        center.append(
-          Preview({
-            show,
-            palette,
-            groupName,
-            activeVariant,
-            pending,
-            vocabPending,
-            selection,
-            showGroup,
-            barBackground,
-            onSelectVariant: (variant: string) => {
-              setActiveVariant(variant);
-              setSelection(null);
-            },
-            onSelectShape: (next: ShapeSelection | null) => setSelection(next),
-            onToggleGroup: () => setShowGroup(!showGroup()),
-            onToggleBackdrop: () => setBarBackground(!barBackground()),
-            onClose: () => self.close(),
-            diffContent: DiffPane({
-              show,
-              groupName,
-              activeVariant,
-              pending,
-              vocabPending,
-              inputs,
-              templatePending,
-              newPlaceholders,
-              manifestPendings,
-            }),
-          }),
-        );
       }}
     >
-      {unifiedRoot}
+      {workbenchRoot}
     </window>
   );
 }

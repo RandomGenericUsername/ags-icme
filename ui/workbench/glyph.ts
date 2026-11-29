@@ -1,0 +1,67 @@
+// Icon rasterisation for the workbench chrome. Every glyph on the canvas is an
+// SVG string from the engine, rendered through librsvg: no font-fallback
+// Unicode iconography anywhere (chrome spec).
+
+import { Gdk, Gtk } from "ags/gtk4";
+import GdkPixbuf from "gi://GdkPixbuf?version=2.0";
+import Rsvg from "gi://Rsvg?version=2.0";
+
+const cache = new Map<string, Gdk.Texture>();
+
+/** Rasterise one SVG string; the same bytes always give the same texture. */
+export function textureForSvg(svg: string): Gdk.Texture {
+  const cached = cache.get(svg);
+  if (cached) return cached;
+  const handle = Rsvg.Handle.new_from_data(new TextEncoder().encode(svg));
+  const pixbuf = handle.get_pixbuf();
+  if (pixbuf === null) throw new Error("librsvg refused a workbench glyph");
+  const texture = Gdk.Texture.new_for_pixbuf(pixbuf);
+  if (cache.size > 512) cache.clear();
+  cache.set(svg, texture);
+  return texture;
+}
+
+/** A true-size icon picture (28px in the bar, 20px in the panel). */
+export function iconPicture(svg: string, size: number): Gtk.Picture {
+  return new Gtk.Picture({
+    paintable: textureForSvg(svg),
+    content_fit: Gtk.ContentFit.CONTAIN,
+    width_request: size,
+    height_request: size,
+    can_shrink: true,
+  });
+}
+
+/** A small chrome glyph (close, sliders, chevron, swatch). */
+export function glyphPicture(svg: string, width: number, height: number): Gtk.Picture {
+  return new Gtk.Picture({
+    paintable: textureForSvg(svg),
+    content_fit: Gtk.ContentFit.CONTAIN,
+    width_request: width,
+    height_request: height,
+    can_shrink: true,
+  });
+}
+
+export const GLYPHS = {
+  close: (color = "currentColor"): string =>
+    `<svg viewBox="0 0 11 11" xmlns="http://www.w3.org/2000/svg">` +
+    `<path d="M2 2l7 7M9 2l-7 7" stroke="${color}" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  sliders: (color = "currentColor"): string =>
+    `<svg viewBox="0 0 11 11" xmlns="http://www.w3.org/2000/svg">` +
+    `<path d="M1.5 2.8h8M1.5 5.5h8M1.5 8.2h8" stroke="${color}" stroke-width="1.2"/>` +
+    `<circle cx="3.6" cy="2.8" r="1.5" fill="${color}"/>` +
+    `<circle cx="7.4" cy="5.5" r="1.5" fill="${color}"/>` +
+    `<circle cx="2.8" cy="8.2" r="1.5" fill="${color}"/></svg>`,
+  plus: (color = "currentColor"): string =>
+    `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">` +
+    `<path d="M12 5v14M5 12h14" stroke="${color}" stroke-width="2" stroke-linecap="round"/></svg>`,
+  chevron: (color = "#6d7480"): string =>
+    `<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg">` +
+    `<path d="M3 1l4 4-4 4" fill="none" stroke="${color}" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  /** Ink swatch: the surface band with the computed ink dot inside it. */
+  swatch: (band: string, ink: string): string =>
+    `<svg viewBox="0 0 18 14" xmlns="http://www.w3.org/2000/svg">` +
+    `<rect x="0.5" y="0.5" width="17" height="13" rx="3.5" fill="${band}" stroke="rgba(255,255,255,0.25)"/>` +
+    `<rect x="7" y="4" width="4" height="6" rx="1" fill="${ink}"/></svg>`,
+};
