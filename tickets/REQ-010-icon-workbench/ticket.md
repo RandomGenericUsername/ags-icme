@@ -78,9 +78,9 @@ the tool, and the legacy per-file editor panels (retained as the shell library).
 | `tests/workbench.mjs` | 1-160 | engine unit suite (layout, parse, merge order, staging, save guard) |
 | `tests/workbench-fixtures.mjs` | 1-340 | the 8-fixture acceptance suite, adapted to the engine |
 | `Makefile` | 24 | `workbench workbench-fixtures` in `TEST_SUITES` |
-| `README.md` | 119-190, 196-224 | workbench screen + fixture contract + layout |
-| `CHANGELOG.md` | 3-40 | v0.8.0 notes |
-| `tickets/REQ-010-icon-workbench/ticket.md` | 1-210 | this ticket |
+| `README.md` | 119-173, 265-277 | workbench screen, fixture contract, repo layout |
+| `CHANGELOG.md` | 3-41 | v0.8.0 notes |
+| `tickets/REQ-010-icon-workbench/ticket.md` | 1-163 | this ticket |
 
 ## Evidence
 
