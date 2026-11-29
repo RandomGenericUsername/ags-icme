@@ -157,7 +157,8 @@ Baseline: `main` at `7c42cfd` (clean), `ags version 3.1.0`, `node v26.13.0`,
 
 Commits on `ticket/REQ-010-icon-workbench`: `d7fcdb2` (ticket + index),
 `436d604` (engine + the two suites), `3d82ce5` (the workbench screen + save
-wiring), plus the docs/release commit. Annotated tag `v0.8.0`; merged to
-`main` after `make gates` exit 0. Consumer pin the parent session needs:
+wiring), `fa350b4` (README, v0.8.0 changelog, ticket evidence), `22e9029`
+(ticket line-range correction). Annotated tag `v0.8.0` on `22e9029`; fast-forward
+merged to `main` after `make gates` exit 0. Consumer pin the parent session needs:
 `dotfiles-v3/dotfiles/provisioning/apps.yaml` icme `tag: v0.7.0` -> `v0.8.0`
 (repo `https://github.com/RandomGenericUsername/ags-icme.git`).
