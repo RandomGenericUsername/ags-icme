@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.7.0 — 2026-11-29
+
+- Mirror itr v0.3.2's family-typed placeholder substitution in
+  `lib/substitute.ts` (contract-coupled with `icon-templates-renderer`
+  REQ-002; the second half of the `dotfiles-v3` REQ-149 icon-workbench slice 4).
+- `OPACITY_*` mapping values now resolve to a numeric literal in `0..1` and are
+  emitted verbatim after itr's strict literal-grammar and range validation; a
+  valid opacity never consults the palette. `COLOR_*` and every non-family name
+  keep the v1 role/`#hex` behaviour.
+- `substitute()` gained explicit modes: `preview` (default, today's display-only
+  unresolved marker), `safe` (raises itr's `InvalidOpacityValueError` /
+  `MissingMappingError` / `ColorSchemeKeyNotFoundError` with the exact
+  messages) and `unsafe` (token left verbatim; an out-of-range opacity is never
+  emitted).
+- `tests/fixtures/substitution.json` gained 8 family cases (valid, invalid,
+  unsafe, quoted and unquoted numeric scalars) with every pre-existing case
+  byte-identical; `tests/contract.mjs` pins preview, safe and unsafe output, and
+  the new `tests/substitution.mjs` suite is part of `make test`.
+- No UI behavior change, no appearance/save/handler change and no pin change in
+  this repo.
+
 ## v0.6.1 — 2026-11-19
 
 - Bump the local dev/test/CI `ags-platform` pin from v1.1.0 to v1.2.0 (the
