@@ -11,8 +11,8 @@
 import { Gtk } from "ags/gtk4";
 import GLib from "gi://GLib?version=2.0";
 import { Workbench } from "../../lib/workbench/engine.ts";
-import { CHROME, PANEL_OPENER_SLOT, PANEL_ROWS, SCENE, zoomScale, type ZoomMode } from "../../lib/workbench/layout.ts";
-import { fixedGlyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
+import { CHROME, PANEL_ROWS, SCENE, zoomScale, type ZoomMode } from "../../lib/workbench/layout.ts";
+import { fixedGlyphPicture, glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 export interface CanvasProps {
   engine: Workbench;
@@ -66,7 +66,7 @@ export function Canvas(props: CanvasProps): CanvasView {
   const bindings: SlotBinding[] = [];
   const chevrons: Gtk.Picture[] = [];
   let panel: Gtk.Box | null = null;
-  /** The connectivity panel is closed until its bar icon is clicked. */
+  /** The connectivity panel is closed until the gear control is clicked. */
   function togglePanel(): void {
     if (panel === null) return;
     panel.set_visible(engine.togglePanel());
@@ -84,15 +84,9 @@ export function Canvas(props: CanvasProps): CanvasView {
   for (const slot of slots.filter((entry) => entry.where === "bar slot")) {
     const button = new Gtk.Button({ css_classes: ["wb-spot"] });
     button.set_tooltip_text(`${slot.group} - ${slot.stateKey}`);
-    button.connect("clicked", () => {
-      // The network bar icon is the panel opener: it toggles the settings
-      // panel the bar spans; every other slot keeps the slot popover.
-      if (slot.id === PANEL_OPENER_SLOT) {
-        togglePanel();
-        return;
-      }
-      props.onSlot(slot.id, button);
-    });
+    // Every slot opens its CATEGORY MANAGER. There is no panel special case:
+    // the panel belongs to the distinct gear control below (BUG-003).
+    button.connect("clicked", () => props.onSlot(slot.id, button));
     bar.append(button);
     bindings.push({
       host: button,
@@ -104,9 +98,27 @@ export function Canvas(props: CanvasProps): CanvasView {
       },
     });
   }
+
+  // ---- the panel control: a distinct gear button, NOT a slot -------------
+  const panelGlyph = glyphPicture(GLYPHS.gear(engine.inkFor("wallpaper")), 18, 18);
+  const panelControl = new Gtk.Button({ css_classes: ["wb-panelctl"] });
+  panelControl.set_child(panelGlyph);
+  panelControl.set_tooltip_text("Show the connectivity panel");
+  /** The control is the ONLY panel toggle and reads differently when open. */
+  function syncPanelControl(): void {
+    const open = engine.panelVisible();
+    if (open) panelControl.add_css_class("wb-panelctl-on");
+    else panelControl.remove_css_class("wb-panelctl-on");
+    panelControl.set_tooltip_text(open ? "Hide the connectivity panel" : "Show the connectivity panel");
+  }
+  panelControl.connect("clicked", () => {
+    togglePanel();
+    syncPanelControl();
+  });
+  bar.append(panelControl);
   scene.put(bar, 0, 0);
 
-  // ---- the open panel (closed by default; the bar icon opens it)
+  // ---- the open panel (closed by default; the gear control opens it)
   panel = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-panel"], spacing: 2 });
   panel.set_visible(engine.panelVisible());
   panel.append(new Gtk.Label({ label: "CONNECTIVITY", css_classes: ["wb-panel-title"] }));
@@ -145,6 +157,7 @@ export function Canvas(props: CanvasProps): CanvasView {
     });
   }
   scene.put(panel, SCENE.width - CHROME.panelWidth - CHROME.panelRight, CHROME.panelTop);
+  syncPanelControl();
 
   function markStaged(host: Gtk.Widget, group: string): void {
     const staged = engine.ops().some((op) => op.group === group);
@@ -173,6 +186,8 @@ export function Canvas(props: CanvasProps): CanvasView {
     bar.set_size_request(sceneWidth, Math.round(CHROME.barHeight * currentScale));
     bar.set_margin_start(Math.round(12 * currentScale));
     bar.set_margin_end(Math.round(12 * currentScale));
+    const gearPx = Math.round(18 * currentScale);
+    panelGlyph.set_size_request(gearPx, gearPx);
     if (panel !== null) {
       panel.set_size_request(Math.round(CHROME.panelWidth * currentScale), -1);
       panel.set_margin_top(0);

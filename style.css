@@ -607,6 +607,21 @@ window#icon-color-mapping-editor-window {
 .wb-spot:hover { background-color: alpha(@on_backdrop, 0.18); border-color: alpha(@on_backdrop, 0.35); }
 .wb-staged { outline: 2px solid @tertiary; outline-offset: 2px; }
 
+/* The panel control is NOT a slot: a filled, outlined pill so it never reads
+   as another icon call site. It toggles the connectivity panel. */
+.wb-panelctl {
+  min-width: 34px;
+  min-height: 32px;
+  padding: 0 7px;
+  margin-left: 10px;
+  border-radius: 9px;
+  border: 1px solid alpha(@on_backdrop, 0.5);
+  background-color: alpha(@on_backdrop, 0.16);
+  box-shadow: none;
+}
+.wb-panelctl:hover { background-color: alpha(@on_backdrop, 0.28); border-color: @on_backdrop; }
+.wb-panelctl-on { background-color: alpha(@tertiary, 0.32); border-color: @tertiary; }
+
 /* dark-glass panel: 340px wide, 44px rows, 20px icons */
 .wb-panel {
   background-color: alpha(@surface, 0.94);

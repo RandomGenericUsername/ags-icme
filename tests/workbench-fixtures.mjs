@@ -29,7 +29,7 @@
 
 import { Workbench, buildCorpus, isResolved } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
-import { CHROME, SCENE, zoomScale } from "../lib/workbench/layout.ts";
+import { CHROME, PANEL_CONTROL_ID, SCENE, deriveSlots, zoomScale } from "../lib/workbench/layout.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import { manifestSetSurfaceStyleArgv } from "../lib/workbench/manifest-verbs.ts";
 import { CORPUS, V12_CORPUS, V12_ROWS } from "./corpus-fixture.mjs";
@@ -116,7 +116,12 @@ await fixture("paint", () => {
   assert(CHROME.panelIcon === 20, `panel icon is ${CHROME.panelIcon}px, want 20`);
   assert(CHROME.rowChevron === 10, `panel chevron is ${CHROME.rowChevron}px, want 10`);
   assert(workbench.panelVisible() === false, "the connectivity panel must start closed");
-  assert(workbench.togglePanel() === true, "the opener bar icon must open the panel");
+  assert(workbench.slot(PANEL_CONTROL_ID) === undefined, "the panel control must not be a slot");
+  assert(
+    !deriveSlots().some((slot) => slot.id === PANEL_CONTROL_ID),
+    "the panel control must stay outside the 9-slot table",
+  );
+  assert(workbench.togglePanel() === true, "the gear control must open the panel");
   assert(workbench.panelVisible() === true, "the panel did not open");
   assert(workbench.setPanelOpen(false) === false, "the panel did not close");
   assert(workbench.slots.length === 9, "the panel toggle changed the slot layout");
@@ -138,9 +143,10 @@ await fixture("scope", () => {
   assert(model.title.includes("bluetooth"), `popover title wrong: ${model.title}`);
   const names = (model.tiles ?? []).map((tile) => tile.variant);
   // the real group: two states x two surface styles (rune for the bar, badge
-  // for the panel), so the picker is exactly these four rows
+  // for the panel). The bar renders rune, so the grid is exactly the rune
+  // state rows - the style axis selects the set (BUG-003).
   assert(
-    names.join(",") === "bluetooth-on,bluetooth-off,bluetooth-on-badge,bluetooth-off-badge",
+    names.join(",") === "bluetooth-on,bluetooth-off",
     `bluetooth tiles: ${names.join(",")}`,
   );
   for (const foreign of ["muted", "max", "wifi-full-default", "battery-75", "power-mode-balanced", "mic-on"]) {
@@ -148,7 +154,7 @@ await fixture("scope", () => {
   }
   const ringed = (model.tiles ?? []).filter((tile) => tile.ringed).map((tile) => tile.variant);
   assert(ringed.length === 1 && ringed[0] === "bluetooth-on", `live state ring wrong: ${ringed.join(",")}`);
-  return `clicking the bluetooth slot offers exactly bluetooth: ${names.join(", ")}`;
+  return `clicking the bluetooth slot offers exactly the rune rows: ${names.join(", ")}`;
 });
 
 // ---- fixture 4: swap (tile click inert; style-axis click swaps bytes) ------
@@ -167,6 +173,15 @@ await fixture("swap", () => {
   workbench.open("bar-network");
   const axis = workbench.popover().styleAxis?.items ?? [];
   assert(axis.length === 3, `network style axis missing: ${axis.map((i) => i.style).join(",")}`);
+  const defaultTiles = (workbench.popover().tiles ?? []).map((tile) => tile.variant);
+  assert(
+    defaultTiles.every((name) => name.endsWith("-default")),
+    `the default grid leaked another style: ${defaultTiles.join(",")}`,
+  );
+  assert(
+    defaultTiles.filter((name) => /^wifi-(?:full|high|medium|low|not-connected)-default$/.test(name)).length === 5,
+    `the default grid is not the five signal-level wifi rows: ${defaultTiles.join(",")}`,
+  );
   assert(workbench.applyStyle("network", "bold", "wallpaper"), "style switch refused");
   const after = workbench.slotBytes("bar-network");
   assert(before !== after, "style switch did not change the slot");
@@ -288,7 +303,10 @@ await fixture("import", () => {
   const tile = (popover.tiles ?? []).find((entry) => entry.variant === "star");
   assert(tile, "staged import tile missing from the bluetooth grid");
   assert(tile.staged, "import tile not marked staged");
-  assert((popover.tiles ?? []).length === 5, `bluetooth grid should have 5 tiles, has ${(popover.tiles ?? []).length}`);
+  assert(
+    (popover.tiles ?? []).length === 3,
+    `bluetooth rune grid + the imported row should have 3 tiles, has ${(popover.tiles ?? []).length}`,
+  );
   assert(tile.art.includes(FALLBACK_PALETTE.on_backdrop), "imported tile not rendered in the slot's computed ink");
   workbench.open("bar-volume");
   assert(!(workbench.popover().tiles ?? []).some((entry) => entry.variant === "star"), "imported bluetooth tile leaked into the volume picker");
@@ -375,8 +393,16 @@ await fixture("import", () => {
   assert(medium.includes("M12 3l9 18"), "loaded style art did not reach the rendered bytes");
   const networkBytes = workbench.slotBytes("bar-network");
   assert(networkBytes.includes("stroke-dasharray"), "a state without loaded art under a new style must show the empty placeholder");
-  const lowTile = (workbench.popover().tiles ?? []).find((entry) => entry.variant === "wifi-low-default");
+  const sharpTiles = workbench.popover().tiles ?? [];
+  const lowTile = sharpTiles.find((entry) => entry.state === "wifi-low");
+  assert(lowTile?.variant === "wifi-low-sharp", `the staged style tile is ${lowTile?.variant}`);
   assert(lowTile?.art.includes("stroke-dasharray"), "an unloaded state under a user style must show the empty placeholder");
+  assert(
+    sharpTiles.every((entry) => entry.variant.endsWith("-sharp")),
+    `the staged style grid kept another style's rows: ${sharpTiles.map((entry) => entry.variant).join(",")}`,
+  );
+  const mediumTile = sharpTiles.find((entry) => entry.state === "wifi-medium");
+  assert(mediumTile?.art.includes("M12 3l9 18"), "the loaded state art is missing from the staged style grid");
 
   // new category: first-class
   const before = workbench.ops().length;

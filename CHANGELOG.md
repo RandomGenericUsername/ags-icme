@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.11.2 — 2026-11-30
+
+- The variant grid now follows the style axis. It lists one tile per fixed
+  state of the SELECTED style instead of every row of the group, so a styled
+  group no longer mixes its `default`/`bold`/`rounded` drawings. Network on the
+  `default` style offers only the five signal-level default rows
+  (`wifi-{full,high,medium,low,not-connected}-default`); a `bold` pick offers
+  the bold rows, and the fixed state map and inspect-only tile semantics are
+  unchanged. Surface-bound groups follow the same rule with their per-surface
+  art: the bar bluetooth slot shows the `rune` rows, the panel slot the `badge`
+  rows. A style created in this session lists its state rows immediately, with
+  the dashed placeholder until the art is loaded; imported rows stay
+  inspectable in every grid.
+- The network/wifi slot opens its category manager again. `bar-network` was
+  `PANEL_OPENER_SLOT`, so its click toggled the connectivity panel and the
+  network manager was unreachable from the wifi icon. Every slot click now
+  routes to its manager. The panel moved to a dedicated gear control at the
+  end of the bar - a filled, outlined pill that is NOT a slot (the nine-slot
+  call-site table is unchanged) - and it starts closed. `PANEL_OPENER_SLOT` is
+  replaced by `PANEL_CONTROL_ID` (`bar-panel-control`).
+- Fixtures/unit/conformance pin both fixes: `paint` proves the panel control is
+  outside the slot table and the panel starts closed; `scope`/`swap` assert the
+  filtered sets; conformance rejects a slot-id panel special case in the
+  canvas and pins the separate control.
+
 ## v0.11.1 — 2026-11-30
 
 - Fix the `ags request` reply being cancelled by the workbench canvas. The

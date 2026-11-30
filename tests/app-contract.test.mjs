@@ -337,6 +337,25 @@ test("the workbench cancels its tick callback with Gtk's tick API", () => {
   );
 });
 
+test("every workbench slot opens its manager and the panel has a separate control", () => {
+  const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
+  const layout = stripComments(readText("lib", "workbench", "layout.ts"));
+  assert.doesNotMatch(
+    canvas,
+    /PANEL_OPENER_SLOT|slot\.id\s*===/,
+    "no slot may be special-cased as the panel opener (BUG-003)",
+  );
+  assert.match(
+    canvas,
+    /button\.connect\("clicked", \(\) => props\.onSlot\(slot\.id, button\)\)/,
+    "every bar slot click opens its category manager",
+  );
+  assert.match(canvas, /wb-panelctl/, "the panel is toggled by its distinct control");
+  assert.match(canvas, /wb-panelctl-on/, "the control has an open state");
+  assert.match(layout, /PANEL_CONTROL_ID = "bar-panel-control"/);
+  assert.doesNotMatch(layout, /PANEL_OPENER_SLOT/, "the network slot is no longer the panel opener");
+});
+
 test("the window size comes from the ags-icme layout tokens", () => {
   const window = readText("ui", "EditorWindow.tsx");
   assert.match(

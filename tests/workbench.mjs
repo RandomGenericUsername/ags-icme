@@ -7,7 +7,7 @@ import fs from "node:fs";
 
 import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
-import { APP_LAYOUT, CHROME, PANEL_OPENER_SLOT, deriveSlots } from "../lib/workbench/layout.ts";
+import { APP_LAYOUT, CHROME, PANEL_CONTROL_ID, deriveSlots } from "../lib/workbench/layout.ts";
 import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
@@ -205,6 +205,75 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   check("the art axis is the corpus", workbench.artFor("volume", "max", "wallpaper").includes("M516.765 713.801"), true);
   check("group pins reach the env", workbench.envFor("network", "wallpaper").COLOR_CROSS, "error");
   check("the group's default-surface ink is surface-derived", workbench.envFor("network", "dark-glass").COLOR_FOREGROUND, "on_surface");
+}
+
+// ---- the variant grid is filtered by the selected style (BUG-003) ---------
+{
+  const workbench = bench();
+  const defaultModel = workbench.open("bar-network");
+  const defaultNames = (defaultModel.tiles ?? []).map((tile) => tile.variant);
+  check(
+    "network default grid has only default-style rows",
+    defaultNames.some((name) => name.endsWith("-bold") || name.endsWith("-rounded")),
+    false,
+  );
+  check("network default grid is one tile per fixed state", defaultNames.length, Object.keys(CORPUS.network.states).length);
+  const signalLevels = /^wifi-(?:full|high|medium|low|not-connected)-default$/;
+  check("network default grid offers the five signal-level default rows", defaultNames.filter((name) => signalLevels.test(name)), [
+    "wifi-full-default",
+    "wifi-high-default",
+    "wifi-medium-default",
+    "wifi-low-default",
+    "wifi-not-connected-default",
+  ]);
+  check("every default tile is the state's default row", defaultNames.every((name) => name.endsWith("-default")), true);
+  const ringed = (defaultModel.tiles ?? []).filter((tile) => tile.ringed).map((tile) => tile.variant);
+  check("the live wifi state is ringed", ringed, ["wifi-full-default"]);
+
+  workbench.applyStyle("network", "bold", "wallpaper");
+  const boldNames = (workbench.popover().tiles ?? []).map((tile) => tile.variant);
+  const boldLevels = /^wifi-(?:full|high|medium|low|not-connected)-bold$/;
+  check(
+    "the bold axis selects the bold set",
+    boldNames.filter((name) => boldLevels.test(name)),
+    [
+      "wifi-full-bold",
+      "wifi-high-bold",
+      "wifi-medium-bold",
+      "wifi-low-bold",
+      "wifi-not-connected-bold",
+    ],
+  );
+  check(
+    "the bold set holds no default/rounded tiles",
+    boldNames.some((name) => name.endsWith("-default") || name.endsWith("-rounded")),
+    false,
+  );
+
+  // surface-bound group: same principle, per-surface art
+  workbench.open("bar-bluetooth");
+  check(
+    "the bar bluetooth grid is the rune state rows",
+    (workbench.popover().tiles ?? []).map((tile) => tile.variant),
+    ["bluetooth-on", "bluetooth-off"],
+  );
+  workbench.open("panel-bluetooth");
+  check(
+    "the panel bluetooth grid is the badge state rows",
+    (workbench.popover().tiles ?? []).map((tile) => tile.variant),
+    ["bluetooth-on-badge", "bluetooth-off-badge"],
+  );
+
+  // a staged style offers its state rows with the honest placeholder
+  const staged = bench();
+  staged.open("bar-network");
+  staged.createStyle("network", "sharp");
+  staged.applyStyle("network", "sharp", "wallpaper");
+  const stagedTiles = staged.popover().tiles ?? [];
+  check("a staged style still lists the fixed state rows", stagedTiles.length, Object.keys(CORPUS.network.states).length);
+  const lowTile = stagedTiles.find((tile) => tile.state === "wifi-low");
+  check("an unloaded state under a staged style is the placeholder", lowTile?.art.includes("stroke-dasharray"), true);
+  check("a hollow style state has no corpus row", lowTile?.hasRow, false);
 }
 
 // ---- merge order + pins --------------------------------------------------
@@ -508,11 +577,13 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
 {
   const workbench = bench();
   check("the connectivity panel starts closed", workbench.panelVisible(), false);
-  check("the opener bar icon opens it", workbench.togglePanel(), true);
+  check("the gear control opens it", workbench.togglePanel(), true);
   check("a second click closes it", workbench.togglePanel(), false);
   check("setPanelOpen is idempotent", [workbench.setPanelOpen(true), workbench.setPanelOpen(true)], [true, true]);
   check("one chevron size for every row", CHROME.rowChevron, 10);
-  check("the panel opener is the network bar slot", PANEL_OPENER_SLOT, "bar-network");
+  check("the panel control is not a slot", Boolean(workbench.slot(PANEL_CONTROL_ID)), false);
+  check("the panel control is outside the 9-slot table", deriveSlots().some((slot) => slot.id === PANEL_CONTROL_ID), false);
+  check("the network slot is a normal slot", workbench.slot("bar-network")?.group, "network");
   check("the 9-slot layout table is unchanged", deriveSlots().length, 9);
 }
 

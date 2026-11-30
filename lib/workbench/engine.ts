@@ -252,11 +252,15 @@ export interface TileInspection {
 
 export interface VariantTile {
   variant: string;
+  /** The fixed state this tile draws (the grid is filtered by style). */
+  state: string;
   /** Save-truth bytes for this variant at the slot's surface/style. */
   art: string;
   /** The slot's live state resolves to this variant. */
   ringed: boolean;
   staged: boolean;
+  /** True when the corpus has a row for this tile (not a hollow style state). */
+  hasRow: boolean;
   /** Tiles inspect: they never re-point a state (owner decree). */
   inert: true;
   tokens: string[];
@@ -565,10 +569,25 @@ export class Workbench {
 
   /** Resolve the art source for one row at a surface (and optional style). */
   artFor(groupName: string, variant: string, surface: Surface, styleOverride?: string): string {
+    return this.templateForState(groupName, this.stateOf(groupName, variant), variant, surface, styleOverride);
+  }
+
+  /**
+   * Resolve the art source for one STATE at a surface/style. The grid is
+   * filtered by style, so a state whose selected style has no corpus row is
+   * named `${state}-${style}` and draws the honest placeholder (or the art
+   * loaded into the staged style) instead of leaking another style's row.
+   */
+  private templateForState(
+    groupName: string,
+    state: string,
+    variant: string,
+    surface: Surface,
+    styleOverride?: string,
+  ): string {
     const group = this.groups[groupName];
     if (!group) return emptyTemplate();
     const style = styleOverride ?? this.styleOf(groupName, surface);
-    const state = this.stateOf(groupName, variant);
     if (this.stagedStyles[groupName]?.[style] && !group.styles.includes(style)) {
       // A style created here: only the states whose art was loaded draw; the
       // rest are the honest dashed placeholder.
@@ -637,6 +656,57 @@ export class Workbench {
   render(groupName: string, variant: string, surface: Surface, styleOverride?: string): string {
     const template = this.artFor(groupName, variant, surface, styleOverride);
     return substitute(template, this.envFull(groupName, variant, surface), this.palette, "preview");
+  }
+
+  /** The one render for a fixed state at an explicit style (the grid's tiles). */
+  renderState(
+    groupName: string,
+    state: string,
+    variant: string,
+    surface: Surface,
+    styleOverride?: string,
+  ): string {
+    const template = this.templateForState(groupName, state, variant, surface, styleOverride);
+    return substitute(template, this.envFull(groupName, variant, surface), this.palette, "preview");
+  }
+
+  /** The fixed state vocabulary in table order (row states when no table). */
+  stateKeys(groupName: string): string[] {
+    const group = this.groups[groupName];
+    if (!group) return [];
+    const keys = Object.keys(group.states);
+    if (keys.length > 0) return keys;
+    return [...new Set(Object.values(group.variants).map((row) => row.state))];
+  }
+
+  /**
+   * The variant grid's entries: one tile per state of the SELECTED style.
+   * A declared style with a hole offers no tile for that state (it is not a
+   * variant of the style); a staged style offers its state rows even before
+   * their art is loaded, so the placeholder is visible. Imported rows are
+   * style-less and stay inspectable in every grid.
+   */
+  tilesForStyle(groupName: string, style: string): Array<{ state: string; variant: string; hasRow: boolean }> {
+    const group = this.groups[groupName];
+    if (!group) return [];
+    const stagedStyle = Boolean(this.stagedStyles[groupName]?.[style]);
+    const entries: Array<{ state: string; variant: string; hasRow: boolean }> = [];
+    const seen = new Set<string>();
+    for (const state of this.stateKeys(groupName)) {
+      const cell = group.cells[state]?.[style];
+      if (cell !== undefined) {
+        entries.push({ state, variant: cell, hasRow: true });
+        seen.add(cell);
+        continue;
+      }
+      if (!stagedStyle) continue;
+      entries.push({ state, variant: `${state}-${style}`, hasRow: false });
+    }
+    for (const variant of Object.keys(this.imported[groupName] ?? {})) {
+      if (seen.has(variant)) continue;
+      entries.push({ state: this.stateOf(groupName, variant), variant, hasRow: true });
+    }
+    return entries;
   }
 
   /** The slot's canvas bytes: the live state's row at the slot's surface. */
@@ -736,25 +806,30 @@ export class Workbench {
       const style = slotStyle;
       const activeStyle = this.stagedStyles[slot.group]?.[style] ? style : undefined;
       const liveVariant = this.variantFor(slot.group, slot.stateKey, surface);
-      const names = this.variantsOf(slot.group);
-      model.tiles = names.map((variant) => {
-        const row = group.variants[variant];
-        const template = this.artFor(slot.group, variant, surface, activeStyle);
-        const art = this.render(slot.group, variant, surface, activeStyle);
+      // The grid is the SELECTED style's state rows, never every style's rows:
+      // the style axis selects the set (BUG-003).
+      model.tiles = this.tilesForStyle(slot.group, style).map(({ state, variant, hasRow }) => {
+        const row = hasRow ? group.variants[variant] : undefined;
+        const template = this.templateForState(slot.group, state, variant, surface, activeStyle);
+        const art = this.renderState(slot.group, state, variant, surface, activeStyle);
         return {
           variant,
+          state,
           art,
           ringed: variant === liveVariant,
           staged: Boolean(
             this.imported[slot.group]?.[variant] ??
               this.stagedTokens[slot.group]?.[variant] ??
-              this.stagedStyleArt[slot.group]?.[style]?.[this.stateOf(slot.group, variant)],
+              this.stagedStyleArt[slot.group]?.[style]?.[state],
           ),
+          hasRow: row !== undefined,
           inert: true,
           tokens: tokenList(template),
           inspect: {
-            template: `icons/templates/${row ? row.template : `${slot.group}/${variant}.svg`}`,
-            artifact: row ? row.output : `${slot.group}-${variant}.svg`,
+            template: row
+              ? `icons/templates/${row.template}`
+              : `icons/templates/${slot.group}/${style}/${state}.svg`,
+            artifact: row ? row.output : `${slot.group}-${style}-${state}.svg`,
             inkRole: contract.role,
             ink: this.inkFor(surface),
           },

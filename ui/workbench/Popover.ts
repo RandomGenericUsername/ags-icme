@@ -168,7 +168,8 @@ export function Popover(props: PopoverProps): PopoverView {
 
   // ---- tiles (inspection only) -------------------------------------------
   function renderTiles(body: Gtk.Box, model: PopoverModel): void {
-    body.append(section(`Variants - only ${groupOf(model)}'s own glyphs`));
+    const style = model.styleAxis?.items.find((item) => item.selected)?.style ?? "default";
+    body.append(section(`Variants - ${groupOf(model)} at style ${style}`));
     const grid = new Gtk.Grid({ column_spacing: 8, row_spacing: 8, column_homogeneous: true });
     grid.add_css_class("wb-vgrid");
     let column = 0;
@@ -213,22 +214,24 @@ export function Popover(props: PopoverProps): PopoverView {
     if (tile.ringed) frame.add_css_class("wb-sel");
     if (tile.staged) frame.add_css_class("wb-staged-new");
     const tools = new Gtk.Box({ spacing: 4, css_classes: ["wb-tile-tools"] });
-    tools.append(
-      glyphButton(GLYPHS.sliders(), ["wb-iconbtn"], "placeholders", () => {
-        props.engine.openTokens(tile.variant);
-        rerender();
-      }),
-    );
-    const spacer = new Gtk.Box({ hexpand: true });
-    tools.append(spacer);
-    tools.append(
-      glyphButton(GLYPHS.close(), ["wb-iconbtn", "wb-danger"], "remove variant", () => {
-        const result = props.engine.deleteVariant(groupOf(model), tile.variant);
-        if (!result.ok) props.onToast(result.reason ?? "cannot delete");
-        props.onChanged();
-        rerender();
-      }),
-    );
+    if (tile.hasRow) {
+      tools.append(
+        glyphButton(GLYPHS.sliders(), ["wb-iconbtn"], "placeholders", () => {
+          props.engine.openTokens(tile.variant);
+          rerender();
+        }),
+      );
+      const spacer = new Gtk.Box({ hexpand: true });
+      tools.append(spacer);
+      tools.append(
+        glyphButton(GLYPHS.close(), ["wb-iconbtn", "wb-danger"], "remove variant", () => {
+          const result = props.engine.deleteVariant(groupOf(model), tile.variant);
+          if (!result.ok) props.onToast(result.reason ?? "cannot delete");
+          props.onChanged();
+          rerender();
+        }),
+      );
+    }
     frame.append(tools);
     const art = new Gtk.Box({ css_classes: ["wb-tile-art", bandClass(model.surface)], halign: Gtk.Align.FILL });
     art.append(iconPicture(tile.art, 32));

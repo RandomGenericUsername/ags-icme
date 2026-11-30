@@ -104,11 +104,13 @@ export interface PanelRow {
 }
 
 /**
- * The bar icon that opens the connectivity panel. The panel is closed by
- * default (owner: no panel until the user clicks this slot); the slot table
- * above still declares the same nine call sites.
+ * The bar's dedicated panel control (a gear), NOT a slot: it has no category
+ * manager of its own. Every slot - `bar-network` included - opens its manager;
+ * only this control toggles the connectivity panel. The panel starts closed
+ * (owner: no panel until the control is clicked) and the nine-slot call-site
+ * table above is unchanged.
  */
-export const PANEL_OPENER_SLOT = "bar-network";
+export const PANEL_CONTROL_ID = "bar-panel-control";
 
 export const PANEL_ROWS: ReadonlyArray<PanelRow> = [
   { slotId: "panel-bluetooth", title: "Bluetooth", sub: "Garuda Buds - connected" },

@@ -94,6 +94,11 @@ export const GLYPHS = {
   chevron: (color = "#6d7480"): string =>
     `<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg">` +
     `<path d="M3 1l4 4-4 4" fill="none" stroke="${color}" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  /** Settings/gear chrome for the panel control (never a bar slot). */
+  gear: (color = "currentColor"): string =>
+    `<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">` +
+    `<circle cx="8" cy="8" r="3" fill="none" stroke="${color}" stroke-width="1.5"/>` +
+    `<path d="M8 1.4v2.2M8 12.4v2.2M1.4 8h2.2M12.4 8h2.2M3.3 3.3l1.6 1.6M11.1 11.1l1.6 1.6M12.7 3.3l-1.6 1.6M4.9 11.1l-1.6 1.6" stroke="${color}" stroke-width="1.4" stroke-linecap="round"/></svg>`,
   /** Ink swatch: the surface band with the computed ink dot inside it. */
   swatch: (band: string, ink: string): string =>
     `<svg viewBox="0 0 18 14" xmlns="http://www.w3.org/2000/svg">` +

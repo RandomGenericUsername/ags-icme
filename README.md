@@ -125,10 +125,11 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   bar with 28px icons over the live wallpaper, and the 340px dark-glass panel
   with 44px rows and 20px icons. Ink is the surface contract's result
   (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`). The connectivity
-  panel starts CLOSED; the network bar icon opens it (the panel the bar spans),
-  and the slot table itself is unchanged. Inert chrome is dimmed; only icon
-  slots are interactive. Zoom is explicit: fit / 1:1 / 2x inspection; one
-  chevron glyph at one px size is used on every panel row.
+  panel starts CLOSED and is toggled by a distinct gear control at the end of
+  the bar - a non-slot control, so every icon slot (the wifi/network slot
+  included) opens its category manager. Inert chrome is dimmed; only icon
+  slots and the gear control are interactive. Zoom is explicit: fit / 1:1 /
+  2x inspection; one chevron glyph at one px size is used on every panel row.
 - **Slots** - every icon call site is `(group, surface, state-key)`, derived
   from the declared layout in `lib/workbench/layout.ts`; there is no per-slot
   registry.
@@ -147,10 +148,12 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   surface the group does not serve - says so instead of painting a blank.
 - **Slot popover** (300px anchored) - title, ink line (swatch + sentence, role
   name secondary), group-scoped variant tiles (inspection only: the live
-  state's variant is ringed and a tile click never re-points a state), the
-  fixed read-only state map, the style axis (`+ style` is name-only, then one
-  SVG per state; unloaded states show a dashed placeholder; there are no
-  parameter knobs), the per-variant placeholder editor (`COLOR_*` pins a
+  state's variant is ringed and a tile click never re-points a state; the grid
+  is filtered to the SELECTED style's state rows, so the style axis selects the
+  set and never mixes `default`/`bold`/`rounded`), the fixed read-only state
+  map, the style axis (`+ style` is name-only, then one SVG per state; unloaded
+  states show a dashed placeholder; there are no parameter knobs), the
+  per-variant placeholder editor (`COLOR_*` pins a
   palette role, `OPACITY_*` takes 0..1, preview is the save-truth bytes) plus
   the **add placeholder** action (insert a `COLOR_*` token at one shape or the
   whole art, then pin it; the save plan rewrites the template first and then
