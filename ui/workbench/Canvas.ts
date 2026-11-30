@@ -213,7 +213,13 @@ export function Canvas(props: CanvasProps): CanvasView {
   overlay.connect("map", armTicks);
   overlay.connect("unmap", () => {
     if (tickId !== 0) {
-      GLib.source_remove(tickId);
+      // Tick callback ids belong to Gtk, not GLib. GTK removes the tick source
+      // on unmap, so the id is dead here; `GLib.source_remove(tickId)` would
+      // target a recycled id and could remove an unrelated live source (in
+      // practice the idle that flushes the `ags request` D-Bus reply, which
+      // then hangs while GLib logs "Source ID N was not found"). Gtk's own
+      // remover is the only safe cancel.
+      overlay.remove_tick_callback(tickId);
       tickId = 0;
     }
   });

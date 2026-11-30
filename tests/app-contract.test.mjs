@@ -306,6 +306,37 @@ test("appearance consumption adds no request command and keeps the bundled fallb
   );
 });
 
+test("the request reply keeps its one-idle-turn flush", () => {
+  const app = readText("app.tsx");
+  const handler = functionBody(app, "requestHandler(argv: string[], res: (response: string) => void)");
+  assert.match(
+    handler,
+    /GLib\.idle_add\(GLib\.PRIORITY_DEFAULT, \(\) => \{[\s\S]*?res\(value\);[\s\S]*?return GLib\.SOURCE_REMOVE;/,
+    "the D-Bus reply still flushes on exactly one idle turn",
+  );
+  assert.match(handler, /handleEditorRequest\(\s*argv,/, "one handler dispatches the editor surface");
+  assert.match(handler, /argv\[0\] === APPEARANCE_REFRESH_COMMAND/, "appearance-refresh keeps its branch");
+});
+
+test("the workbench cancels its tick callback with Gtk's tick API", () => {
+  // Strip the explanatory comment: it names the forbidden call on purpose.
+  const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
+  assert.match(canvas, /overlay\.add_tick_callback\(/, "the canvas arms a Gtk tick callback");
+  assert.match(
+    canvas,
+    /overlay\.remove_tick_callback\(tickId\)/,
+    "unmap must cancel the Gtk tick callback with Gtk's remover",
+  );
+  // A tick id is a Gtk callback id, not a GLib source id. Passing it to
+  // `GLib.source_remove` can remove a recycled, unrelated source (REQ-013's
+  // idle reply flush) and hang the `ags request` call.
+  assert.doesNotMatch(
+    canvas,
+    /GLib\.source_remove\(\s*tickId\s*\)/,
+    "a Gtk tick callback id must never go to GLib.source_remove",
+  );
+});
+
 test("the window size comes from the ags-icme layout tokens", () => {
   const window = readText("ui", "EditorWindow.tsx");
   assert.match(

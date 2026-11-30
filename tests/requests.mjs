@@ -39,6 +39,12 @@ check("an unknown request is named back", run(["nope", "a"]), {
   calls: [],
   response: "unknown request: nope a",
 });
+// The hide/unmap path used to wedge the reply flush (BUG-002): after a hide,
+// a show must still answer and present the same one window.
+check("hide then show still answers both turns", [run(["hide"]), run(["show"])], [
+  { calls: ["hide"], response: "ok" },
+  { calls: ["show"], response: "ok" },
+]);
 
 if (failures > 0) {
   console.error(`\n${failures} failure(s)`);
