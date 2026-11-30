@@ -7,18 +7,39 @@ import GdkPixbuf from "gi://GdkPixbuf?version=2.0";
 import Rsvg from "gi://Rsvg?version=2.0";
 
 const cache = new Map<string, Gdk.Texture>();
+let blank: Gdk.Texture | null = null;
 
-/** Rasterise one SVG string; the same bytes always give the same texture. */
+/** 1x1 transparent texture for a slot with no art (never ask Rsvg to parse ""). */
+function blankTexture(): Gdk.Texture {
+  if (blank !== null) return blank;
+  const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8, 1, 1);
+  pixbuf.fill(0x00000000);
+  blank = Gdk.Texture.new_for_pixbuf(pixbuf);
+  return blank;
+}
+
+/**
+ * Rasterise one SVG string; the same bytes always give the same texture.
+ * An empty/unparseable document returns the blank texture instead of throwing:
+ * a slice that paints before its corpus lands must not abort the mount queue
+ * (the REQ-013 empty-corpus regression).
+ */
 export function textureForSvg(svg: string): Gdk.Texture {
-  const cached = cache.get(svg);
+  const text = String(svg ?? "");
+  if (!text.includes("<svg")) return blankTexture();
+  const cached = cache.get(text);
   if (cached) return cached;
-  const handle = Rsvg.Handle.new_from_data(new TextEncoder().encode(svg));
-  const pixbuf = handle.get_pixbuf();
-  if (pixbuf === null) throw new Error("librsvg refused a workbench glyph");
-  const texture = Gdk.Texture.new_for_pixbuf(pixbuf);
-  if (cache.size > 512) cache.clear();
-  cache.set(svg, texture);
-  return texture;
+  try {
+    const handle = Rsvg.Handle.new_from_data(new TextEncoder().encode(text));
+    const pixbuf = handle.get_pixbuf();
+    if (pixbuf === null) return blankTexture();
+    const texture = Gdk.Texture.new_for_pixbuf(pixbuf);
+    if (cache.size > 512) cache.clear();
+    cache.set(text, texture);
+    return texture;
+  } catch {
+    return blankTexture();
+  }
 }
 
 /** A true-size icon picture (28px in the bar, 20px in the panel). */
@@ -40,6 +61,20 @@ export function glyphPicture(svg: string, width: number, height: number): Gtk.Pi
     width_request: width,
     height_request: height,
     can_shrink: true,
+  });
+}
+
+/**
+ * A chrome glyph that must never be squeezed by a long row label: the same
+ * SVG at the same px on every row (`CHROME.rowChevron`).
+ */
+export function fixedGlyphPicture(svg: string, size: number): Gtk.Picture {
+  return new Gtk.Picture({
+    paintable: textureForSvg(svg),
+    content_fit: Gtk.ContentFit.CONTAIN,
+    width_request: size,
+    height_request: size,
+    can_shrink: false,
   });
 }
 

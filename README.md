@@ -124,9 +124,11 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
 - **Canvas** - the desktop at true sizes: scene 1920x1080, a 48px transparent
   bar with 28px icons over the live wallpaper, and the 340px dark-glass panel
   with 44px rows and 20px icons. Ink is the surface contract's result
-  (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`). Inert chrome is
-  dimmed; only icon slots are interactive. Zoom is explicit: fit / 1:1 / 2x
-  inspection.
+  (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`). The connectivity
+  panel starts CLOSED; the network bar icon opens it (the panel the bar spans),
+  and the slot table itself is unchanged. Inert chrome is dimmed; only icon
+  slots are interactive. Zoom is explicit: fit / 1:1 / 2x inspection; one
+  chevron glyph at one px size is used on every panel row.
 - **Slots** - every icon call site is `(group, surface, state-key)`, derived
   from the declared layout in `lib/workbench/layout.ts`; there is no per-slot
   registry.
@@ -135,21 +137,27 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   `serves`, `styles`, `surface_styles`, `bar_mappings.states`, each row's
   `state`/`style`/`template`/`output`) is read by `lib/workbench/manifest-read.ts`;
   art bodies, merged `color_mappings` and the palette come from the pinned itr
-  `mapping show`, so the GUI never parses or renders a template itself. A style
-  resolves per surface (`surface_styles`, else the first declared style), and a
-  call site whose group is missing - or whose surface the group does not serve -
-  says so instead of painting a blank.
+  `mapping show`, so the GUI never parses or renders a template itself. The
+  structure is loaded from the manifest before the show answers (a call site
+  never says "no group" just because the subprocess is still in flight), and
+  the show is cached in memory and under `$XDG_CACHE_HOME/ags-icme` so a
+  re-open paints from the last good payload instead of waiting ~0.8 s for
+  `itr mapping show`. A style resolves per surface (`surface_styles`, else the
+  first declared style), and a call site whose group is missing - or whose
+  surface the group does not serve - says so instead of painting a blank.
 - **Slot popover** (300px anchored) - title, ink line (swatch + sentence, role
   name secondary), group-scoped variant tiles (inspection only: the live
   state's variant is ringed and a tile click never re-points a state), the
   fixed read-only state map, the style axis (`+ style` is name-only, then one
   SVG per state; unloaded states show a dashed placeholder; there are no
   parameter knobs), the per-variant placeholder editor (`COLOR_*` pins a
-  palette role, `OPACITY_*` takes 0..1, preview is the save-truth bytes),
-  guarded delete, and the import tile. Picking a style stages
-  `surface_styles[<slot surface>] = style`; picking the style the surface
-  already renders is a no-op, and `use default` stages `--unset` (absent entry
-  = `styles[0]`).
+  palette role, `OPACITY_*` takes 0..1, preview is the save-truth bytes) plus
+  the **add placeholder** action (insert a `COLOR_*` token at one shape or the
+  whole art, then pin it; the save plan rewrites the template first and then
+  writes the mapping), guarded delete, and the import tile. Picking a style
+  stages `surface_styles[<slot surface>] = style`; picking the style the
+  surface already renders is a no-op, and `use default` stages `--unset`
+  (absent entry = `styles[0]`).
 - **Import** - reuse-or-create corpus search first (a hit means bind it in
   code), then drop/paste SVG. Art is parsed for real (shapes, literal colors,
   existing tokens), tokens are proposed family-typed, geometry-identical files
@@ -169,13 +177,17 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   `itr manifest add-variant` (`--state`, `--style`, `--mapping`); a new
   category -> `itr manifest add-group` followed by `add-variant` per loaded
   state; a delete -> `itr manifest delete-variant`; a placeholder pin stays
-  `itr mapping set`. The plan is ordered groups -> styles -> surface styles ->
-  template files -> variant rows -> pins -> deletes, so every intermediate file
-  is a valid manifest (a bare category is the documented step before its first
-  row, and a surface never selects a style before `add-style` declares it). A
-  refused verb leaves the file byte-identical, keeps staging intact and its
-  guard text (for example the mapped-variant delete refusal) reaches the
-  drawer verbatim.
+  `itr mapping set`; inserting a placeholder into existing art ->
+  `itr template set-placeholder` per chosen shape, before the pin. OPACITY_*
+  insertion is a documented blocking gap: itr v0.5.0 has no verb for
+  `fill-opacity`/`stroke-opacity`, so the action refuses and names the gap
+  instead of writing a wrong paint value. The plan is ordered groups -> styles
+  -> surface styles -> template files -> variant rows -> placeholder rewrites
+  -> pins -> deletes, so every intermediate file is a valid manifest (a bare
+  category is the documented step before its first row, and a surface never
+  selects a style before `add-style` declares it). A refused verb leaves the
+  file byte-identical, keeps staging intact and its guard text (for example
+  the mapped-variant delete refusal) reaches the drawer verbatim.
 
 `lib/workbench/` is pure (node-testable): `layout.ts` (geometry + the declared
 call sites), `manifest-read.ts` (the schema_major 2 row reader: surface, serves,
@@ -184,25 +196,30 @@ corpus model built from those rows plus the CLI's art table),
 `manifest-verbs.ts` (pure argv builders for `itr manifest ...`), `art.ts`
 (surface contract, token-role fallbacks, the dashed empty placeholder),
 `serialize.ts` (import normalisation/parsing), `import.ts` (the token/ladder
-proposal) and `engine.ts` (staging, popover models, the typed save plan).
-`ui/workbench/` is the GTK view plus the GJS write executor.
+proposal), `show-cache.ts` (the mtime-keyed show cache key + in-memory TTL
+cache) and `engine.ts` (staging, popover models, the typed save plan).
+`lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
+view plus the GJS write executor and the XDG disk cache.
 
-The executable acceptance contract is the eight-fixture suite adapted from the
+The executable acceptance contract is the ten-fixture suite adapted from the
 validated mockup:
 
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
-                                    # import, save, byteidentity - 8/8
+                                    # import, save, byteidentity, corpus,
+                                    # placeholder - 10/10
 node tests/workbench.mjs            # engine + corpus-reader unit suite
 ```
 
-Both run inside `make test`. The suite runs against a byte snapshot of the
-authoring checkout (`tests/fixtures/corpus/`: `dotfiles-assets` v1.1.0
-`icons/mappings/icons.yaml`, 23 groups / 132 rows, plus the template files for
-the canvas groups), so it is hermetic and still the real corpus;
+Both run inside `make test`. The suite runs against byte snapshots of the
+authoring checkout (`tests/fixtures/corpus/`: the v1.1.0 row-set plus the
+v1.2.0 live corpus `icons-v1.2.0.yaml`, 23 groups / 132 rows, and the template
+files for the canvas groups), so it is hermetic and still the real corpus;
 `ICME_CORPUS_MANIFEST=<live icons.yaml> node tests/workbench.mjs` parses the
-live checkout and asserts it agrees with the snapshot. The fixture file's
-header records the two honest adaptations: the mockup was a browser page (so
+live checkout and asserts it agrees with the v1.2.0 snapshot. The `corpus`
+fixture is the regression: `network` must survive the v1.2.0 reader and a
+missing art table, and the slot must paint once the show lands. The fixture
+file's header records the two honest adaptations: the mockup was a browser page (so
 `syntax` is module-load + ASCII-chrome audit and compile is
 `make typecheck`/`make bundle`), and GTK widget pixels are not measurable from
 node (so `paint` pins the true-size contract and every slot's save-truth bytes,
@@ -336,6 +353,15 @@ links `config/ags-icme`; `dotfiles-assets` owns the keybind described as
 **Open icon color mapping editor** (SUPER+I) and the
 `icon-color-mapping-editor` launcher. This repo does not provision or edit
 those repos; it proves only the app-side contract.
+
+The app-side half of the one-press toggle is here: `app.tsx` composes the one
+`requestHandler` slot, routes `appearance-refresh` to the platform helper and
+routes `toggle`/`show` to `lib/requests.ts`, which **presents/focuses** the one
+window (never hides it). The launcher probes `ags request toggle` first, so a
+second press during a cold start can no longer close the window it just
+opened; Escape still hides. A reply is flushed on the next loop turn so a
+request that lands while GTK is still mapping the window cannot leave the
+caller waiting.
 
 ## Known divergence
 

@@ -173,7 +173,6 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   // declared call-site layout and replaces every group the canvas resolves.
   function loadCorpus(): void {
     const loaded = props.show();
-    if (!loaded) return;
     const current = props.inputs();
     // A different edit target is a different checkout: staged rows must never
     // travel to it (the save writes the CURRENT `inputs()`).
@@ -185,7 +184,12 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     try {
       const text = manifestText(current.iconsYaml);
       if (text === null) throw new Error(`cannot read ${current.iconsYaml}`);
-      engine.setCorpus(buildCorpus(readManifestRows(text), artFromShow(loaded)));
+      // Structure is the manifest, art is the CLI's payload: load the groups
+      // now (even while the show is still in flight) so a call site never
+      // reports "no group" just because the subprocess has not answered yet.
+      const rows = readManifestRows(text);
+      const art = loaded ? artFromShow(loaded) : {};
+      engine.setCorpus(buildCorpus(rows, art));
       corpusError = null;
     } catch (error) {
       corpusError = `corpus failed to load: ${String(error)}`;
@@ -274,14 +278,18 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   // a palette change (the appearance plane) repaints without losing staging
+  // The corpus effect is registered FIRST: canvas paint must never run before
+  // the structural corpus exists (a paint-time throw used to abort the mount
+  // queue and leave the workbench with an empty corpus forever).
+  createEffect(() => {
+    props.show();
+    props.inputs().iconsYaml;
+    loadCorpus();
+  });
   createEffect(() => {
     engine.setPalette(props.palette());
     canvas.repaint();
     if (popover.widget.get_visible()) popover.rerender();
-  });
-  createEffect(() => {
-    props.show();
-    loadCorpus();
   });
   createEffect(() => {
     const message = props.notice();

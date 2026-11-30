@@ -30,6 +30,7 @@ import {
   manifestDeleteVariant,
   manifestSetSurfaceStyle,
   mappingSet,
+  templateSetPlaceholder,
 } from "../../lib/itr.ts";
 import { publishIcmeSaved } from "../../lib/icme-saved-gio.ts";
 import type { SavePlan, SaveWriter } from "../../lib/workbench/engine.ts";
@@ -113,6 +114,19 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
               templateDir: context.templateDir,
             });
             break;
+          case "placeholder": {
+            const path = GLib.build_filenamev([
+              context.templateDir,
+              ...write.templateRel.split("/"),
+            ]);
+            if (!GLib.file_test(path, GLib.FileTest.EXISTS)) {
+              throw new Error(`template does not exist: ${path}`);
+            }
+            for (const shapeId of write.shapeIds) {
+              await templateSetPlaceholder(path, shapeId, write.token);
+            }
+            break;
+          }
           case "delete":
             await manifestDeleteVariant({
               iconsYaml: context.iconsYaml,

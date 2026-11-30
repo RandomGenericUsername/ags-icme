@@ -27,12 +27,12 @@
 //
 // Usage: node tests/workbench-fixtures.mjs
 
-import { Workbench, isResolved } from "../lib/workbench/engine.ts";
+import { Workbench, buildCorpus, isResolved } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, SCENE, zoomScale } from "../lib/workbench/layout.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import { manifestSetSurfaceStyleArgv } from "../lib/workbench/manifest-verbs.ts";
-import { CORPUS } from "./corpus-fixture.mjs";
+import { CORPUS, V12_CORPUS, V12_ROWS } from "./corpus-fixture.mjs";
 
 const results = [];
 let failures = 0;
@@ -114,6 +114,12 @@ await fixture("paint", () => {
   assert(CHROME.panelWidth === 340, `panel is ${CHROME.panelWidth}px, want 340`);
   assert(CHROME.rowHeight === 44, `panel row is ${CHROME.rowHeight}px, want 44`);
   assert(CHROME.panelIcon === 20, `panel icon is ${CHROME.panelIcon}px, want 20`);
+  assert(CHROME.rowChevron === 10, `panel chevron is ${CHROME.rowChevron}px, want 10`);
+  assert(workbench.panelVisible() === false, "the connectivity panel must start closed");
+  assert(workbench.togglePanel() === true, "the opener bar icon must open the panel");
+  assert(workbench.panelVisible() === true, "the panel did not open");
+  assert(workbench.setPanelOpen(false) === false, "the panel did not close");
+  assert(workbench.slots.length === 9, "the panel toggle changed the slot layout");
   assert(zoomScale("fit", 960, 540) === 0.5, "fit zoom is not computed from the viewport");
   assert(zoomScale("1", 960, 540) === 1 && zoomScale("2", 960, 540) === 2, "1:1 / 2x are fixed scales");
   const bar = workbench.slotBytes("bar-volume");
@@ -440,6 +446,81 @@ await fixture("byteidentity", () => {
   assert(!/\{\{/.test(bold), "the bold row is not fully substituted");
   assert(canonicalize(canonicalize(bold)) === canonicalize(bold), "the bold row is not a serialization fixpoint");
   return "substitute() family-typed + deterministic; network = same-strip outside-in dimming ladder on the real corpus art (4 arcs, 2 dimmed)";
+});
+
+// ---- fixture 9: corpus (v1.2.0 reader + structure survives no art) --------
+await fixture("corpus", () => {
+  const workbench = new Workbench({ corpus: V12_CORPUS, palette: FALLBACK_PALETTE });
+  assert(workbench.group("network") !== undefined, "the v1.2.0 corpus dropped the network group");
+  assert(Object.keys(workbench.groups).length === 23, `v1.2.0 groups: ${Object.keys(workbench.groups).length}`);
+  const bytes = workbench.slotBytes("bar-network");
+  assert(bytes.includes("<svg"), "the network bar slot did not paint");
+  assert(isResolved(bytes), "the network bar slot still holds a substitution marker");
+  assert(workbench.variantsOf("network").length === 23, "the v1.2.0 network row count moved");
+  assert(workbench.variantFor("network", "wifi-medium") === "wifi-medium-default", "the network state table moved");
+  // the old failure mode: the show subprocess had not answered yet. Structure
+  // must exist (no "corpus has no group"), art may legitimately be empty.
+  const structural = new Workbench({ corpus: buildCorpus(V12_ROWS, {}) });
+  assert(structural.missing("network") === false, "a structure-only corpus dropped the group");
+  assert(Object.keys(structural.groups).length === 23, "a structure-only corpus dropped groups");
+  assert(structural.slotBytes("bar-network") === "", "structure-only art should be empty until the show lands");
+  return "v1.2.0 fixture: 23 groups, network present, 9 slots resolve; structure survives a missing art table";
+});
+
+// ---- fixture 10: placeholder (insert into existing art + pin) -------------
+await fixture("placeholder", async () => {
+  const workbench = bench(FALLBACK_PALETTE);
+  const before = workbench.render("volume", "max", "wallpaper");
+  const added = workbench.addPlaceholder({
+    group: "volume",
+    variant: "max",
+    shapeId: 1,
+    token: "COLOR_HIGHLIGHT",
+    role: "primary",
+  });
+  assert(added.ok, `add placeholder refused: ${added.reason}`);
+  assert((added.shapeIds ?? []).join(",") === "1", `touched shapes: ${(added.shapeIds ?? []).join(",")}`);
+  const inserted = workbench.render("volume", "max", "wallpaper");
+  assert(inserted.includes(FALLBACK_PALETTE.primary), "the inserted token did not take the pinned role");
+  assert(!/\{\{/.test(inserted), "the inserted token is unresolved");
+  const plan = workbench.writeInstructions();
+  assert(
+    plan.map((write) => write.kind).join(",") === "placeholder,pin",
+    `placeholder plan order: ${plan.map((write) => write.kind).join(",")}`,
+  );
+  assert(
+    plan[0].kind === "placeholder" &&
+      plan[0].templateRel === "volume/default/icon.svg" &&
+      plan[0].shapeIds.join(",") === "1" &&
+      plan[0].token === "COLOR_HIGHLIGHT",
+    `placeholder write wrong: ${JSON.stringify(plan[0])}`,
+  );
+  assert(
+    plan[1].kind === "pin" && plan[1].token === "COLOR_HIGHLIGHT" && plan[1].value === "primary",
+    `pin write wrong: ${JSON.stringify(plan[1])}`,
+  );
+  let written = null;
+  const saved = await workbench.save({
+    async apply(next) {
+      written = next;
+    },
+  });
+  assert(saved.ok, `save failed: ${saved.error}`);
+  assert(written !== null && written.writes.map((write) => write.kind).join(",") === "placeholder,pin", "writer plan wrong");
+  assert(workbench.render("volume", "max", "wallpaper") !== before, "the saved art did not change");
+  assert(
+    workbench.tokenFields("volume", "max", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
+    "the saved placeholder is missing from the editor",
+  );
+  const blocked = bench().addPlaceholder({
+    group: "volume",
+    variant: "max",
+    shapeId: 1,
+    token: "OPACITY_EXTRA",
+    role: "primary",
+  });
+  assert(blocked.ok === false && blocked.blocked === true, "OPACITY insertion must be a blocking finding");
+  return "COLOR_* inserted at shape 1 then pinned to primary: render truth, template -> pin plan, save joins it; OPACITY_* names the itr gap";
 });
 
 const passed = results.filter((entry) => entry.ok).length;

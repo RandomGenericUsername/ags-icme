@@ -1,0 +1,956 @@
+battery:
+  surface: wallpaper
+  # One row serves both the bar (wallpaper ink) and the battery panel (dark-glass
+  # ink). The surface dimension replaces the five `system-battery-*` rows that
+  # existed only to re-render this art with the panel ink.
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    COLOR_ACCENT: primary
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: battery-0
+      template: status-bar/battery/battery-0/default/icon.svg
+      output: battery-0.svg
+    - name: battery-25
+      template: status-bar/battery/battery-25/default/icon.svg
+      output: battery-25.svg
+    - name: battery-50
+      template: status-bar/battery/battery-50/default/icon.svg
+      output: battery-50.svg
+    - name: battery-75
+      template: status-bar/battery/battery-75/default/icon.svg
+      output: battery-75.svg
+    - name: battery-100
+      template: status-bar/battery/battery-100/default/icon.svg
+      output: battery-100.svg
+    - name: battery-0-charging
+      template: status-bar/battery/battery-0-charging/default/icon.svg
+      output: battery-0-charging.svg
+    - name: battery-25-charging
+      template: status-bar/battery/battery-25-charging/default/icon.svg
+      output: battery-25-charging.svg
+    - name: battery-50-charging
+      template: status-bar/battery/battery-50-charging/default/icon.svg
+      output: battery-50-charging.svg
+    - name: battery-75-charging
+      template: status-bar/battery/battery-75-charging/default/icon.svg
+      output: battery-75-charging.svg
+    - name: battery-100-charging
+      template: status-bar/battery/battery-100-charging/default/icon.svg
+      output: battery-100-charging.svg
+    - name: plugged
+      template: status-bar/battery/plugged/default/icon.svg
+      output: plugged.svg
+  bar_mappings:
+    widget: battery
+    icon_size: 24
+    states:
+      discharging-0: battery-0
+      discharging-25: battery-25
+      discharging-50: battery-50
+      discharging-75: battery-75
+      discharging-100: battery-100
+      charging-0: battery-0-charging
+      charging-25: battery-25-charging
+      charging-50: battery-50-charging
+      charging-75: battery-75-charging
+      charging-100: battery-100-charging
+      plugged: plugged
+
+network:
+  surface: wallpaper
+  # Three declared styles, one state vocabulary. A row is one `state x style`
+  # cell; the state table below still resolves a state key to its DEFAULT-style
+  # row, so the bar keeps asking for `wifi-full` while a panel may select the
+  # bold or rounded drawing of the same state.
+  styles:
+    - default
+    - bold
+    - rounded
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+    COLOR_CROSS: error
+    COLOR_WARNING: tertiary
+    # Level params: every arc is drawn, the level dims the outer ones. Each row
+    # overrides only the arcs its level de-emphasises.
+    OPACITY_ARC_1: "1"
+    OPACITY_ARC_2: "1"
+    OPACITY_ARC_3: "1"
+    OPACITY_ARC_4: "1"
+  variants:
+    - name: wifi-full-default
+      state: wifi-full
+      style: default
+      template: status-bar/network/wifi-full/default/icon.svg
+      output: wifi-full-default.svg
+    - name: wifi-full-bold
+      state: wifi-full
+      style: bold
+      template: status-bar/network/wifi-full/bold/icon.svg
+      output: wifi-full-bold.svg
+    - name: wifi-full-rounded
+      state: wifi-full
+      style: rounded
+      template: status-bar/network/wifi-full/rounded/icon.svg
+      output: wifi-full-rounded.svg
+    # high/medium/low default share one canonical drawing (one template, three
+    # param sets); `wifi-full` keeps its own art because its path data differs.
+    - name: wifi-high-default
+      state: wifi-high
+      style: default
+      template: status-bar/network/wifi/default/icon.svg
+      output: wifi-high-default.svg
+      color_mappings:
+        OPACITY_ARC_1: "0.5"
+    - name: wifi-high-bold
+      state: wifi-high
+      style: bold
+      template: status-bar/network/wifi-high/bold/icon.svg
+      output: wifi-high-bold.svg
+    - name: wifi-high-rounded
+      state: wifi-high
+      style: rounded
+      template: status-bar/network/wifi/rounded/icon.svg
+      output: wifi-high-rounded.svg
+      color_mappings:
+        OPACITY_ARC_1: "0.5"
+    - name: wifi-medium-default
+      state: wifi-medium
+      style: default
+      template: status-bar/network/wifi/default/icon.svg
+      output: wifi-medium-default.svg
+      color_mappings:
+        OPACITY_ARC_1: "0.5"
+        OPACITY_ARC_2: "0.5"
+    - name: wifi-medium-bold
+      state: wifi-medium
+      style: bold
+      template: status-bar/network/wifi-medium/bold/icon.svg
+      output: wifi-medium-bold.svg
+    - name: wifi-medium-rounded
+      state: wifi-medium
+      style: rounded
+      template: status-bar/network/wifi/rounded/icon.svg
+      output: wifi-medium-rounded.svg
+      color_mappings:
+        OPACITY_ARC_1: "0.5"
+        OPACITY_ARC_2: "0.5"
+    - name: wifi-low-default
+      state: wifi-low
+      style: default
+      template: status-bar/network/wifi/default/icon.svg
+      output: wifi-low-default.svg
+      color_mappings:
+        OPACITY_ARC_1: "0.5"
+        OPACITY_ARC_2: "0.5"
+        OPACITY_ARC_3: "0.5"
+    - name: wifi-low-bold
+      state: wifi-low
+      style: bold
+      template: status-bar/network/wifi-low/bold/icon.svg
+      output: wifi-low-bold.svg
+    - name: wifi-low-rounded
+      state: wifi-low
+      style: rounded
+      template: status-bar/network/wifi/rounded/icon.svg
+      output: wifi-low-rounded.svg
+      color_mappings:
+        OPACITY_ARC_1: "0.5"
+        OPACITY_ARC_2: "0.5"
+        OPACITY_ARC_3: "0.5"
+    - name: wifi-not-connected-default
+      state: wifi-not-connected
+      style: default
+      template: status-bar/network/wifi-not-connected/default/icon.svg
+      output: wifi-not-connected-default.svg
+    - name: wifi-not-connected-bold
+      state: wifi-not-connected
+      style: bold
+      template: status-bar/network/wifi-not-connected/bold/icon.svg
+      output: wifi-not-connected-bold.svg
+    - name: wifi-not-connected-rounded
+      state: wifi-not-connected
+      style: rounded
+      template: status-bar/network/wifi-not-connected/rounded/icon.svg
+      output: wifi-not-connected-rounded.svg
+    - name: wifi-no-internet-default
+      state: wifi-no-internet
+      style: default
+      template: status-bar/network/wifi-no-internet/default/icon.svg
+      output: wifi-no-internet-default.svg
+    - name: wifi-no-internet-bold
+      state: wifi-no-internet
+      style: bold
+      template: status-bar/network/wifi-no-internet/bold/icon.svg
+      output: wifi-no-internet-bold.svg
+    - name: wifi-no-internet-rounded
+      state: wifi-no-internet
+      style: rounded
+      template: status-bar/network/wifi-no-internet/rounded/icon.svg
+      output: wifi-no-internet-rounded.svg
+    # bold and rounded are byte-identical for this glyph, so both rows name the
+    # one surviving drawing.
+    - name: ethernet-connected-default
+      state: ethernet-connected
+      style: default
+      template: status-bar/network/ethernet-connected/default/icon.svg
+      output: ethernet-connected-default.svg
+    - name: ethernet-connected-bold
+      state: ethernet-connected
+      style: bold
+      template: status-bar/network/ethernet-connected/bold/icon.svg
+      output: ethernet-connected-bold.svg
+    - name: ethernet-connected-rounded
+      state: ethernet-connected
+      style: rounded
+      template: status-bar/network/ethernet-connected/bold/icon.svg
+      output: ethernet-connected-rounded.svg
+    - name: ethernet-no-internet-default
+      state: ethernet-no-internet
+      style: default
+      template: status-bar/network/ethernet-no-internet/default/icon.svg
+      output: ethernet-no-internet-default.svg
+    - name: ethernet-not-connected-default
+      state: ethernet-not-connected
+      style: default
+      template: status-bar/network/ethernet-not-connected/default/icon.svg
+      output: ethernet-not-connected-default.svg
+
+  bar_mappings:
+    widget: network
+    icon_size: 24
+    states:
+      wifi-full: wifi-full-default
+      wifi-high: wifi-high-default
+      wifi-medium: wifi-medium-default
+      wifi-low: wifi-low-default
+      wifi-not-connected: wifi-not-connected-default
+      wifi-no-internet: wifi-no-internet-default
+      ethernet-connected: ethernet-connected-default
+      ethernet-no-internet: ethernet-no-internet-default
+      ethernet-not-connected: ethernet-not-connected-default
+
+wlogout:
+  surface: wallpaper
+  # Full-screen wallpaper with transparent buttons: the glyph floats over the
+  # image, so it pins the wallpaper ink itself instead of inheriting defaults.
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: hibernate
+      template: wlogout/hibernate/default/icon.svg
+      output: hibernate.svg
+    - name: lock
+      template: wlogout/lock/default/icon.svg
+      output: lock.svg
+    - name: logout
+      template: wlogout/logout/default/icon.svg
+      output: logout.svg
+    - name: reboot
+      template: wlogout/reboot/default/icon.svg
+      output: reboot.svg
+    - name: shutdown
+      template: wlogout/shutdown/default/icon.svg
+      output: shutdown.svg
+    - name: suspend
+      template: wlogout/suspend/default/icon.svg
+      output: suspend.svg
+
+power-menu:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - solid
+  color_mappings:
+    COLOR_BACKGROUND: primary_container
+    COLOR_SECONDARY: secondary
+    COLOR_ACCENT: primary
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: power-menu-default
+      template: status-bar/power-menu/default/icon.svg
+      output: power-menu-default.svg
+    - name: power-menu-modern-gradient
+      template: status-bar/power-menu/modern/gradient.svg
+      output: power-menu-modern-gradient.svg
+    - name: power-menu-modern-with-background
+      template: status-bar/power-menu/modern/with-background.svg
+      output: power-menu-modern-with-background.svg
+      # Paints its own disc, so it is not over the wallpaper: solid, and the ink
+      # is the matching on-container role.
+      surface: solid
+      color_mappings:
+        COLOR_FOREGROUND: on_primary_container
+
+  bar_mappings:
+    widget: power-menu
+    icon_size: 24
+    states:
+      default: power-menu-default
+
+# Power-mode row glyphs for the battery status panel (add-battery-status-panel).
+#
+# Deliberately NOT a bar group. These glyphs are consumed by the battery
+# panel's power-mode list, whose rows sit on the DARK GLASS panel surface
+# (alpha(@color_00, 0.94) over a transparent window), never over the
+# wallpaper. So the group declares `surface: dark-glass` and pins
+# `COLOR_FOREGROUND` to the panel ink (`on_surface`); the glyph reads correctly
+# on dark glass. Contrast `battery`, which floats over the wallpaper and pins
+# `on_backdrop`.
+#
+# `balanced` / `powersave` / `performance` are the only variants on purpose —
+# the daemon's `Powersave++` and `Performance++` tiers are the SAME mode pushed
+# further, not different modes, so `glyphForTier()` resolves their tiers back to
+# the base mode's variant rather than inventing a glyph that would
+# misrepresent them.
+power-mode:
+  surface: dark-glass
+  color_mappings:
+    COLOR_FOREGROUND: on_surface
+  variants:
+    - name: powersave
+      template: power-mode/powersave/default/icon.svg
+      output: power-mode-powersave.svg
+    - name: balanced
+      template: power-mode/balanced/default/icon.svg
+      output: power-mode-balanced.svg
+    - name: performance
+      template: power-mode/performance/default/icon.svg
+      output: power-mode-performance.svg
+
+  # The uniform icon contract (AD-7): the panel emits a STATE KEY
+  # (`power-mode-powersave`), not a variant. The table maps key -> variant so the
+  # mode glyph resolves through the same chain as every other icon. An undeclared
+  # tier folds to the `unknown` glyph, whose `power-mode-unknown` key is absent
+  # here by design: it blanks rather than crashing (the cell still renders its
+  # label). `widget`/`icon_size` are the shared table shape.
+  bar_mappings:
+    widget: power-mode
+    icon_size: 24
+    states:
+      power-mode-powersave: powersave
+      power-mode-balanced: balanced
+      power-mode-performance: performance
+
+capture-tool:
+  surface: dark-glass
+  color_mappings:
+    COLOR_FOREGROUND: on_surface
+    COLOR_ACCENT: primary
+  variants:
+    - name: camera
+      template: capture-tool/default/camera.svg
+      output: capture-tool-camera.svg
+    - name: video
+      template: capture-tool/default/video.svg
+      output: capture-tool-video.svg
+    - name: region
+      template: capture-tool/default/region.svg
+      output: capture-tool-region.svg
+    - name: monitor
+      template: capture-tool/default/monitor.svg
+      output: capture-tool-monitor.svg
+    - name: window
+      template: capture-tool/default/window.svg
+      output: capture-tool-window.svg
+    - name: clipboard
+      template: capture-tool/default/clipboard.svg
+      output: capture-tool-clipboard.svg
+    - name: save
+      template: capture-tool/default/save.svg
+      output: capture-tool-save.svg
+    - name: speaker
+      template: capture-tool/default/speaker.svg
+      output: capture-tool-speaker.svg
+    # The mic art is single-sourced from the bar-facing `microphone` group
+    # (microphone/default/mic-on.svg); this variant re-exports it under the
+    # capture tool's frozen variant name so the capture UI keeps resolving
+    # `capture-tool/mic` without its own copy of the artwork.
+    - name: mic
+      template: microphone/default/mic-on.svg
+      output: capture-tool-mic.svg
+    - name: info
+      template: capture-tool/default/info.svg
+      output: capture-tool-info.svg
+    - name: warning
+      template: capture-tool/default/warning.svg
+      output: capture-tool-warning.svg
+    - name: pause
+      template: capture-tool/default/pause.svg
+      output: capture-tool-pause.svg
+    - name: play
+      template: capture-tool/default/play.svg
+      output: capture-tool-play.svg
+    - name: stop
+      template: capture-tool/default/stop.svg
+      output: capture-tool-stop.svg
+    # Notification tints: the same glyphs recoloured per outcome so the cards
+    # read at a glance (success = primary, the action role of the capture
+    # stack; failure = error). A variant pin is reserved for a genuine tint, so
+    # these render as tinted copies while the base variants stay on the group's
+    # panel ink.
+    - name: camera-accent
+      template: capture-tool/default/camera.svg
+      output: capture-tool-camera-accent.svg
+      color_mappings:
+        COLOR_FOREGROUND: primary
+    - name: video-accent
+      template: capture-tool/default/video.svg
+      output: capture-tool-video-accent.svg
+      color_mappings:
+        COLOR_FOREGROUND: primary
+    - name: warning-caution
+      template: capture-tool/default/warning.svg
+      output: capture-tool-warning-caution.svg
+      color_mappings:
+        COLOR_FOREGROUND: error
+
+email-client:
+  surface: wallpaper
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: email-client
+      template: status-bar/email-client/default/icon.svg
+      output: email-client.svg
+
+wallpaper-selector:
+  surface: wallpaper
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: wallpaper-selector
+      template: status-bar/wallpaper-selector/default/wallpaper-selector.svg
+      output: wallpaper-selector.svg
+
+wallpaper-progress:
+  surface: dark-glass
+  # The picture glyph is byte-identical to `ui/image`, so the one drawing is
+  # re-exported here instead of carried twice.
+  color_mappings:
+    COLOR_FOREGROUND: on_surface
+  variants:
+    - name: picture
+      template: ui/image/default/icon.svg
+      output: wallpaper-progress-picture.svg
+    - name: check-circle
+      template: status-bar/wallpaper-progress/default/check-circle.svg
+      output: wallpaper-progress-check-circle.svg
+
+btop:
+  surface: wallpaper
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+    COLOR_JOIN: on_backdrop
+  variants:
+    - name: btop
+      template: status-bar/btop/default/icon.svg
+      output: btop.svg
+
+thunderbird:
+  surface: wallpaper
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: thunderbird
+      template: status-bar/thunderbird/default/icon.svg
+      output: thunderbird.svg
+
+tray:
+  surface: wallpaper
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: tidal
+      template: status-bar/tray/tidal/default/icon.svg
+      output: tray-tidal.svg
+
+ui:
+  surface: solid
+  color_mappings:
+    COLOR_FOREGROUND: on_surface
+    COLOR_ACCENT: primary
+  variants:
+    - name: search
+      template: ui/search/default/icon.svg
+      output: ui-search.svg
+    - name: text
+      template: ui/text/default/icon.svg
+      output: ui-text.svg
+    - name: image
+      template: ui/image/default/icon.svg
+      output: ui-image.svg
+    - name: link
+      template: ui/link/default/icon.svg
+      output: ui-link.svg
+    - name: code
+      template: ui/code/default/icon.svg
+      output: ui-code.svg
+    - name: color
+      template: ui/color/default/icon.svg
+      output: ui-color.svg
+    - name: emoji
+      template: ui/emoji/default/icon.svg
+      output: ui-emoji.svg
+
+settings:
+  surface: wallpaper
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: default
+      template: status-bar/settings/default/icon.svg
+      output: status-bar-settings.svg
+
+  bar_mappings:
+    widget: settings
+    icon_size: 24
+    states:
+      default: default
+
+# Bluetooth. TWO states only — `on` and `off` — because that is what the art
+# distinguishes: the bare rune, and the rune with a slash. "Off" therefore reads
+# as SHAPE, not as dimness, which survives any wallpaper and any colour-vision
+# profile.
+#
+# ONE category, two art sets, and the style axis carries the choice:
+#
+#   rune   the bare bar glyph that floats over the wallpaper;
+#   badge  the circle-badged panel glyph (the panel's real drawing).
+#
+# `surface_styles` is the last link — it says which style a SURFACE renders, so
+# the bar and the panel choose independently instead of living in two groups.
+# It is a render-time choice: ANY served surface may select ANY declared style
+# (flip `wallpaper: badge` and the bar legally renders the panel drawing). The
+# defaults below are today's behaviour (bar/wallpaper = rune, panel/dark-glass =
+# badge), so nothing changes on screen until an entry is flipped.
+bluetooth:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  styles:
+    - rune
+    - badge
+  surface_styles:
+    wallpaper: rune
+    dark-glass: badge
+  # The group pin is the bar ink, checked against the group's default `surface`
+  # (`wallpaper` -> `on_backdrop`). The badge rows carry the panel's own ink as a
+  # genuine per-style pin (see below): a pin is a tint, and the panel ink is not
+  # the bar ink.
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: bluetooth-on
+      state: bluetooth-on
+      style: rune
+      template: status-bar/bluetooth/on/default/icon.svg
+      output: bluetooth-on.svg
+    - name: bluetooth-off
+      state: bluetooth-off
+      style: rune
+      template: status-bar/bluetooth/off/default/icon.svg
+      output: bluetooth-off.svg
+    # The panel drawing names the REAL settings-panel badge template, not a
+    # copy, so the two surfaces cannot drift apart. The pins are the panel's
+    # real pins, unchanged: on = the accent tint, off = the panel ink. They are
+    # genuine tints, not restatements of the group's bar pin, so they stay on the
+    # row whether it renders on dark-glass or is selected over the wallpaper. A
+    # row-level `surface` would narrow the style again; these rows are served on
+    # every surface of the group.
+    - name: bluetooth-on-badge
+      state: bluetooth-on
+      style: badge
+      template: settings-panel/bluetooth/default/icon.svg
+      output: bluetooth-on-badge.svg
+      color_mappings:
+        COLOR_FOREGROUND: primary
+    - name: bluetooth-off-badge
+      state: bluetooth-off
+      style: badge
+      template: settings-panel/bluetooth/default/icon.svg
+      output: bluetooth-off-badge.svg
+      color_mappings:
+        COLOR_FOREGROUND: on_surface
+
+  bar_mappings:
+    widget: bluetooth
+    icon_size: 24
+    states:
+      # NOTE: the keys are deliberately NOT bare `on:` / `off:`. YAML 1.1
+      # resolves those to booleans, so `states` would come out of the parser
+      # with `True`/`False` keys and every lookup in the bar widget would miss.
+      # The other bar groups dodge this the same way (network uses
+      # `wifi-not-connected`, not `off`), so this follows house style.
+      bluetooth-on: bluetooth-on
+      bluetooth-off: bluetooth-off
+
+settings-panel:
+  surface: dark-glass
+  color_mappings:
+    COLOR_FOREGROUND: on_surface
+    # Signal ladders: all bars/arcs are always drawn; a level dims the outer
+    # ones. The four params default to fully lit and each ladder row overrides
+    # the steps its level de-emphasises (outside-in).
+    OPACITY_BAR_1: "1"
+    OPACITY_BAR_2: "1"
+    OPACITY_BAR_3: "1"
+    OPACITY_BAR_4: "1"
+    OPACITY_ARC_1: "1"
+    OPACITY_ARC_2: "1"
+    OPACITY_ARC_3: "1"
+    OPACITY_ARC_4: "1"
+  variants:
+    # The settings gear is one drawing: the bar and the panel re-export the
+    # same template, so the shape cannot drift between them.
+    - name: settings
+      template: status-bar/settings/default/icon.svg
+      output: settings-panel-settings.svg
+    # The capability glyphs bake their own on/off tint through ITR (primary
+    # when on, panel ink when off) so the panel renders bare glyphs — no CSS
+    # filter, no background box. A variant pin is the on-state tint; the off
+    # variant inherits the group ink (on some wallpapers the accent and the
+    # neutral are near-identical, so hue cannot carry the state and the panel
+    # dims the off glyph via opacity — brightness, not hue, carries "off").
+    - name: wifi
+      template: settings-panel/wifi/default/icon.svg
+      output: settings-panel-wifi.svg
+      color_mappings:
+        COLOR_FOREGROUND: primary
+    - name: wifi-off
+      template: settings-panel/wifi/default/icon.svg
+      output: settings-panel-wifi-off.svg
+    - name: bluetooth
+      template: settings-panel/bluetooth/default/icon.svg
+      output: settings-panel-bluetooth.svg
+      color_mappings:
+        COLOR_FOREGROUND: primary
+    - name: bluetooth-off
+      template: settings-panel/bluetooth/default/icon.svg
+      output: settings-panel-bluetooth-off.svg
+    # Hyprmod is a stateless action, so it inherits the group ink.
+    - name: hyprmod
+      template: settings-panel/hyprmod/default/icon.svg
+      output: settings-panel-hyprmod.svg
+    # Signal-strength glyphs for the Bluetooth row.
+    - name: signal-low
+      template: settings-panel/signal/default/icon.svg
+      output: settings-panel-signal-low.svg
+      color_mappings:
+        OPACITY_BAR_1: "0.5"
+        OPACITY_BAR_2: "0.5"
+        OPACITY_BAR_3: "0.5"
+    - name: signal-medium
+      template: settings-panel/signal/default/icon.svg
+      output: settings-panel-signal-medium.svg
+      color_mappings:
+        OPACITY_BAR_1: "0.5"
+        OPACITY_BAR_2: "0.5"
+    - name: signal-good
+      template: settings-panel/signal/default/icon.svg
+      output: settings-panel-signal-good.svg
+      color_mappings:
+        OPACITY_BAR_1: "0.5"
+    - name: signal-high
+      template: settings-panel/signal/default/icon.svg
+      output: settings-panel-signal-high.svg
+    # Bluetooth signal-strength glyphs WITH the circle badge, so the row leads
+    # with the same circle-badged mark the Wi-Fi network rows use. The badge
+    # takes COLOR_BACKGROUND, the bars take COLOR_FOREGROUND, and the four
+    # steps are a progressive opacity ladder (full -> good -> medium -> low,
+    # one more bar dimmed per step). All four share one drawing.
+    #
+    # These REPLACE the bare `signal-*` family above for the row's leading slot:
+    # a bare bar glyph next to a circle-badged Wi-Fi row read as two dialects of
+    # the same control. The bare `signal-*` variants are kept — they are still
+    # resolved by BluetoothContent.tsx today.
+    - name: bluetooth-signal-full
+      template: settings-panel/bluetooth-signal/default/icon.svg
+      output: settings-panel-bluetooth-signal-full.svg
+      color_mappings:
+        COLOR_BACKGROUND: primary_container
+        COLOR_FOREGROUND: on_primary_container
+    - name: bluetooth-signal-good
+      template: settings-panel/bluetooth-signal/default/icon.svg
+      output: settings-panel-bluetooth-signal-good.svg
+      color_mappings:
+        COLOR_BACKGROUND: surface_container_high
+        OPACITY_BAR_1: "0.5"
+    - name: bluetooth-signal-medium
+      template: settings-panel/bluetooth-signal/default/icon.svg
+      output: settings-panel-bluetooth-signal-medium.svg
+      color_mappings:
+        COLOR_BACKGROUND: surface_container_high
+        OPACITY_BAR_1: "0.5"
+        OPACITY_BAR_2: "0.5"
+    - name: bluetooth-signal-low
+      template: settings-panel/bluetooth-signal/default/icon.svg
+      output: settings-panel-bluetooth-signal-low.svg
+      color_mappings:
+        COLOR_BACKGROUND: surface_container_high
+        OPACITY_BAR_1: "0.5"
+        OPACITY_BAR_2: "0.5"
+        OPACITY_BAR_3: "0.5"
+    # WiFi signal-strength glyphs with circle badge for network rows.
+    - name: wifi-signal-full
+      template: settings-panel/wifi-signal/default/icon.svg
+      output: settings-panel-wifi-signal-full.svg
+      color_mappings:
+        COLOR_BACKGROUND: primary_container
+        COLOR_FOREGROUND: on_primary_container
+    - name: wifi-signal-good
+      template: settings-panel/wifi-signal/default/icon.svg
+      output: settings-panel-wifi-signal-good.svg
+      color_mappings:
+        COLOR_BACKGROUND: surface_container_high
+        OPACITY_ARC_1: "0.5"
+    - name: wifi-signal-medium
+      template: settings-panel/wifi-signal/default/icon.svg
+      output: settings-panel-wifi-signal-medium.svg
+      color_mappings:
+        COLOR_BACKGROUND: surface_container_high
+        OPACITY_ARC_1: "0.5"
+        OPACITY_ARC_2: "0.5"
+    - name: wifi-signal-low
+      template: settings-panel/wifi-signal/default/icon.svg
+      output: settings-panel-wifi-signal-low.svg
+      color_mappings:
+        COLOR_BACKGROUND: surface_container_high
+        OPACITY_ARC_1: "0.5"
+        OPACITY_ARC_2: "0.5"
+        OPACITY_ARC_3: "0.5"
+    # Info glyph re-export for the Wi-Fi weak-security row (system icon).
+    # Caution tint follows the warning-caution precedent.
+    - name: info-caution
+      template: capture-tool/default/info.svg
+      output: settings-panel-info-caution.svg
+      color_mappings:
+        COLOR_FOREGROUND: tertiary
+    # Password visibility eye icons for the Wi-Fi prompt (owner-supplied art,
+    # group ink — system icons).
+    - name: password-show
+      template: settings-panel/password-show/default/icon.svg
+      output: settings-panel-password-show.svg
+    - name: password-hide
+      template: settings-panel/password-hide/default/icon.svg
+      output: settings-panel-password-hide.svg
+
+brightness:
+  surface: wallpaper
+  # The group's only call site is the dark-glass settings panel (the slider's
+  # leading glyph). `wallpaper` stays the default so the declared surface and
+  # its `on_backdrop` ink do not move; the panel takes its ink at render time.
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: default
+      template: brightness/default/icon.svg
+      output: brightness.svg
+
+volume:
+  surface: wallpaper
+  # One row serves the bar (wallpaper ink) and the volume panel (dark-glass
+  # ink); the five `system-*` copies are gone with the surface dimension.
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+    # The outer arc is the volume level: medium dims it, max leaves it lit.
+    # muted/lowest/low differ in geometry (the speaker shifts) and keep their
+    # own art.
+    OPACITY_ARC_1: "1"
+  variants:
+    - name: muted
+      template: volume/muted/default/icon.svg
+      output: volume-muted.svg
+    - name: lowest
+      template: volume/lowest/default/icon.svg
+      output: volume-lowest.svg
+    - name: low
+      template: volume/low/default/icon.svg
+      output: volume-low.svg
+    - name: medium
+      template: volume/default/icon.svg
+      output: volume-medium.svg
+      color_mappings:
+        OPACITY_ARC_1: "0.5"
+    - name: max
+      template: volume/default/icon.svg
+      output: volume-max.svg
+
+  # The uniform icon contract (AD-7): code emits a STATE KEY (`volume-medium`),
+  # this table maps key -> variant, and the registry maps variant -> art. The
+  # keys are `<group>-<qualifier>` so a key never collides with another group's
+  # variant name.
+  bar_mappings:
+    widget: volume
+    icon_size: 24
+    states:
+      volume-muted: muted
+      volume-lowest: lowest
+      volume-low: low
+      volume-medium: medium
+      volume-max: max
+
+# Bar-facing microphone indicator. Kept separate from the capture-tool group
+# because the two sit on different surfaces: the bar glyph floats over the
+# wallpaper (`on_backdrop`) while capture-tool renders on its own dark panel.
+# Two states: `mic-on` (idle/active) and `mic-off` (muted); the shape carries
+# the state. One row serves the bar and the dark-glass panel.
+microphone:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    COLOR_FOREGROUND: on_backdrop
+  variants:
+    - name: mic-on
+      template: microphone/default/mic-on.svg
+      output: microphone-mic-on.svg
+    - name: mic-off
+      template: microphone/default/mic-off.svg
+      output: microphone-mic-off.svg
+
+  # The uniform icon contract (AD-7): the bar emits `microphone-mic-on` /
+  # `microphone-mic-off`; this table maps those state keys to the group's two
+  # variants.
+  bar_mappings:
+    widget: microphone
+    icon_size: 24
+    states:
+      microphone-mic-on: mic-on
+      microphone-mic-off: mic-off
+
+# Per-application brand icons for the audio popup's stream rows. A LITERAL-COLOR
+# exception: the variants ship their own fills (brand marks must stay
+# recognisable on any wallpaper), so `color_mappings` is empty and no surface
+# ink is applied. Variant names are the PipeWire `application.icon-name` values
+# (`google-chrome`, `tidal-hifi`, …); the audio state module falls back to
+# `generic` then to the device glyph.
+media-controls:
+  surface: dark-glass
+  # The panel and the bar's media strip paint the same transport row; the strip
+  # sits over the wallpaper, so the group serves that surface too.
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    COLOR_FOREGROUND: on_surface
+  variants:
+    - name: shuffle
+      template: media-controls/shuffle/default/icon.svg
+      output: media-controls-shuffle.svg
+    - name: shuffle-active
+      template: media-controls/shuffle-active/default/icon.svg
+      output: media-controls-shuffle-active.svg
+      color_mappings:
+        COLOR_FOREGROUND: primary
+    - name: repeat
+      template: media-controls/repeat/default/icon.svg
+      output: media-controls-repeat.svg
+      color_mappings:
+        COLOR_FOREGROUND: primary
+    - name: repeat-once
+      template: media-controls/repeat-once/default/icon.svg
+      output: media-controls-repeat-once.svg
+      color_mappings:
+        COLOR_FOREGROUND: primary
+    - name: repeat-off
+      template: media-controls/repeat-off/default/icon.svg
+      output: media-controls-repeat-off.svg
+
+app-icons:
+  surface: dark-glass
+  color_mappings: {}
+  variants:
+    - name: generic
+      template: app-icons/default/generic.svg
+      output: app-icon-generic.svg
+    - name: google-chrome
+      template: app-icons/default/google-chrome.svg
+      output: app-icon-google-chrome.svg
+    - name: chromium
+      template: app-icons/default/chromium.svg
+      output: app-icon-chromium.svg
+    - name: brave-browser
+      template: app-icons/default/brave-browser.svg
+      output: app-icon-brave-browser.svg
+    - name: firefox
+      template: app-icons/default/firefox.svg
+      output: app-icon-firefox.svg
+    - name: spotify
+      template: app-icons/default/spotify.svg
+      output: app-icon-spotify.svg
+    - name: tidal-hifi
+      template: app-icons/default/tidal-hifi.svg
+      output: app-icon-tidal-hifi.svg
+    - name: whatsapp
+      template: app-icons/default/whatsapp.svg
+      output: app-icon-whatsapp.svg
+    - name: youtube
+      template: app-icons/default/youtube.svg
+      output: app-icon-youtube.svg
+    - name: youtube-music
+      template: app-icons/default/youtube-music.svg
+      output: app-icon-youtube-music.svg
+
+# Transport-control glyphs for the audio popup's per-app MPRIS rows and the
+# Output card's master play/pause button (dispatch contract WP-D). Both
+# consumers are rows inside the audio popup, on its dark glass — not the bar —
+# so the ink is the panel ink (`on_surface`), and `surface: dark-glass` says so.
+media-transport:
+  surface: dark-glass
+  # Panel, tray dropdown and the bar's wallpaper strip all draw this row.
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    COLOR_FOREGROUND: on_surface
+  variants:
+    - name: play
+      template: media-transport/default/play.svg
+      output: media-transport-play.svg
+    - name: pause
+      template: media-transport/default/pause.svg
+      output: media-transport-pause.svg
+    - name: previous
+      template: media-transport/default/previous.svg
+      output: media-transport-previous.svg
+    - name: next
+      template: media-transport/default/next.svg
+      output: media-transport-next.svg
+
+# The audio panel's own play/pause group (finish-audio-panel-redesign). A round
+# filled container behind the glyph, used by exactly ONE call site: the main
+# transport button in an app row (AudioPopup.tsx). The existing
+# `media-transport` group is deliberately untouched, so previous/next, the bar
+# and every other surface keep the icons they had -- the separation is by
+# construction, not by care. The owner's art carries its own container, so the
+# circle is tokenized rather than drawn twice: COLOR_BACKGROUND is the
+# GUI-unification primary-action role (`primary`) and COLOR_FOREGROUND is the
+# on-action ink the glyph sits on (`on_primary`).
+media-transport-panel:
+  surface: dark-glass
+  # The filled play button is drawn in the panel, the tray dropdown and the
+  # bar's wallpaper strip alike; the container travels with the art.
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    COLOR_BACKGROUND: primary
+    COLOR_FOREGROUND: on_primary
+  variants:
+    - name: play
+      template: media-transport-panel/default/play.svg
+      output: media-transport-panel-play.svg
+    - name: pause
+      template: media-transport-panel/default/pause.svg
+      output: media-transport-panel-pause.svg

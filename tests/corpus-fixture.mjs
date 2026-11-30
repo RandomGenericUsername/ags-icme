@@ -22,8 +22,14 @@ import { readManifestRows } from "../lib/workbench/manifest-read.ts";
 
 export const FIXTURE_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "corpus");
 export const SNAPSHOT_MANIFEST = path.join(FIXTURE_ROOT, "icons.yaml");
+/** Byte copy of the live v1.2.0 authoring checkout (the REQ-013 regression). */
+export const V12_MANIFEST = path.join(FIXTURE_ROOT, "icons-v1.2.0.yaml");
 
 export function readSnapshot(text = fs.readFileSync(SNAPSHOT_MANIFEST, "utf8")) {
+  return readManifestRows(text);
+}
+
+export function readV12(text = fs.readFileSync(V12_MANIFEST, "utf8")) {
   return readManifestRows(text);
 }
 
@@ -57,4 +63,11 @@ export function loadCorpus() {
   return { rows, corpus: buildCorpus(rows, artFromShow(fixtureShow(rows))) };
 }
 
+/** The v1.2.0 corpus (the authoring checkout shape) for the regression gate. */
+export function loadV12Corpus() {
+  const rows = readV12();
+  return { rows, corpus: buildCorpus(rows, artFromShow(fixtureShow(rows))) };
+}
+
 export const { rows: ROWS, corpus: CORPUS } = loadCorpus();
+export const { rows: V12_ROWS, corpus: V12_CORPUS } = loadV12Corpus();

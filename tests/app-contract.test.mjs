@@ -281,15 +281,21 @@ test("app.tsx applies the ags-icme appearance and no longer applies theme or ski
 test("appearance consumption adds no request command and keeps the bundled fallback", () => {
   const app = readText("app.tsx");
   assert.equal(
-    (app.match(/requestHandler\s*:/g) ?? []).length,
+    (app.match(/requestHandler\s*[:(]/g) ?? []).length,
     1,
-    "the appearance migration must not register a second request handler",
+    "app.tsx registers exactly one request handler (the composition)",
+  );
+  assert.match(
+    app,
+    /argv\[0\] === APPEARANCE_REFRESH_COMMAND/,
+    "the platform helper owns appearance-refresh; the handler only routes it",
   );
   assert.doesNotMatch(
     app,
-    /skin-refresh|skinRefresh|SKIN_REFRESH|PALETTE_REFRESH_COMMAND|argv\[0\]/,
-    "the platform helper owns appearance-refresh; no new request command is added",
+    /skin-refresh|skinRefresh|SKIN_REFRESH|PALETTE_REFRESH_COMMAND|const\s+[A-Z_]+_COMMAND\s*=/,
+    "no new request command is defined in the app",
   );
+  assert.match(app, /handleEditorRequest\(\s*argv,/, "toggle/show route to the one window");
   assert.match(app, /css:\s*style/, "style.css stays the AGS fallback sheet");
 
   const cssPath = join(ROOT, "style.css");
@@ -322,12 +328,16 @@ test("the window size comes from the ags-icme layout tokens", () => {
 test("app.tsx registers the v3 appearance-refresh handler", () => {
   const app = readText("app.tsx");
   assert.match(app, /from\s+"ags-platform\/ports\/appearance-refresh"/);
-  assert.match(app, /import\s+\{\s*createAppearanceRefreshHandler\s*\}/);
+  assert.match(app, /import\s+\{\s*APPEARANCE_REFRESH_COMMAND,\s*createAppearanceRefreshHandler\s*,?\s*\}/);
   assert.match(
     app,
-    /requestHandler:\s*createAppearanceRefreshHandler\(appearance,\s*async\s*\(\)\s*=>\s*\{[\s\S]*?await\s+refreshEditorPalette\(\)[\s\S]*?return\s+result;[\s\S]*?\}\),/,
+    /const appearanceRefresh = createAppearanceRefreshHandler\(appearance,\s*async\s*\(\)\s*=>\s*\{[\s\S]*?await\s+refreshEditorPalette\(\)[\s\S]*?return\s+result;[\s\S]*?\}\);/,
     "the handler awaits the editor's refresh and returns its result",
   );
+  assert.match(app, /requestHandler\(argv: string\[\], res: \(response: string\) => void\)/);
+  assert.match(app, /argv\[0\] === APPEARANCE_REFRESH_COMMAND/);
+  assert.match(app, /appearanceRefresh\(argv, res\)/);
+  assert.match(app, /handleEditorRequest\(\s*argv,/);
   assert.doesNotMatch(
     app,
     /theme\.apply|skin\.apply/,
@@ -379,9 +389,13 @@ test("the refresh never clears pending edits, selection or loaded inputs", () =>
     assert.doesNotMatch(body, /\bload\(/, `${name} must not run the destructive load path`);
   }
 
-  // refreshShow swaps the loaded show and keeps the current group/variant.
-  assert.match(show, /setShow\(loaded\)/);
-  assert.match(show, /const group = loaded\.groups\.find/);
+  // refreshShow swaps the loaded show (from cache or the CLI) and keeps the
+  // current group/variant. The cache path is the open-latency fix.
+  assert.match(show, /showCache\.get\(key, Date\.now\(\)\)/);
+  assert.match(show, /applyShow\(loaded, next\)/);
+  const apply = functionBody(window, "function applyShow");
+  assert.match(apply, /setShow\(loaded\)/);
+  assert.match(apply, /const group = loaded\.groups\.find/);
 });
 
 test("the editor no longer follows wallpaper.state for palette", () => {

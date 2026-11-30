@@ -20,6 +20,8 @@ import {
   type EditTarget,
   type EditorInputs,
 } from "../lib/inputs";
+import { MemoryShowCache, showCacheKey } from "../lib/workbench/show-cache";
+import { readCachedShow, writeCachedShow } from "./workbench/show-cache-gio";
 import {
   paletteFingerprint,
   resolveTokenHex,
@@ -127,10 +129,21 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
     [],
   );
   const templateMtimes = new Map<string, number | null>();
+  const showCache = new MemoryShowCache<MappingShow>();
+  const showInflight = new Map<string, Promise<MappingShow>>();
   let loadedMtimes: { icons: number | null; defaults: number | null } = {
     icons: null,
     defaults: null,
   };
+
+  function showKey(next: EditorInputs): string {
+    return showCacheKey({
+      iconsYaml: next.iconsYaml,
+      templateRoot: next.templateRoot,
+      iconsMtime: mtimeOf(next.iconsYaml),
+      defaultsMtime: mtimeOf(defaultsPathFor(next.iconsYaml)),
+    });
+  }
 
   function snapshotMtimes(next: EditorInputs): void {
     loadedMtimes = {
@@ -139,12 +152,32 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
     };
   }
 
-  async function refreshShow(): Promise<void> {
+  async function refreshShow(force = false): Promise<void> {
     const next = inputs();
-    const loaded = await mappingShow({
-      iconsYaml: next.iconsYaml,
-      templateDir: next.templateRoot,
-    });
+    const key = showKey(next);
+    if (!force) {
+      // A warm show is the same bytes: reuse it instead of spawning itr.
+      const cached = showCache.get(key, Date.now()) ?? readCachedShow(key);
+      if (cached !== null) {
+        applyShow(cached, next);
+        return;
+      }
+    }
+    let pending = showInflight.get(key);
+    if (pending === undefined) {
+      pending = mappingShow({
+        iconsYaml: next.iconsYaml,
+        templateDir: next.templateRoot,
+      }).finally(() => showInflight.delete(key));
+      showInflight.set(key, pending);
+    }
+    const loaded = await pending;
+    showCache.set(key, loaded, Date.now());
+    writeCachedShow(key, loaded);
+    applyShow(loaded, next);
+  }
+
+  function applyShow(loaded: MappingShow, next: EditorInputs): void {
     setShow(loaded);
     setLoadError(null);
     snapshotMtimes(next);
@@ -164,7 +197,11 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
 
   function load(next: EditorInputs): void {
     setInputs(next);
-    setShow(null);
+    // Paint from the last good show immediately (disk cache across process
+    // starts); the warm refresh below replaces it when the files changed.
+    const key = showKey(next);
+    const cached = showCache.get(key, Date.now()) ?? readCachedShow(key);
+    setShow(cached);
     setLoadError(null);
     setSelection(null);
     setPending(new Map());
@@ -175,7 +212,7 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
     templateMtimes.clear();
     setSaveError(null);
     setStale(false);
-    refreshShow().catch((error: unknown) => setLoadError(String(error)));
+    refreshShow(true).catch((error: unknown) => setLoadError(String(error)));
   }
 
   function totalPending(): number {

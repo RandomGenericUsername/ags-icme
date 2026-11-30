@@ -7,6 +7,7 @@
 
 import { Gtk } from "ags/gtk4";
 import type { PopoverModel, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
+import { PIN_ROLES } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
@@ -505,6 +506,56 @@ export function Popover(props: PopoverProps): PopoverView {
       }),
     );
     body.append(note(tokens.note));
+
+    // ---- add a placeholder to existing art --------------------------------
+    const add = tokens.add;
+    body.append(section(add.label));
+    const shapeOptions = [
+      "whole art - every painted shape",
+      ...add.targets.map(
+        (target) => `shape ${target.id} - ${target.tag} ${target.paintAttr}=${target.value}`,
+      ),
+    ];
+    const shapeDrop = Gtk.DropDown.new_from_strings(shapeOptions);
+    shapeDrop.set_selected(0);
+    body.append(shapeDrop);
+    const tokenInput = entry(add.tokenHint);
+    body.append(tokenInput);
+    const roleOptions = PIN_ROLES.map((role) => (role === "" ? "(computed - no pin)" : role));
+    const roleDrop = Gtk.DropDown.new_from_strings(roleOptions);
+    const defaultRole = PIN_ROLES.indexOf("on_surface");
+    roleDrop.set_selected(defaultRole >= 0 ? defaultRole : 0);
+    body.append(roleDrop);
+    const addError = label("", "wb-note", true);
+    body.append(addError);
+    body.append(
+      flatButton("Insert + pin", ["wb-fbtn", "wb-ghost"], () => {
+        const selected = shapeDrop.get_selected();
+        const target = selected > 0 ? add.targets[selected - 1] : undefined;
+        const token = tokenInput.get_text().trim().toUpperCase();
+        if (token === "") {
+          addError.set_label("name the token first (COLOR_HIGHLIGHT)");
+          return;
+        }
+        const role = PIN_ROLES[roleDrop.get_selected()] ?? "";
+        const result = props.engine.addPlaceholder({
+          group: tokens.group,
+          variant: tokens.variant,
+          shapeId: selected > 0 ? (target?.id ?? null) : null,
+          token,
+          role,
+        });
+        if (!result.ok) {
+          addError.set_label(result.reason ?? "add refused");
+          props.onToast(result.reason ?? "add refused");
+          return;
+        }
+        props.onChanged();
+        rerender();
+      }),
+    );
+    body.append(note(add.note));
+    body.append(note(add.opacityBlocked));
     // live preview: every field change re-renders the save-truth bytes
     refresh();
   }

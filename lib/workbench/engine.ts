@@ -16,6 +16,7 @@
 // row through the pinned itr manifest verbs (D5: Python owns YAML).
 
 import { substitute, tokenFamily } from "../substitute.ts";
+import { extractShapes, withPaintPlaceholder } from "../svg.ts";
 import {
   FALLBACK_PALETTE,
   PIN_ROLES,
@@ -58,6 +59,7 @@ export type OpKind =
   | "newStyle"
   | "styleArt"
   | "tokens"
+  | "placeholder"
   | "style"
   | "surfaceStyle"
   | "surfaceStyleUnset"
@@ -109,6 +111,14 @@ export type WriteInstruction =
       mappings: Record<string, string>;
     }
   | { kind: "pin"; group: string; variant: string; token: string; value: string }
+  | {
+      kind: "placeholder";
+      group: string;
+      variant: string;
+      templateRel: string;
+      shapeIds: number[];
+      token: string;
+    }
   | { kind: "delete"; group: string; variant: string };
 
 export interface SavePlan {
@@ -126,6 +136,35 @@ export interface SaveResult {
   /** writing -> saved -> regenerating -> refreshed */
   pipeline: string[];
   error?: string;
+}
+
+/** One shape the placeholder-add action may tokenize (1-based id). */
+export interface PlaceholderTarget {
+  id: number;
+  tag: string;
+  paintAttr: "fill" | "stroke";
+  /** Current paint value ("{{NAME}}" or a literal); useful for the label. */
+  value: string;
+  placeholder: string | null;
+}
+
+export interface AddPlaceholderArgs {
+  group: string;
+  variant: string;
+  /** null = the whole art (every shape); otherwise one shape id. */
+  shapeId: number | null;
+  token: string;
+  /** Optional palette role to pin the new token to (`primary`, `error`, …). */
+  role?: string;
+}
+
+export interface AddPlaceholderResult {
+  ok: boolean;
+  /** Present when the token was inserted: the shapes it touched. */
+  shapeIds?: number[];
+  reason?: string;
+  /** True when the refusal is an itr-verb gap (not this repo's bug). */
+  blocked?: boolean;
 }
 
 export const SAVE_PIPELINE: ReadonlyArray<{ stage: string; sentence: string }> = [
@@ -294,6 +333,15 @@ export interface PopoverModel {
     fields: TokenField[];
     preview: string;
     note: string;
+    /** The "add a placeholder to this art" action in the same editor. */
+    add: {
+      label: string;
+      targets: PlaceholderTarget[];
+      tokenHint: string;
+      note: string;
+      /** Non-empty when OPACITY_* insertion is blocked by the itr verb set. */
+      opacityBlocked: string;
+    };
   };
 }
 
@@ -339,6 +387,18 @@ const STYLE_NOTE =
 const TOKEN_NOTE =
   "A pin maps a placeholder to a palette role (the corpus color_mappings). " +
   "Leave it empty and the computed surface ink wins. OPACITY_* take numbers 0..1.";
+const ADD_PLACEHOLDER_NOTE =
+  "Add inserts the token into the shape's paint attribute (or every shape), " +
+  "then pins it to a role. Save rewrites the template first, then the mapping.";
+/**
+ * itr v0.5.0 `template set-placeholder` rewrites one shape's fill/stroke paint
+ * attribute. It has no verb for `fill-opacity` / `stroke-opacity`, so an
+ * OPACITY_* token cannot be inserted from this repo: report it, do not guess.
+ */
+const OPACITY_BLOCKED =
+  "blocked: itr template set-placeholder only rewrites a shape's fill/stroke " +
+  "paint attribute; it has no verb for fill-opacity/stroke-opacity. An " +
+  "OPACITY_* token must be added in the art by the itr/dotfiles-assets repos.";
 const STYLE_NAME = /^[a-z][a-z0-9-]*$/;
 const GROUP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
@@ -358,7 +418,14 @@ export class Workbench {
   private savedTokens: PinStore = {};
   /** Pending `surface_styles[surface]` selections; null = `--unset`. */
   private stagedSurfaceStyles: Record<string, Record<string, string | null>> = {};
+  /** Pending token insertions into an existing template (template -> pin). */
+  private stagedPlaceholders: Record<
+    string,
+    Record<string, { token: string; shapeIds: number[]; templateRel: string; tpl: string }>
+  > = {};
   private stagedOps: StagedOp[] = [];
+  /** The connectivity panel starts CLOSED; the bar icon opens it. */
+  private panelOpen = false;
 
   private activeSlotId: string = DEFAULT_SLOT;
   private mode: PopoverMode = "tiles";
@@ -395,6 +462,25 @@ export class Workbench {
   /** True when the corpus has no such group (call sites stay loud). */
   missing(groupName: string): boolean {
     return this.groups[groupName] === undefined;
+  }
+
+  // -- canvas chrome -------------------------------------------------------
+
+  /** The connectivity panel is closed until the opener bar icon is clicked. */
+  panelVisible(): boolean {
+    return this.panelOpen;
+  }
+
+  /** Open/close the panel; returns the new visibility (idempotent set). */
+  setPanelOpen(open: boolean): boolean {
+    this.panelOpen = Boolean(open);
+    return this.panelOpen;
+  }
+
+  /** The bar icon's action: show when closed, hide when already open. */
+  togglePanel(): boolean {
+    this.panelOpen = !this.panelOpen;
+    return this.panelOpen;
   }
 
   // -- palette -------------------------------------------------------------
@@ -492,6 +578,8 @@ export class Workbench {
     if (staged) return staged.tpl;
     const saved = this.savedStyleArt[groupName]?.[style]?.[state];
     if (saved) return saved.tpl;
+    const stagedPlaceholder = this.stagedPlaceholders[groupName]?.[variant];
+    if (stagedPlaceholder) return stagedPlaceholder.tpl;
     const stagedImport = this.imported[groupName]?.[variant];
     if (stagedImport) return stagedImport.tpl;
     return group.variants[variant]?.svg ?? emptyTemplate();
@@ -742,6 +830,13 @@ export class Workbench {
         fields: this.tokenFields(target.group, target.variant, target.surface, target.style),
         preview: this.render(target.group, target.variant, target.surface),
         note: TOKEN_NOTE,
+        add: {
+          label: "Add a placeholder to this art",
+          targets: this.placeholderTargets(target.group, target.variant),
+          tokenHint: "COLOR_HIGHLIGHT",
+          note: ADD_PLACEHOLDER_NOTE,
+          opacityBlocked: OPACITY_BLOCKED,
+        },
       };
     }
     return model;
@@ -977,7 +1072,108 @@ export class Workbench {
       if (value !== undefined && value !== "") kept[token] = String(value);
     }
     this.stagedTokens[groupName][variant] = kept;
-    const active = Object.entries(kept);
+    this.pushTokensOp(groupName, variant);
+    this.mode = "tiles";
+    return true;
+  }
+
+  // -- add a placeholder to existing art -----------------------------------
+
+  /** The shapes an "add placeholder" action can target in this row's art. */
+  placeholderTargets(groupName: string, variant: string): PlaceholderTarget[] {
+    const row = this.groups[groupName]?.variants[variant];
+    if (!row) return [];
+    return extractShapes(row.svg).map((shape) => ({
+      id: shape.id,
+      tag: shape.tag,
+      paintAttr: shape.paintAttr,
+      value: shape.placeholder !== null ? `{{${shape.placeholder}}}` : (shape.literal ?? ""),
+      placeholder: shape.placeholder,
+    }));
+  }
+
+  /**
+   * Insert a token into an existing template row and pin it to a role.
+   *
+   * D5: the template file is the art, so the save plan carries a
+   * `template set-placeholder` step per chosen shape BEFORE the mapping pin.
+   * The in-memory bytes are updated now so the tile/token preview is save truth.
+   *
+   * `shapeId === null` means the whole art: every shape that paints something
+   * (a shape whose fill and stroke are both `none` is skipped). OPACITY_* is a
+   * blocking itr-verb gap, not a silent no-op.
+   */
+  addPlaceholder(args: AddPlaceholderArgs): AddPlaceholderResult {
+    const group = this.groups[args.group];
+    const row = group?.variants[args.variant];
+    if (!group || !row) {
+      return { ok: false, reason: `unknown row ${args.group}/${args.variant}` };
+    }
+    const token = String(args.token ?? "").trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9_]*$/.test(token) || !/^(COLOR|OPACITY)_/.test(token)) {
+      return { ok: false, reason: "token must be COLOR_* or OPACITY_* (A-Z, 0-9, _)" };
+    }
+    if (token.startsWith("OPACITY_")) {
+      return { ok: false, blocked: true, reason: OPACITY_BLOCKED };
+    }
+    const role = String(args.role ?? "").trim();
+    if (role !== "" && !/^[a-z][a-z0-9_]*$/.test(role)) {
+      return { ok: false, reason: `'${role}' is not a palette role name` };
+    }
+    const shapes = extractShapes(row.svg);
+    const chosen =
+      args.shapeId === null
+        ? shapes.filter((shape) => shape.literal !== "none" || shape.placeholder !== null)
+        : shapes.filter((shape) => shape.id === args.shapeId);
+    if (chosen.length === 0) {
+      return { ok: false, reason: "no shape to insert the token into" };
+    }
+    let tpl = row.svg;
+    const shapeIds: number[] = [];
+    for (const shape of chosen) {
+      const next = withPaintPlaceholder(tpl, shape.id, token);
+      if (next === null) continue;
+      tpl = next;
+      shapeIds.push(shape.id);
+    }
+    if (shapeIds.length === 0) {
+      return { ok: false, reason: "the chosen shape has no paint attribute" };
+    }
+    this.stagedPlaceholders[args.group] ??= {};
+    this.stagedPlaceholders[args.group][args.variant] = {
+      token,
+      shapeIds,
+      templateRel: row.template,
+      tpl,
+    };
+    this.pushOp({
+      kind: "placeholder",
+      group: args.group,
+      variant: args.variant,
+      sentence:
+        `${args.group} - inserted {{${token}}} at ` +
+        `${shapeIds.length === 1 ? `shape ${shapeIds[0]}` : `${shapeIds.length} shapes`}`,
+      yaml:
+        `# ${row.template}\n` +
+        shapeIds
+          .map(
+            (id) =>
+              `# itr template set-placeholder ${row.template} --shape ${id} --name ${token}`,
+          )
+          .join("\n"),
+    });
+    if (role !== "") {
+      this.stagedTokens[args.group] ??= {};
+      this.stagedTokens[args.group][args.variant] ??= {};
+      this.stagedTokens[args.group][args.variant][token] = role;
+      this.pushTokensOp(args.group, args.variant);
+    }
+    return { ok: true, shapeIds };
+  }
+
+  /** Stage the current per-variant pin map as one drawer row (no mode change). */
+  private pushTokensOp(groupName: string, variant: string): void {
+    const active = Object.entries(this.stagedTokens[groupName]?.[variant] ?? {});
     const row =
       `- { name: ${variant}` +
       (active.length
@@ -993,8 +1189,6 @@ export class Workbench {
       }`,
       yaml: `${groupName}:\n  variants:\n    ${row}   # itr mapping set --variant`,
     });
-    this.mode = "tiles";
-    return true;
   }
 
   /** Create a style (name only), then load one SVG per state. */
@@ -1216,6 +1410,7 @@ export class Workbench {
     this.stagedStyleArt = {};
     this.stagedTokens = {};
     this.stagedSurfaceStyles = {};
+    this.stagedPlaceholders = {};
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;
     this.tokenTarget = null;
@@ -1365,6 +1560,19 @@ export class Workbench {
       }
     }
 
+    for (const [groupName, variants] of Object.entries(this.stagedPlaceholders)) {
+      for (const [variant, spec] of Object.entries(variants)) {
+        writes.push({
+          kind: "placeholder",
+          group: groupName,
+          variant,
+          templateRel: spec.templateRel,
+          shapeIds: [...spec.shapeIds],
+          token: spec.token,
+        });
+      }
+    }
+
     for (const [groupName, variants] of Object.entries(this.stagedTokens)) {
       for (const [variant, pins] of Object.entries(variants)) {
         for (const [token, value] of Object.entries(pins)) {
@@ -1449,6 +1657,15 @@ export class Workbench {
         group.states[variant] = variant;
       }
     }
+    for (const [groupName, variants] of Object.entries(this.stagedPlaceholders)) {
+      const group = this.groups[groupName];
+      if (!group) continue;
+      for (const [variant, spec] of Object.entries(variants)) {
+        const row = group.variants[variant];
+        if (!row) continue;
+        row.svg = spec.tpl;
+      }
+    }
     for (const [groupName, variants] of Object.entries(this.stagedTokens)) {
       this.savedTokens[groupName] ??= {};
       for (const [variant, pins] of Object.entries(variants)) {
@@ -1480,6 +1697,7 @@ export class Workbench {
     this.stagedStyleArt = {};
     this.stagedTokens = {};
     this.stagedSurfaceStyles = {};
+    this.stagedPlaceholders = {};
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;
     this.tokenTarget = null;

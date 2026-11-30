@@ -77,6 +77,23 @@ export function extractShapes(svgBody: string): ShapeInfo[] {
   return shapes;
 }
 
+/**
+ * Rewrite one shape's painted attribute to `{{TOKEN}}` (the in-memory twin of
+ * `itr template set-placeholder`). Returns null when the shape id is absent.
+ * Only the paint attribute is touched; `fill-opacity`/`stroke-opacity` are a
+ * different attribute and itr has no verb for them (the OPACITY_* block).
+ */
+export function withPaintPlaceholder(
+  svgBody: string,
+  shapeId: number,
+  token: string,
+): string | null {
+  const shape = extractShapes(svgBody).find((entry) => entry.id === shapeId);
+  if (!shape) return null;
+  const element = setAttr(shape.element, shape.paintAttr, `{{${token}}}`);
+  return svgBody.replace(shape.element, () => element);
+}
+
 /** Unique flat RGB for a shape id (exact values survive the pixbuf path). */
 export function idColorFor(id: number): string {
   const r = id & 0xff;

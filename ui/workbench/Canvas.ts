@@ -11,8 +11,8 @@
 import { Gtk } from "ags/gtk4";
 import GLib from "gi://GLib?version=2.0";
 import { Workbench } from "../../lib/workbench/engine.ts";
-import { CHROME, PANEL_ROWS, SCENE, zoomScale, type ZoomMode } from "../../lib/workbench/layout.ts";
-import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
+import { CHROME, PANEL_OPENER_SLOT, PANEL_ROWS, SCENE, zoomScale, type ZoomMode } from "../../lib/workbench/layout.ts";
+import { fixedGlyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 export interface CanvasProps {
   engine: Workbench;
@@ -64,6 +64,13 @@ export function Canvas(props: CanvasProps): CanvasView {
   const bar = new Gtk.Box({ css_classes: ["wb-bar"], spacing: 4 });
   const slots = engine.slots;
   const bindings: SlotBinding[] = [];
+  const chevrons: Gtk.Picture[] = [];
+  let panel: Gtk.Box | null = null;
+  /** The connectivity panel is closed until its bar icon is clicked. */
+  function togglePanel(): void {
+    if (panel === null) return;
+    panel.set_visible(engine.togglePanel());
+  }
 
   const inertText = new Gtk.Label({ label: "1  2  3  4", css_classes: ["wb-bar-text"] });
   inertText.set_margin_end(8);
@@ -77,7 +84,15 @@ export function Canvas(props: CanvasProps): CanvasView {
   for (const slot of slots.filter((entry) => entry.where === "bar slot")) {
     const button = new Gtk.Button({ css_classes: ["wb-spot"] });
     button.set_tooltip_text(`${slot.group} - ${slot.stateKey}`);
-    button.connect("clicked", () => props.onSlot(slot.id, button));
+    button.connect("clicked", () => {
+      // The network bar icon is the panel opener: it toggles the settings
+      // panel the bar spans; every other slot keeps the slot popover.
+      if (slot.id === PANEL_OPENER_SLOT) {
+        togglePanel();
+        return;
+      }
+      props.onSlot(slot.id, button);
+    });
     bar.append(button);
     bindings.push({
       host: button,
@@ -91,8 +106,9 @@ export function Canvas(props: CanvasProps): CanvasView {
   }
   scene.put(bar, 0, 0);
 
-  // ---- the open panel
-  const panel = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-panel"], spacing: 2 });
+  // ---- the open panel (closed by default; the bar icon opens it)
+  panel = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-panel"], spacing: 2 });
+  panel.set_visible(engine.panelVisible());
   panel.append(new Gtk.Label({ label: "CONNECTIVITY", css_classes: ["wb-panel-title"] }));
   for (const row of PANEL_ROWS) {
     const slot = engine.slot(row.slotId);
@@ -104,7 +120,11 @@ export function Canvas(props: CanvasProps): CanvasView {
     const textHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, hexpand: true });
     textHost.append(new Gtk.Label({ label: row.title, xalign: 0, css_classes: ["wb-prow-title"] }));
     textHost.append(new Gtk.Label({ label: row.sub, xalign: 0, css_classes: ["wb-prow-sub"] }));
-    const chevron = glyphPicture(GLYPHS.chevron(), Math.round(10 * currentScale), Math.round(10 * currentScale));
+    const chevron = fixedGlyphPicture(
+      GLYPHS.chevron(),
+      Math.round(CHROME.rowChevron * currentScale),
+    );
+    chevrons.push(chevron);
     content.append(glyphHost);
     content.append(textHost);
     content.append(chevron);
@@ -153,13 +173,19 @@ export function Canvas(props: CanvasProps): CanvasView {
     bar.set_size_request(sceneWidth, Math.round(CHROME.barHeight * currentScale));
     bar.set_margin_start(Math.round(12 * currentScale));
     bar.set_margin_end(Math.round(12 * currentScale));
-    panel.set_size_request(Math.round(CHROME.panelWidth * currentScale), -1);
-    panel.set_margin_top(0);
-    for (const row of PANEL_ROWS) {
-      const slot = engine.slot(row.slotId);
-      if (!slot) continue;
+    if (panel !== null) {
+      panel.set_size_request(Math.round(CHROME.panelWidth * currentScale), -1);
+      panel.set_margin_top(0);
+      scene.move(
+        panel,
+        Math.round((SCENE.width - CHROME.panelWidth - CHROME.panelRight) * currentScale),
+        Math.round(CHROME.panelTop * currentScale),
+      );
     }
-    scene.move(panel, Math.round((SCENE.width - CHROME.panelWidth - CHROME.panelRight) * currentScale), Math.round(CHROME.panelTop * currentScale));
+    for (const chevron of chevrons) {
+      const px = Math.round(CHROME.rowChevron * currentScale);
+      chevron.set_size_request(px, px);
+    }
     // rows: 44px each, icons 20px - the binding paint() applies the icon size
     for (const binding of bindings) {
       if (binding.size === CHROME.panelIcon) {

@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.11.0 — 2026-11-30
+
+- Fix the empty workbench corpus. The v1.2.0 `icons.yaml` reader was not the
+  dropper: `network` parsed fine. The corpus never landed because the mount
+  order painted the empty corpus first, the Rsvg throw aborted the remaining
+  mount effects (including the show-corpus effect), and the loader also bailed
+  while `show` was null. The canvas now loads the manifest structure
+  immediately (all 23 groups, `network` included), merges art when the show
+  arrives, and an empty/unparseable SVG renders a blank texture instead of
+  throwing. A byte copy of the live v1.2.0 corpus is a fixture and the `corpus`
+  fixture pins 23 groups + a painted network slot.
+- The connectivity panel starts closed and the network bar icon opens/closes
+  it; the nine-slot call-site table is unchanged. Panel-row chevrons use one
+  fixed-size SVG at `CHROME.rowChevron` (10px) on every row and re-size with
+  zoom.
+- Open latency: the show is cached in memory and under
+  `$XDG_CACHE_HOME/ags-icme/mapping-show.json`, keyed by target + icons/defaults
+  mtimes; repeated refreshes reuse the in-flight/cached payload instead of
+  spawning `itr mapping show` again. Measured cold: structure at ~30 ms, art at
+  ~0.86 s; warm: cached art at ~36 ms with the warm refresh in the background.
+  `itr mapping show` itself is ~0.84 s; the corpus build is ~15 ms.
+- One-press launcher: the single request handler routes `appearance-refresh` to
+  the platform helper and `toggle`/`show` to `lib/requests.ts`, which
+  presents/focuses the window and never toggles it off (Escape hides). The
+  reply is flushed on the next loop turn, so a request during window mapping
+  cannot hang the launcher.
+- Add-placeholder: the per-variant placeholder editor inserts a `COLOR_*` token
+  at one shape or the whole art and pins it to a role. The save plan runs
+  `itr template set-placeholder` per chosen shape before `itr mapping set`, and
+  the preview is the save-truth bytes. OPACITY_* insertion is a blocking
+  finding: itr v0.5.0 `template set-placeholder` only rewrites the fill/stroke
+  paint attribute and has no `fill-opacity`/`stroke-opacity` verb, so the
+  action refuses and names the gap rather than writing a wrong paint value.
+- `make test` adds `show-cache` and `requests` suites; the workbench fixture
+  suite grows to ten (`corpus`, `placeholder`); `make conformance` asserts the
+  composed request handler still uses the platform v3 helper.
+
 ## v0.10.0 — 2026-11-29
 
 - A style pick on the style axis is now a manifest write, not a preview: selecting

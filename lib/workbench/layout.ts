@@ -24,6 +24,8 @@ export const CHROME = {
   panelWidth: 340,
   rowHeight: 44,
   panelIcon: 20,
+  /** One chevron glyph size for every panel row (never row-dependent). */
+  rowChevron: 10,
   popoverWidth: 300,
   footerHeight: 44,
   panelTop: 62,
@@ -100,6 +102,13 @@ export interface PanelRow {
   title: string;
   sub: string;
 }
+
+/**
+ * The bar icon that opens the connectivity panel. The panel is closed by
+ * default (owner: no panel until the user clicks this slot); the slot table
+ * above still declares the same nine call sites.
+ */
+export const PANEL_OPENER_SLOT = "bar-network";
 
 export const PANEL_ROWS: ReadonlyArray<PanelRow> = [
   { slotId: "panel-bluetooth", title: "Bluetooth", sub: "Garuda Buds - connected" },

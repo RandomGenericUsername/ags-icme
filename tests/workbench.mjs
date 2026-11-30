@@ -5,8 +5,9 @@
 
 import fs from "node:fs";
 
-import { Workbench, rowMappings, tokenList } from "../lib/workbench/engine.ts";
-import { APP_LAYOUT, CHROME, deriveSlots } from "../lib/workbench/layout.ts";
+import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../lib/workbench/engine.ts";
+import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
+import { APP_LAYOUT, CHROME, PANEL_OPENER_SLOT, deriveSlots } from "../lib/workbench/layout.ts";
 import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
@@ -18,7 +19,8 @@ import {
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
 } from "../lib/workbench/manifest-verbs.ts";
-import { CORPUS, ROWS, SNAPSHOT_MANIFEST } from "./corpus-fixture.mjs";
+import { CORPUS, ROWS, SNAPSHOT_MANIFEST, V12_MANIFEST, V12_ROWS } from "./corpus-fixture.mjs";
+import { loadV12Corpus } from "./corpus-fixture.mjs";
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -72,10 +74,41 @@ check("row params are read", ROWS.network.variants[3].mappings, { OPACITY_ARC_1:
   const live = process.env.ICME_CORPUS_MANIFEST;
   if (live) {
     const liveRows = readManifestRows(fs.readFileSync(live, "utf8"));
-    check("the live checkout parses identically", liveRows, ROWS);
+    check("the live v1.2.0 checkout parses identically", liveRows, V12_ROWS);
+    check("the live v1.2.0 checkout keeps the network group", Boolean(liveRows.network), true);
   } else {
     console.log("ok live-corpus check skipped (set ICME_CORPUS_MANIFEST to run it)");
   }
+}
+
+// ---- the v1.2.0 corpus (styles + surface_styles + per-row state/style + serves)
+check("v1.2.0 is the whole group map", Object.keys(V12_ROWS).length, 23);
+check("v1.2.0 keeps the reported group", Boolean(V12_ROWS.network), true);
+check("v1.2.0 network styles axis", V12_ROWS.network.styles, ["default", "bold", "rounded"]);
+check("v1.2.0 network state table is the fixed 9", Object.keys(V12_ROWS.network.states).length, 9);
+check(
+  "v1.2.0 rows carry state + style",
+  [V12_ROWS.network.variants[1].state, V12_ROWS.network.variants[1].style],
+  ["wifi-full", "bold"],
+);
+check("v1.2.0 bluetooth surface_styles", V12_ROWS.bluetooth.surfaceStyles, {
+  wallpaper: "rune",
+  "dark-glass": "badge",
+});
+check("v1.2.0 serves is read", V12_ROWS.battery.serves, ["wallpaper", "dark-glass"]);
+{
+  const structural = buildCorpus(V12_ROWS, {});
+  check("structure survives a missing art table", Boolean(structural.network), true);
+  check("every v1.2.0 group survives a missing art table", Object.keys(structural).length, 23);
+  const workbench = new Workbench({ corpus: structural });
+  check("a structure-only corpus is not 'missing'", workbench.missing("network"), false);
+  check("a structure-only corpus has no art yet", workbench.slotBytes("bar-network"), "");
+}
+{
+  const { corpus } = loadV12Corpus();
+  const workbench = new Workbench({ corpus, palette: FALLBACK_PALETTE });
+  check("the v1.2.0 corpus resolves the network slot", isResolved(workbench.slotBytes("bar-network")), true);
+  check("the v1.2.0 network picker lists its 23 rows", workbench.variantsOf("network").length, 23);
 }
 {
   let threw = null;
@@ -469,6 +502,125 @@ check(
   );
 }
 check("the snapshot path is absolute", SNAPSHOT_MANIFEST.startsWith("/"), true);
+check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000, true);
+
+// ---- canvas chrome (REQ-013) ---------------------------------------------
+{
+  const workbench = bench();
+  check("the connectivity panel starts closed", workbench.panelVisible(), false);
+  check("the opener bar icon opens it", workbench.togglePanel(), true);
+  check("a second click closes it", workbench.togglePanel(), false);
+  check("setPanelOpen is idempotent", [workbench.setPanelOpen(true), workbench.setPanelOpen(true)], [true, true]);
+  check("one chevron size for every row", CHROME.rowChevron, 10);
+  check("the panel opener is the network bar slot", PANEL_OPENER_SLOT, "bar-network");
+  check("the 9-slot layout table is unchanged", deriveSlots().length, 9);
+}
+
+// ---- add a placeholder to existing art (REQ-013) -------------------------
+{
+  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE });
+  const before = workbench.render("volume", "max", "wallpaper");
+  const result = workbench.addPlaceholder({
+    group: "volume",
+    variant: "max",
+    shapeId: 1,
+    token: "COLOR_HIGHLIGHT",
+    role: "primary",
+  });
+  check("add placeholder inserts at the chosen shape", [result.ok, result.shapeIds], [true, [1]]);
+  const bytes = workbench.render("volume", "max", "wallpaper");
+  check("the inserted token renders the pinned role", bytes.includes(FALLBACK_PALETTE.primary), true);
+  check("the inserted token is resolved", /\{\{/.test(bytes), false);
+  check(
+    "the placeholder editor lists the inserted token",
+    workbench.tokenFields("volume", "max", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
+    true,
+  );
+  const plan = workbench.writeInstructions();
+  check("the plan is template rewrite then pin", plan.map((write) => write.kind), ["placeholder", "pin"]);
+  check("the placeholder write names the real template + shape", plan[0], {
+    kind: "placeholder",
+    group: "volume",
+    variant: "max",
+    templateRel: "volume/default/icon.svg",
+    shapeIds: [1],
+    token: "COLOR_HIGHLIGHT",
+  });
+  check("the pin write carries the role", plan[1], {
+    kind: "pin",
+    group: "volume",
+    variant: "max",
+    token: "COLOR_HIGHLIGHT",
+    value: "primary",
+  });
+  let written = null;
+  const saved = await workbench.save({
+    async apply(next) {
+      written = next;
+    },
+  });
+  check("the save succeeds through the template -> pin order", saved.ok, true);
+  check("the writer received the placeholder plan", written.writes.map((write) => write.kind), [
+    "placeholder",
+    "pin",
+  ]);
+  check(
+    "the saved model keeps the inserted token",
+    workbench.render("volume", "max", "wallpaper").includes(FALLBACK_PALETTE.primary) &&
+      workbench
+        .tokenFields("volume", "max", "wallpaper")
+        .some((field) => field.token === "COLOR_HIGHLIGHT"),
+    true,
+  );
+  check("the saved art differs from the original", workbench.render("volume", "max", "wallpaper") !== before, true);
+}
+{
+  const workbench = bench(FALLBACK_PALETTE);
+  const result = workbench.addPlaceholder({
+    group: "network",
+    variant: "wifi-medium-default",
+    shapeId: null,
+    token: "COLOR_HIGHLIGHT",
+    role: "error",
+  });
+  check("whole art inserts every painted shape", result.shapeIds, [1, 2, 3, 4]);
+  check(
+    "whole art pins every occurrence",
+    workbench.render("network", "wifi-medium-default", "wallpaper").includes(FALLBACK_PALETTE.error),
+    true,
+  );
+}
+{
+  const workbench = bench();
+  const result = workbench.addPlaceholder({
+    group: "volume",
+    variant: "max",
+    shapeId: 1,
+    token: "OPACITY_EXTRA",
+    role: "primary",
+  });
+  check("OPACITY insertion is a blocking finding", [result.ok, result.blocked], [false, true]);
+  check("the blocked reason names the itr attribute gap", result.reason.includes("fill-opacity"), true);
+  check("a blocked insertion stages nothing", workbench.stagedCount(), 0);
+}
+{
+  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE });
+  const before = workbench.render("volume", "max", "wallpaper");
+  workbench.addPlaceholder({
+    group: "volume",
+    variant: "max",
+    shapeId: 1,
+    token: "COLOR_HIGHLIGHT",
+    role: "primary",
+  });
+  workbench.discard();
+  check(
+    "discard removes the inserted placeholder",
+    workbench.tokenFields("volume", "max", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
+    false,
+  );
+  check("discard restores the bytes", workbench.render("volume", "max", "wallpaper"), before);
+}
 
 if (failures > 0) {
   console.error(`\n${failures} failure(s)`);

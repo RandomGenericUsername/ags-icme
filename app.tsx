@@ -1,4 +1,5 @@
 import app from "ags/gtk4/app";
+import GLib from "gi://GLib?version=2.0";
 import Gtk from "gi://Gtk?version=4.0";
 import style from "./style.css";
 // Appearance through the platform Generations v3 consumer (contracts v0.12.0):
@@ -6,8 +7,12 @@ import style from "./style.css";
 // repointed `$XDG_STATE_HOME/dotfiles/current` hop. This replaces the split
 // Theme + Skin pair and the v2 multi-pointer read.
 import { createAppearance } from "ags-platform/adapters/appearance";
-import { createAppearanceRefreshHandler } from "ags-platform/ports/appearance-refresh";
-import { EditorWindow, refreshEditorPalette } from "./ui/EditorWindow";
+import {
+  APPEARANCE_REFRESH_COMMAND,
+  createAppearanceRefreshHandler,
+} from "ags-platform/ports/appearance-refresh";
+import { EditorWindow, WINDOW_NAME, refreshEditorPalette } from "./ui/EditorWindow";
+import { handleEditorRequest } from "./lib/requests";
 
 // This app's slice of the v3 appearance plane: the runtime-composed
 // `current/manifest.json` + `current/appearance/ags-icme.css` (palette + skin +
@@ -31,19 +36,75 @@ function addWindow(element: JSX.Element): void {
   app.add_window(element as Gtk.Window);
 }
 
+// The runtime is the only appearance-refresh trigger (AD-27, Generations v3).
+// The platform helper installs the requested generation first, then runs the
+// app-owned work: the editor's pending-preserving refresh. It answers
+// `deferred` while a save is in progress and while a show refresh is already
+// in flight, so staged edits, selection and loaded inputs survive every
+// request. The helper owns the single generation-bound JSON response.
+const appearanceRefresh = createAppearanceRefreshHandler(appearance, async () => {
+  const result = await refreshEditorPalette();
+  return result;
+});
+
+/** Present/focus the one editor window (the idempotent request surface). */
+let presentAttempts = 0;
+function showEditorWindow(): void {
+  const window = app.get_window(WINDOW_NAME);
+  if (!window) {
+    // The bus name is claimed before main() creates the window. A request can
+    // arrive in that window (cold start); nudge once the window exists instead
+    // of answering "ok" and leaving the user with nothing on screen.
+    if (presentAttempts >= 20) return;
+    presentAttempts += 1;
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 25, () => {
+      showEditorWindow();
+      return GLib.SOURCE_REMOVE;
+    });
+    return;
+  }
+  presentAttempts = 0;
+  window.set_visible(true);
+  window.present();
+}
+
+function hideEditorWindow(): void {
+  const window = app.get_window(WINDOW_NAME);
+  if (window) window.set_visible(false);
+}
+
 app.start({
   css: style,
   instanceName: "icon-color-mapping-editor",
-  // The runtime is the only appearance-refresh trigger (AD-27, Generations
-  // v3). The platform helper installs the requested generation first, then runs
-  // the app-owned work: the editor's pending-preserving refresh. It answers
-  // `deferred` while a save is in progress and while a show refresh is already
-  // in flight, so staged edits, selection and loaded inputs survive every
-  // request. The helper owns the single generation-bound JSON response.
-  requestHandler: createAppearanceRefreshHandler(appearance, async () => {
-    const result = await refreshEditorPalette();
-    return result;
-  }),
+  // One requestHandler slot: dispatch the fixed appearance-refresh command to
+  // the platform helper; toggle/show present the window (never hide it), so a
+  // second keypress during a slow cold start cannot close it.
+  requestHandler(argv: string[], res: (response: string) => void) {
+    try {
+      if (argv[0] === APPEARANCE_REFRESH_COMMAND) {
+        appearanceRefresh(argv, res);
+        return;
+      }
+      handleEditorRequest(
+        argv,
+        (value) => {
+          // Flush the D-Bus reply on the next loop turn: a cold-start request
+          // can arrive while GTK is still mapping the window, and an inline
+          // res() has been observed to leave the caller waiting (REQ-013).
+          GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            res(value);
+            return GLib.SOURCE_REMOVE;
+          });
+        },
+        {
+          show: showEditorWindow,
+          hide: hideEditorWindow,
+        },
+      );
+    } catch (error) {
+      res(`error: ${String(error)}`);
+    }
+  },
   main() {
     // One apply installs the committed generation's composed palette + skin +
     // mode sheet. Missing artifacts are a no-op and an identical generation is
