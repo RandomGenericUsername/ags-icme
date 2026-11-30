@@ -130,6 +130,15 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
 - **Slots** - every icon call site is `(group, surface, state-key)`, derived
   from the declared layout in `lib/workbench/layout.ts`; there is no per-slot
   registry.
+- **Corpus** - the groups, styles, state tables and art are the authoring
+  checkout's real `icons.yaml`, not a mockup subset. Structure (`surface`,
+  `serves`, `styles`, `surface_styles`, `bar_mappings.states`, each row's
+  `state`/`style`/`template`/`output`) is read by `lib/workbench/manifest-read.ts`;
+  art bodies, merged `color_mappings` and the palette come from the pinned itr
+  `mapping show`, so the GUI never parses or renders a template itself. A style
+  resolves per surface (`surface_styles`, else the first declared style), and a
+  call site whose group is missing - or whose surface the group does not serve -
+  says so instead of painting a blank.
 - **Slot popover** (300px anchored) - title, ink line (swatch + sentence, role
   name secondary), group-scoped variant tiles (inspection only: the live
   state's variant is ringed and a tile click never re-points a state), the
@@ -149,12 +158,28 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   regenerate; Discard reverts. Corpus promotion (commit + tag + pin bump)
   stays a manual git step: the tool never writes a pin or a tag. Browsing
   never mutates the live desktop.
+- **Save verbs** (D5: Python owns YAML, itr v0.4.0) - every staged row is one
+  pinned CLI verb: a new style or a newly selected style axis entry
+  -> `itr manifest add-style`; a style-art or imported row -> the template file
+  plus `itr manifest add-variant` (`--state`, `--style`, `--mapping`); a new
+  category -> `itr manifest add-group` followed by `add-variant` per loaded
+  state; a delete -> `itr manifest delete-variant`; a placeholder pin stays
+  `itr mapping set`. The plan is ordered groups -> styles -> template files ->
+  variant rows -> pins -> deletes, so every intermediate file is a valid
+  manifest (a bare category is the documented step before its first row). A
+  refused verb leaves the file byte-identical, keeps staging intact and its
+  guard text (for example the mapped-variant delete refusal) reaches the
+  drawer verbatim.
 
 `lib/workbench/` is pure (node-testable): `layout.ts` (geometry + the declared
-call sites), `art.ts` (canonical schema_major 2 art, the fixed state map, the
-surface contract), `serialize.ts` (import normalisation/parsing), `import.ts`
-(the token/ladder proposal) and `engine.ts` (staging, popover models, save
-pipeline). `ui/workbench/` is the GTK view plus the GJS write executor.
+call sites), `manifest-read.ts` (the schema_major 2 row reader: surface, serves,
+styles, surface_styles, state table, per-row state/style), `corpus.ts` (the
+corpus model built from those rows plus the CLI's art table),
+`manifest-verbs.ts` (pure argv builders for `itr manifest ...`), `art.ts`
+(surface contract, token-role fallbacks, the dashed empty placeholder),
+`serialize.ts` (import normalisation/parsing), `import.ts` (the token/ladder
+proposal) and `engine.ts` (staging, popover models, the typed save plan).
+`ui/workbench/` is the GTK view plus the GJS write executor.
 
 The executable acceptance contract is the eight-fixture suite adapted from the
 validated mockup:
@@ -162,14 +187,20 @@ validated mockup:
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity - 8/8
-node tests/workbench.mjs            # engine unit suite
+node tests/workbench.mjs            # engine + corpus-reader unit suite
 ```
 
-Both run inside `make test`. The fixture file's header records the two honest
-adaptations: the mockup was a browser page (so `syntax` is module-load +
-ASCII-chrome audit and compile is `make typecheck`/`make bundle`), and GTK
-widget pixels are not measurable from node (so `paint` pins the true-size
-contract and every slot's save-truth bytes, while the GTK view renders them).
+Both run inside `make test`. The suite runs against a byte snapshot of the
+authoring checkout (`tests/fixtures/corpus/`: `dotfiles-assets` v1.1.0
+`icons/mappings/icons.yaml`, 23 groups / 132 rows, plus the template files for
+the canvas groups), so it is hermetic and still the real corpus;
+`ICME_CORPUS_MANIFEST=<live icons.yaml> node tests/workbench.mjs` parses the
+live checkout and asserts it agrees with the snapshot. The fixture file's
+header records the two honest adaptations: the mockup was a browser page (so
+`syntax` is module-load + ASCII-chrome audit and compile is
+`make typecheck`/`make bundle`), and GTK widget pixels are not measurable from
+node (so `paint` pins the true-size contract and every slot's save-truth bytes,
+while the GTK view renders them).
 
 ## Legacy editing flow (shell library)
 
@@ -263,12 +294,15 @@ lib/diff.ts                 YAML diff rendering (pure)
 lib/substitute.ts           family-typed {{PLACEHOLDER}} substitution (pure)
 lib/targets.ts              pure installed/repo target paths (node-tested)
 lib/workbench/layout.ts     scene/chrome metrics + the declared app call sites
-lib/workbench/art.ts        canonical schema-v2 art, surfaces, fixed state map
+lib/workbench/manifest-read.ts  icons.yaml row reader (surface/styles/states)
+lib/workbench/corpus.ts     corpus model: rows + art -> resolved groups
+lib/workbench/manifest-verbs.ts pure `itr manifest ...` argv builders
+lib/workbench/art.ts        surface contract, token roles, empty placeholder
 lib/workbench/serialize.ts  import SVG normalisation/parsing + signatures
 lib/workbench/import.ts     family-typed token proposal + ladder detection
-lib/workbench/engine.ts     staging, popover models, save pipeline (pure)
+lib/workbench/engine.ts     staging, popover models, typed save plan (pure)
 lib/inputs.ts               target detection + input resolution (GJS)
-lib/itr.ts                  typed `itr mapping ...` CLI wrapper (GJS)
+lib/itr.ts                  typed `itr mapping`/`manifest` CLI wrapper (GJS)
 lib/icme-saved.ts           pure `icme.saved` emit shape (generated binding)
 lib/icme-saved-gio.ts       hub `Emit` transport (GJS)
 lib/generated/contract.ts   VENDORED generated event contract (pinned)

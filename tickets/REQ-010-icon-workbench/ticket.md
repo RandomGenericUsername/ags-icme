@@ -144,11 +144,9 @@ Baseline: `main` at `7c42cfd` (clean), `ags version 3.1.0`, `node v26.13.0`,
 
 ## Remaining work
 
-- itr manifest write verbs (style / category / style-art / delete rows): add
-  them in slices 2/3, then delete `UnsupportedRowError` and the `row` write
-  plan branch.
-- Feed the engine from the live corpus (`mappingShow` + the schema_major 2
-  manifest) so the canvas lists every real group, style and state key.
+- ~~itr manifest write verbs (style / category / style-art / delete rows)~~ and
+  ~~feed the engine from the live corpus~~: closed by REQ-011
+  (`tickets/REQ-011-live-corpus-save/ticket.md`, v0.9.0).
 - Delete the legacy panel modules once the workbench subsumes template surgery.
 - `dotfiles-v3/dotfiles/provisioning/apps.yaml` icme pin bump (parent session;
   this repo does not edit pins).

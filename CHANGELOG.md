@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.9.0 — 2026-11-29
+
+- Save routes every staged row through the itr v0.4.0 manifest verbs (D5:
+  Python owns YAML): a style or a newly chosen style axis entry ->
+  `itr manifest add-style`; style-art and imported rows -> the template file
+  plus `itr manifest add-variant` (`--state`, `--style`, `--mapping`); a new
+  category -> `itr manifest add-group` then `add-variant` per loaded state; a
+  delete -> `itr manifest delete-variant`. Placeholder pins keep
+  `itr mapping set`. The typed plan is ordered groups -> styles -> template
+  files -> variant rows -> pins -> deletes, so an intermediate file is always a
+  valid manifest; re-loading art into a declared style rewrites that row's
+  template only. A refused verb leaves the file byte-identical, keeps staging
+  intact, and its guard text (for example the mapped-variant delete refusal)
+  reaches the drawer verbatim. `UnsupportedRowError` and the `row` write branch
+  are gone.
+- The workbench now runs on the authoring checkout's real corpus instead of the
+  mockup subset: `lib/workbench/manifest-read.ts` reads the schema_major 2
+  structure from `icons.yaml` (surface, serves, styles, `surface_styles`, the
+  fixed `bar_mappings.states` table, each row's state/style/template/output),
+  while art bodies, merged `color_mappings` and the palette come from the pinned
+  itr `mapping show`. The canvas keeps its declared bar/panel call sites; every
+  popover, tile, state map and token editor resolves the real groups (23 groups
+  / 132 rows in `dotfiles-assets` v1.1.0). A style resolves per surface, and a
+  missing group or an unserved call-site surface is loud instead of blank.
+- The 8 fixtures keep their strength on real data: `swap` re-resolves the state
+  to its bold row, `surface` proves rune (bar) vs badge (panel) from
+  `surface_styles`, `byteidentity` pins the real four-arc wifi ladder, `save`
+  pins the typed verb order. The suite runs from a byte snapshot of the
+  manifest (`tests/fixtures/corpus/`), and `ICME_CORPUS_MANIFEST` re-checks the
+  live checkout against it.
+
 ## v0.8.0 — 2026-11-29
 
 - Build the Icon Workbench (the `dotfiles-v3` REQ-149 slice 4b): the app window

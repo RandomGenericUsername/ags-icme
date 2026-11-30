@@ -18,6 +18,7 @@
 - [REQ-008-edit-targets/ticket.md](./REQ-008-edit-targets/ticket.md) — Replace manual ICME path pickers with an installed/repo edit-target dropdown | `done` | links: worktree .worktrees/REQ-008/, branch ticket/REQ-008-edit-targets
 - [REQ-009-family-typed-substitution/ticket.md](./REQ-009-family-typed-substitution/ticket.md) — Mirror the family-typed placeholder substitution (itr v0.3.2) in the preview | `done` | links: worktree .worktrees/REQ-009/, branch ticket/REQ-009-family-typed-substitution
 - [REQ-010-icon-workbench/ticket.md](./REQ-010-icon-workbench/ticket.md) — Build the Icon Workbench: the desktop mirror, slot popover, import, staging drawer | `done` | links: worktree .worktrees/REQ-010/, branch ticket/REQ-010-icon-workbench
+- [REQ-011-live-corpus-save/ticket.md](./REQ-011-live-corpus-save/ticket.md) — Close the workbench save gap: manifest-row verbs and the live corpus | `done` | links: worktree .worktrees/REQ-011/, branch ticket/REQ-011-live-corpus-save
 
 ## Bugs
 
