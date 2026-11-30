@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.11.1 — 2026-11-30
+
+- Fix the `ags request` reply being cancelled by the workbench canvas. The
+  `unmap` handler cancelled the GTK tick callback returned by
+  `overlay.add_tick_callback` with `GLib.source_remove(tick_id)`. A GTK tick
+  id is not a GLib source id and GTK has already removed the tick source on
+  unmap, so the stale integer could be recycled by the next live source — in
+  practice the `GLib.idle_add` that flushes the request reply. After a hide
+  (Escape, or a `request hide`), `show`/`toggle` then timed out, the provisioned
+  launcher retried, and the owner saw "several presses"; the log carried
+  `GLib-CRITICAL: Source ID N was not found when attempting to remove it`.
+  Unmap now calls `Gtk.Widget.remove_tick_callback`. The one-slot
+  `requestHandler` and the one-idle-turn reply are unchanged.
+- The instance name was not the cause: AGS serves the request method as
+  `io.Astal.Application.Request` at the fixed `/io/Astal/Application` path
+  (`/usr/share/ags/js/lib/app/dbus.ts`), and a hyphenated probe instance
+  (`icme-test`) answered in 13 ms. The v0.11.0 tree was correct; the reply was
+  being lost.
+- Measured on the v0.11.1 artifact: `show` 17 ms, `toggle` x3 12–14 ms,
+  `hide` 12 ms, `show` after hide 13 ms, all `ok`; the layer stays mapped at
+  `281,164 1358x800` after every show/toggle. `tests/requests.mjs` pins
+  hide-then-show, and conformance forbids `GLib.source_remove(tickId)` and
+  pins the idle reply flush.
+
 ## v0.11.0 — 2026-11-30
 
 - Fix the empty workbench corpus. The v1.2.0 `icons.yaml` reader was not the

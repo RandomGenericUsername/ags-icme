@@ -2,7 +2,7 @@
 id: BUG-002
 title: "The `ags request` reply can be cancelled by a stale Gtk tick id"
 kind: bug
-status: in-progress
+status: done
 lane: direct
 links:
   openspec: none
@@ -86,8 +86,57 @@ source (or logs "Source ID N was not found"), so the caller never receives
 
 ## Acceptance
 
-- [ ] `hide` then `show` answer `ok` quickly and the log has no GLib-CRITICAL.
-- [ ] Three consecutive `ags request toggle` calls each answer `ok` <100 ms
+- [x] `hide` then `show` answer `ok` quickly and the log has no GLib-CRITICAL.
+- [x] Three consecutive `ags request toggle` calls each answer `ok` <100 ms
   and leave the one window visible/focused.
-- [ ] `make gates` is green on the ticket branch.
-- [ ] Immutable annotated tag v0.11.1 after the fix; v0.11.0 never moved.
+- [x] `make gates` is green on the ticket branch.
+- [x] Immutable annotated tag v0.11.1 after the fix; v0.11.0 never moved.
+
+## Implementation
+
+- `ui/workbench/Canvas.ts:216-224` — unmap now calls
+  `overlay.remove_tick_callback(tickId)`; the old
+  `GLib.source_remove(tickId)` is gone.
+- `tests/app-contract.test.mjs` — new conformance cases: the request reply
+  keeps its one-idle-turn flush; the canvas must use
+  `remove_tick_callback` and never `GLib.source_remove(tickId)`.
+- `tests/requests.mjs` — hide-then-show both answer `ok`.
+- Implementation commit: `b47c792` on
+  `ticket/BUG-002-request-reply-source-id`.
+
+## Live verification (tagged artifact, v0.11.1)
+
+Ran the tagged tree (`git archive HEAD` into a scratch dir, platform v1.4.1,
+`ags run -d <dir>`), then:
+
+```text
+show    rc=0    17ms out=ok | mapped 281,164 1358x800
+toggle  rc=0    14ms out=ok | mapped 281,164 1358x800
+toggle  rc=0    13ms out=ok | mapped 281,164 1358x800
+toggle  rc=0    12ms out=ok | mapped 281,164 1358x800
+hide    rc=0    12ms out=ok | (no layer: hidden)
+show    rc=0    13ms out=ok | mapped 281,164 1358x800
+busctl Request show rc=0 10ms -> s "ok"
+```
+
+- `busctl --user tree io.Astal.icon-color-mapping-editor` shows
+  `/io/Astal/Application` (the request object) and
+  `/io/Astal/icon_color_mapping_editor` (Gtk's application object).
+- `busctl --user introspect ... /io/Astal/Application` lists
+  `io.Astal.Application.Request method as -> s`.
+- The app log after the show/toggle/hide cycle is empty except the
+  pre-existing Gdk frame-timings warning: **no GLib-CRITICAL**.
+- Focus note: `window.present()` is called on every show/toggle, but Hyprland
+  does not report `gtk4-layer-shell` surfaces through `activewindow`, and GTK's
+  `is-active` stays false under `Astal.Keymode.ON_DEMAND` (focus is granted on
+  a pointer click). Visibility and presentation are measured; compositor
+  focus for a layer surface is outside the request path. Tried EXCLUSIVE
+  transiently on a scratch copy: still not reported active, so no shipped
+  change was made.
+
+## A/B reproduction
+
+A scratch copy of the same tree with only `GLib.source_remove(tickId)`
+restored: `show` returned `ok` in 14 ms, then `hide` exited 124 after 3005 ms
+and `show` after it exited 124 after 3006 ms. With
+`remove_tick_callback`, the same sequence answers `ok` in 12–13 ms.
