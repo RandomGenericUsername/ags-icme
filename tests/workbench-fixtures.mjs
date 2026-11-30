@@ -15,7 +15,7 @@
 //     compile gate is `make typecheck` / `make bundle`.
 //   - `paint`: GTK widget metrics are not measurable from node. The fixture
 //     pins the true-size contract (scene/bar/panel/row/icon constants), that
-//     all nine slots paint save-truth bytes, and that each surface's ink is in
+//     all 13 descriptor slots paint save-truth bytes, and each surface's ink is in
 //     those bytes. The pixel audit lives in the GTK view's own rendering.
 //   - DOM-to-DOM byte identity becomes engine-to-engine identity through the
 //     canonical serializer (`canonicalize`), which is the same document the
@@ -29,10 +29,21 @@
 
 import { Workbench, buildCorpus, isResolved } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
-import { CHROME, PANEL_CONTROL_ID, SCENE, deriveSlots, zoomScale } from "../lib/workbench/layout.ts";
+import { CHROME, SCENE, deriveSlots, zoomScale } from "../lib/workbench/layout.ts";
+import {
+  MISSING_DESCRIPTOR_NOTICE,
+  NODE_MARKER_PREFIX,
+  desktopFromBarLayout,
+  markNodeIds,
+  nodeKinds,
+  parseBarLayout,
+  scaleDesktopDescriptor,
+} from "../lib/workbench/descriptor.ts";
+import { parseDesktopDescriptor } from "ags-platform/kit/desktop/descriptor";
+import { renderDesktopBar } from "ags-platform/kit/desktop/views";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import { manifestSetSurfaceStyleArgv } from "../lib/workbench/manifest-verbs.ts";
-import { CORPUS, V12_CORPUS, V12_ROWS } from "./corpus-fixture.mjs";
+import { BAR_LAYOUT, CORPUS, DESKTOP_DESCRIPTOR, SLOTS, V12_CORPUS, V12_ROWS } from "./corpus-fixture.mjs";
 
 const results = [];
 let failures = 0;
@@ -54,12 +65,13 @@ async function fixture(name, fn) {
   }
 }
 
-const bench = (palette) => new Workbench({ corpus: CORPUS, ...(palette ? { palette } : {}) });
+const bench = (palette) =>
+  new Workbench({ corpus: CORPUS, layout: SLOTS, ...(palette ? { palette } : {}) });
 
 // ---- fixture 1: syntax (module load + ASCII-only chrome text) --------------
 await fixture("syntax", () => {
   const workbench = bench();
-  workbench.open("bar-volume");
+  workbench.open("bar-audio");
   const model = workbench.popover();
   const strings = [model.title, model.ink.sentence, model.note ?? ""];
   for (const tile of model.tiles ?? []) strings.push(tile.inspect.template, tile.inspect.artifact);
@@ -67,7 +79,7 @@ await fixture("syntax", () => {
   const style = workbench.popover();
   strings.push(style.styleAxis?.note ?? "", style.surfaceNote ?? "");
   // a call site on a surface the group does not declare is loud, in ASCII
-  workbench.open("panel-network");
+  workbench.open("panel-display");
   const panel = workbench.popover();
   assert(panel.surfaceNote?.includes("wallpaper"), "an unserved surface must be named");
   strings.push(panel.surfaceNote ?? "");
@@ -97,10 +109,10 @@ await fixture("syntax", () => {
   return `modules load under node type-stripping - ${strings.length} chrome strings ASCII-only`;
 });
 
-// ---- fixture 2: paint (9 slots, true sizes, live ink, resolved) ------------
+// ---- fixture 2: paint (13 descriptor slots, true sizes, live ink) ----------
 await fixture("paint", () => {
   const workbench = bench(FALLBACK_PALETTE);
-  assert(workbench.slots.length === 9, `expected 9 slots, found ${workbench.slots.length}`);
+  assert(workbench.slots.length === 13, `expected 13 slots, found ${workbench.slots.length}`);
   const shape = /<(?:path|rect|circle|line|ellipse|polygon)\b/;
   for (const slot of workbench.slots) {
     const bytes = workbench.slotBytes(slot.id);
@@ -115,23 +127,20 @@ await fixture("paint", () => {
   assert(CHROME.rowHeight === 44, `panel row is ${CHROME.rowHeight}px, want 44`);
   assert(CHROME.panelIcon === 20, `panel icon is ${CHROME.panelIcon}px, want 20`);
   assert(CHROME.rowChevron === 10, `panel chevron is ${CHROME.rowChevron}px, want 10`);
-  assert(workbench.panelVisible() === false, "the connectivity panel must start closed");
-  assert(workbench.slot(PANEL_CONTROL_ID) === undefined, "the panel control must not be a slot");
-  assert(
-    !deriveSlots().some((slot) => slot.id === PANEL_CONTROL_ID),
-    "the panel control must stay outside the 9-slot table",
-  );
-  assert(workbench.togglePanel() === true, "the gear control must open the panel");
+  assert(workbench.panelVisible() === false, "the settings panel must start closed");
+  assert(nodeKinds(BAR_LAYOUT).get("bar-settings"), "panel-opener");
+  assert(workbench.slot("bar-settings")?.group, "settings");
+  assert(workbench.togglePanel() === true, "the panel opener must open the panel");
   assert(workbench.panelVisible() === true, "the panel did not open");
   assert(workbench.setPanelOpen(false) === false, "the panel did not close");
-  assert(workbench.slots.length === 9, "the panel toggle changed the slot layout");
+  assert(workbench.slots.length === 13, "the panel toggle changed the slot layout");
   assert(zoomScale("fit", 960, 540) === 0.5, "fit zoom is not computed from the viewport");
   assert(zoomScale("1", 960, 540) === 1 && zoomScale("2", 960, 540) === 2, "1:1 / 2x are fixed scales");
-  const bar = workbench.slotBytes("bar-volume");
-  const panel = workbench.slotBytes("panel-network");
+  const bar = workbench.slotBytes("bar-audio");
+  const panel = workbench.slotBytes("panel-hyprmod");
   assert(bar.includes(FALLBACK_PALETTE.on_backdrop), "bar glyph ink is not the live on_backdrop");
   assert(panel.includes(FALLBACK_PALETTE.on_surface), "panel glyph ink is not the live on_surface");
-  return "9 slots painted - bar 48 - icons 28/20 - panel 340x44 - live ink drawn as a result";
+  return "13 slots painted - bar 48 - icons 28/20 - panel 340x44 - live ink drawn as a result";
 });
 
 // ---- fixture 3: scope (group-scoped picker only) --------------------------
@@ -160,15 +169,16 @@ await fixture("scope", () => {
 // ---- fixture 4: swap (tile click inert; style-axis click swaps bytes) ------
 await fixture("swap", () => {
   const workbench = bench();
-  const volumeBefore = workbench.slotBytes("bar-volume");
-  workbench.open("bar-volume");
+  const volumeBefore = workbench.slotBytes("bar-audio");
+  workbench.open("bar-audio");
   const tiles = workbench.popover().tiles ?? [];
   for (const tile of tiles) assert(tile.inert === true, "a variant tile must be inspection-only");
   assert(workbench.tapTile("max").staged === false, "a tile click staged something");
   assert(workbench.stagedCount() === 0, "a tile click staged something - remapping must be impossible");
-  assert(workbench.slotBytes("bar-volume") === volumeBefore, "a tile click changed the canvas");
+  assert(workbench.slotBytes("bar-audio") === volumeBefore, "a tile click changed the canvas");
   assert(workbench.variantFor("volume", "volume-medium") === "medium", "the state map moved");
 
+  const liveNetworkState = SLOTS.find((slot) => slot.id === "bar-network").stateKey;
   const before = workbench.slotBytes("bar-network");
   workbench.open("bar-network");
   const axis = workbench.popover().styleAxis?.items ?? [];
@@ -185,11 +195,14 @@ await fixture("swap", () => {
   assert(workbench.applyStyle("network", "bold", "wallpaper"), "style switch refused");
   const after = workbench.slotBytes("bar-network");
   assert(before !== after, "style switch did not change the slot");
-  assert(workbench.variantFor("network", "wifi-full", "wallpaper") === "wifi-full-bold", "the style did not re-resolve the state");
-  const want = workbench.render("network", "wifi-full-bold", "wallpaper");
+  assert(
+    workbench.variantFor("network", liveNetworkState, "wallpaper") === `${liveNetworkState}-bold`,
+    "the style did not re-resolve the descriptor's live state",
+  );
+  const want = workbench.render("network", `${liveNetworkState}-bold`, "wallpaper");
   assert(after === want, "byte identity broken: canvas bytes != rendered template bytes");
   assert(canonicalize(after) === canonicalize(want), "DOM-to-DOM identity broken");
-  const defaultArt = workbench.render("network", "wifi-full-default", "wallpaper");
+  const defaultArt = workbench.render("network", `${liveNetworkState}-default`, "wallpaper");
   assert(defaultArt !== want, "the bold row draws the default art - the style axis is inert");
   const ops = workbench.ops();
   assert(ops.length === 1, `style switch did not stage exactly one op (=${ops.length})`);
@@ -208,10 +221,17 @@ await fixture("swap", () => {
 
 // ---- fixture 5: surface (same group, two surfaces, two art sets) ----------
 await fixture("surface", () => {
-  const workbench = bench(FALLBACK_PALETTE);
+  // The real panel's bluetooth row is the settings-panel badge group (the bar
+  // descriptor says so), so this ENGINE fixture adds the corpus's own
+  // dark-glass bluetooth call site to prove the surface axis still holds.
+  const surfaceLayout = [
+    ...SLOTS,
+    { id: "panel-bluetooth-badge", group: "bluetooth", surface: "dark-glass", stateKey: "bluetooth-on", where: "panel row" },
+  ];
+  const workbench = new Workbench({ corpus: CORPUS, palette: FALLBACK_PALETTE, layout: surfaceLayout });
   workbench.open("bar-bluetooth");
   const barTile = (workbench.popover().tiles ?? []).find((tile) => tile.ringed);
-  workbench.open("panel-bluetooth");
+  workbench.open("panel-bluetooth-badge");
   const panelModel = workbench.popover();
   const panelTile = (panelModel.tiles ?? []).find((tile) => tile.ringed);
   assert(barTile?.variant === "bluetooth-on", `bar live row is ${barTile?.variant}`);
@@ -220,7 +240,7 @@ await fixture("surface", () => {
   assert(barTile.art.includes("M324 699.5"), "bar bluetooth tile is not the rune drawing");
   assert(!barTile.art.includes("M512 987C774.335 987"), "bar bluetooth tile leaked the badge drawing");
   assert(panelTile.art.includes("M512 987C774.335 987"), "panel bluetooth tile is not the badge drawing");
-  assert(workbench.slotBytes("panel-bluetooth").includes("M512 987C774.335 987"), "the panel slot does not paint the badge");
+  assert(workbench.slotBytes("panel-bluetooth-badge").includes("M512 987C774.335 987"), "the panel slot does not paint the badge");
   assert(workbench.slotBytes("bar-bluetooth").includes("M324 699.5"), "the bar slot does not paint the rune");
   assert(panelTile.art.includes(FALLBACK_PALETTE.primary), "the badge row's own tint pin is missing");
   assert(barTile.art.includes(FALLBACK_PALETTE.on_backdrop), "bar bluetooth tile is not on_backdrop ink");
@@ -228,7 +248,7 @@ await fixture("surface", () => {
   assert(workbench.variantFor("bluetooth", "bluetooth-on", "wallpaper") === "bluetooth-on", "bar style resolution moved");
   assert(workbench.variantFor("bluetooth", "bluetooth-on", "dark-glass") === "bluetooth-on-badge", "panel style resolution moved");
   const other = bench(FALLBACK_PALETTE);
-  other.open("panel-network");
+  other.open("panel-display");
   assert(other.popover().surfaceNote?.includes("wallpaper"), "an unserved surface must warn");
 
   // The flip: selecting the panel's drawing for the bar is one surface_styles
@@ -261,7 +281,7 @@ await fixture("surface", () => {
     `flip argv wrong: ${argv.join(" ")}`,
   );
   assert(workbench.slotBytes("bar-bluetooth").includes("M512 987C774.335 987"), "the bar did not repaint the badge");
-  assert(workbench.slotBytes("panel-bluetooth").includes("M512 987C774.335 987"), "the panel lost its badge");
+  assert(workbench.slotBytes("panel-bluetooth-badge").includes("M512 987C774.335 987"), "the panel lost its badge");
   // use default: --unset on the same surface only, then the bar's bytes return
   assert(workbench.useDefaultStyle("bluetooth", "wallpaper"), "use default refused");
   const unsets = workbench.writeInstructions();
@@ -308,14 +328,14 @@ await fixture("import", () => {
     `bluetooth rune grid + the imported row should have 3 tiles, has ${(popover.tiles ?? []).length}`,
   );
   assert(tile.art.includes(FALLBACK_PALETTE.on_backdrop), "imported tile not rendered in the slot's computed ink");
-  workbench.open("bar-volume");
+  workbench.open("bar-audio");
   assert(!(workbench.popover().tiles ?? []).some((entry) => entry.variant === "star"), "imported bluetooth tile leaked into the volume picker");
 
   // ladder through the REAL path: geometry-identical files -> one template + OPACITY_*
   const arc =
     '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">' +
     '<path d="M4 12h6" stroke="#e3e1e9" stroke-width="2" fill-opacity="OPACITY_PLACEHOLDER"/></svg>';
-  workbench.open("bar-volume");
+  workbench.open("bar-audio");
   workbench.beginDrop();
   const proposal = workbench.propose([
     arc.replace("OPACITY_PLACEHOLDER", "0.5"),
@@ -330,7 +350,7 @@ await fixture("import", () => {
 
   // placeholders: icme's core job, first-class on every variant tile.
   // volume/max draws the canonical strips template: COLOR_FOREGROUND + ARC_1.
-  workbench.open("bar-volume");
+  workbench.open("bar-audio");
   popover = workbench.popover();
   assert((popover.tiles ?? []).some((entry) => entry.variant === "max"), "volume max tile missing");
   workbench.openTokens("max");
@@ -345,7 +365,7 @@ await fixture("import", () => {
     "placeholder pins did not stage",
   );
   assert(workbench.ops().some((op) => op.kind === "tokens" && op.variant === "max"), "placeholder pins did not stage");
-  workbench.open("bar-volume");
+  workbench.open("bar-audio");
   popover = workbench.popover();
   const maxTile = (popover.tiles ?? []).find((entry) => entry.variant === "max");
   assert(maxTile?.art.includes(FALLBACK_PALETTE.error), "the COLOR_FOREGROUND pin (error) did not reach the tile bytes");
@@ -476,7 +496,7 @@ await fixture("byteidentity", () => {
 
 // ---- fixture 9: corpus (v1.2.0 reader + structure survives no art) --------
 await fixture("corpus", () => {
-  const workbench = new Workbench({ corpus: V12_CORPUS, palette: FALLBACK_PALETTE });
+  const workbench = new Workbench({ corpus: V12_CORPUS, palette: FALLBACK_PALETTE, layout: SLOTS });
   assert(workbench.group("network") !== undefined, "the v1.2.0 corpus dropped the network group");
   assert(Object.keys(workbench.groups).length === 23, `v1.2.0 groups: ${Object.keys(workbench.groups).length}`);
   const bytes = workbench.slotBytes("bar-network");
@@ -486,11 +506,11 @@ await fixture("corpus", () => {
   assert(workbench.variantFor("network", "wifi-medium") === "wifi-medium-default", "the network state table moved");
   // the old failure mode: the show subprocess had not answered yet. Structure
   // must exist (no "corpus has no group"), art may legitimately be empty.
-  const structural = new Workbench({ corpus: buildCorpus(V12_ROWS, {}) });
+  const structural = new Workbench({ corpus: buildCorpus(V12_ROWS, {}), layout: SLOTS });
   assert(structural.missing("network") === false, "a structure-only corpus dropped the group");
   assert(Object.keys(structural.groups).length === 23, "a structure-only corpus dropped groups");
   assert(structural.slotBytes("bar-network") === "", "structure-only art should be empty until the show lands");
-  return "v1.2.0 fixture: 23 groups, network present, 9 slots resolve; structure survives a missing art table";
+  return "v1.2.0 fixture: 23 groups, network present, 13 descriptor slots resolve; structure survives a missing art table";
 });
 
 // ---- fixture 10: placeholder (insert into existing art + pin) -------------
@@ -547,6 +567,137 @@ await fixture("placeholder", async () => {
   });
   assert(blocked.ok === false && blocked.blocked === true, "OPACITY insertion must be a blocking finding");
   return "COLOR_* inserted at shape 1 then pinned to primary: render truth, template -> pin plan, save joins it; OPACITY_* names the itr gap";
+});
+
+
+// ---- fixture 11: canvas (the emitted descriptor through the platform kit) --
+await fixture("canvas", () => {
+  // The fixture artifact validates as a platform descriptor (one schema, one
+  // renderer). `JSON.parse` proves it is serialisable data, not live objects.
+  const roundTripped = parseDesktopDescriptor(JSON.parse(JSON.stringify(DESKTOP_DESCRIPTOR)));
+  assert(JSON.stringify(roundTripped) === JSON.stringify(DESKTOP_DESCRIPTOR), "descriptor round-trip moved");
+  assert(roundTripped.sections.start.length === 1, "start section is not the workspaces node");
+  assert(roundTripped.sections.center.length === 1, "center section is not the clock node");
+  assert(roundTripped.sections.end.length === 8, `end section has ${roundTripped.sections.end.length} nodes`);
+
+  // Render the ONE kit tree with inert chrome; collect every node id.
+  const view = renderDesktopBar(roundTripped, {
+    icons: (group, surface, stateKey) => ({ kind: "name", name: `${group}/${stateKey}@${surface}` }),
+    inert: true,
+  });
+  const nodeIds = [];
+  const collect = (node) => {
+    if (node.nodeId !== undefined) nodeIds.push(node.nodeId);
+    const children =
+      node.kind === "centerbox"
+        ? [...node.start, ...node.center, ...node.end]
+        : node.kind === "box" || node.kind === "button"
+          ? node.children
+          : [];
+    for (const child of children) collect(child);
+  };
+  collect(view.bar);
+  collect(view.panel);
+  const declared = [
+    "workspaces",
+    "clock",
+    ...BAR_LAYOUT.bar.filter((entry) => entry.slot !== undefined).map((entry) => entry.slot),
+    ...BAR_LAYOUT.panel.rows.map((row) => row.slot),
+  ];
+  for (const id of declared) {
+    const count = nodeIds.filter((value) => value === id).length;
+    assert(count === 1, `declared node ${id} rendered ${count} times`);
+  }
+  assert(new Set(nodeIds).size === nodeIds.length, `duplicate rendered node ids: ${nodeIds.join(",")}`);
+
+  // The GTK side finds each node by the `wb-node-<id>` class `markNodeIds`
+  // adds, so the controller never depends on container child order.
+  const markers = [];
+  const walkMarkers = (node) => {
+    const raw = node.props.class;
+    const value = typeof raw === "function" ? raw() : raw;
+    for (const token of String(value ?? "").split(/\s+/)) {
+      if (token.startsWith(NODE_MARKER_PREFIX)) markers.push(token.slice(NODE_MARKER_PREFIX.length));
+    }
+    const children =
+      node.kind === "centerbox"
+        ? [...node.start, ...node.center, ...node.end]
+        : node.kind === "box" || node.kind === "button"
+          ? node.children
+          : [];
+    for (const child of children) walkMarkers(child);
+  };
+  walkMarkers(markNodeIds(view.bar));
+  walkMarkers(markNodeIds(view.panel));
+  for (const id of declared) {
+    assert(markers.filter((value) => value === id).length === 1, `node marker ${id} is not unique`);
+  }
+
+  // Every address-bearing node is an engine slot with the SAME address, and
+  // every slot is one of those nodes (no extra demo call site).
+  const addresses = BAR_LAYOUT.bar
+    .filter((entry) => entry.group !== undefined)
+    .map((entry) => [entry.slot, entry.group, entry.surface, entry.stateKey])
+    .concat(
+      BAR_LAYOUT.panel.rows.map((row) => [row.slot, row.group, row.surface, row.stateKey]),
+    );
+  assert(addresses.length === 13, `descriptor has ${addresses.length} icon addresses`);
+  assert(SLOTS.length === 13, `engine slots: ${SLOTS.length}`);
+  for (const [id, group, surface, stateKey] of addresses) {
+    const slot = SLOTS.find((entry) => entry.id === id);
+    assert(slot !== undefined, `no engine slot for descriptor node ${id}`);
+    assert(
+      slot.group === group && slot.surface === surface && slot.stateKey === stateKey,
+      `slot ${id} maps ${slot.group}/${slot.surface}/${slot.stateKey}, descriptor says ${group}/${surface}/${stateKey}`,
+    );
+    const node = view.nodes?.[id];
+    assert(node === undefined || node.nodeId === id, `kit node ${id} lost its nodeId`);
+  }
+
+  // Every slot paints the engine's save-truth bytes, and the kit node id is
+  // the address the controller attaches to.
+  const workbench = bench(FALLBACK_PALETTE);
+  for (const slot of SLOTS) {
+    const bytes = workbench.slotBytes(slot.id);
+    assert(bytes.includes("<svg") && isResolved(bytes), `slot ${slot.id} did not paint resolved bytes`);
+  }
+
+  // The panel is closed by default and the descriptor's panel-opener is the
+  // node that opens it (the workbench never special-cases a slot id).
+  assert(workbench.panelVisible() === false, "the panel must start closed");
+  assert(nodeKinds(BAR_LAYOUT).get("bar-settings"), "panel-opener");
+  assert(workbench.togglePanel() === true, "the offered panel opener action did not open the panel");
+  assert(workbench.panelVisible() === true, "the panel did not open");
+  assert(workbench.setPanelOpen(false) === false, "the panel did not close");
+
+  // Kinds the shared kit does not implement are REPORTED, never re-created.
+  const withMedia = {
+    ...BAR_LAYOUT,
+    bar: [...BAR_LAYOUT.bar, { kind: "media", slot: "bar-media", inert: true }],
+  };
+  const adapted = desktopFromBarLayout(withMedia);
+  assert(adapted.unsupported.includes("bar-media"), "unsupported chrome was silently dropped");
+  assert(
+    !JSON.stringify(adapted.descriptor).includes("bar-media"),
+    "unsupported chrome leaked into the kit descriptor",
+  );
+
+  // Missing/invalid artifacts are visible facts, not a fallback layout.
+  assert(
+    MISSING_DESCRIPTOR_NOTICE === "bar layout descriptor not found - start the bar",
+    `wrong missing notice: ${MISSING_DESCRIPTOR_NOTICE}`,
+  );
+  assert(parseBarLayout("not json").ok === false, "invalid JSON parsed as a descriptor");
+  assert(parseBarLayout('{"version":2,"bar":[],"panel":{"id":"p","rows":[]}}').ok === false, "wrong version parsed");
+
+  // Zoom is a metric scale of the SAME descriptor (no second widget path).
+  const doubled = scaleDesktopDescriptor(roundTripped, 2);
+  assert(doubled.metrics.barHeight === 96, `2x bar is ${doubled.metrics.barHeight}`);
+  assert(doubled.metrics.panelWidth === 680, `2x panel is ${doubled.metrics.panelWidth}`);
+  const battery = doubled.sections.end.find((item) => item.id === "bar-battery");
+  assert(battery?.iconSize === 72, `2x battery icon is ${battery?.iconSize}`);
+
+  return "13 descriptor slots paint - 15 declared nodes exactly once - panel closed, opener toggles - media reported, not faked - missing notice pinned";
 });
 
 const passed = results.filter((entry) => entry.ok).length;

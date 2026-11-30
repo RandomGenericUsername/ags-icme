@@ -591,57 +591,24 @@ window#icon-color-mapping-editor-window {
   background-position: center;
 }
 
-/* bar: 48px, transparent over the band; ink is baked into the glyphs */
-.wb-bar { background-color: transparent; }
-.wb-bar-text, .wb-clock { color: @on_backdrop; font-size: 12px; font-weight: 600; }
-
-.wb-spot {
-  min-width: 40px;
-  min-height: 38px;
-  padding: 0 6px;
+/* The bar/panel chrome is the platform desktop kit's (`kit/desktop/style.css`,
+   included from app.tsx). These rules are the workbench's OWN overlays only:
+   the click affordance on an interactive slot and the staged-change outline. */
+.wb-slot:hover {
+  background-color: alpha(@on_backdrop, 0.18);
   border-radius: 10px;
-  border: 1px solid transparent;
-  background-color: transparent;
-  box-shadow: none;
 }
-.wb-spot:hover { background-color: alpha(@on_backdrop, 0.18); border-color: alpha(@on_backdrop, 0.35); }
 .wb-staged { outline: 2px solid @tertiary; outline-offset: 2px; }
 
-/* The panel control is NOT a slot: a filled, outlined pill so it never reads
-   as another icon call site. It toggles the connectivity panel. */
-.wb-panelctl {
-  min-width: 34px;
-  min-height: 32px;
-  padding: 0 7px;
-  margin-left: 10px;
-  border-radius: 9px;
-  border: 1px solid alpha(@on_backdrop, 0.5);
-  background-color: alpha(@on_backdrop, 0.16);
-  box-shadow: none;
+/* Missing/unreadable descriptor: the canvas shows this notice, never a fake
+   layout. */
+.wb-missing-host { background-color: alpha(#000000, 1); }
+.wb-missing {
+  color: @error;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 24px;
 }
-.wb-panelctl:hover { background-color: alpha(@on_backdrop, 0.28); border-color: @on_backdrop; }
-.wb-panelctl-on { background-color: alpha(@tertiary, 0.32); border-color: @tertiary; }
-
-/* dark-glass panel: 340px wide, 44px rows, 20px icons */
-.wb-panel {
-  background-color: alpha(@surface, 0.94);
-  border: 1px solid alpha(@on_surface, 0.09);
-  border-radius: 16px;
-  padding: 10px;
-}
-.wb-panel-title { color: @on_surface_variant; font-size: 10px; letter-spacing: 0.12em; padding: 6px 8px; }
-.wb-prow {
-  min-height: 44px;
-  padding: 0 10px;
-  border-radius: 11px;
-  border: 1px solid transparent;
-  background-color: transparent;
-  box-shadow: none;
-}
-.wb-prow:hover { background-color: alpha(@on_surface, 0.05); }
-.wb-prow-glyph { min-width: 20px; }
-.wb-prow-title { color: @on_surface; font-size: 13px; font-weight: 600; }
-.wb-prow-sub { color: @on_surface_variant; font-size: 11px; }
 
 /* footer: one line */
 .wb-foot {

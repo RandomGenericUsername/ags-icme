@@ -18,6 +18,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { artFromShow, buildCorpus } from "../lib/workbench/corpus.ts";
+import {
+  desktopFromBarLayout,
+  parseBarLayout,
+  slotsFromBarLayout,
+} from "../lib/workbench/descriptor.ts";
 import { readManifestRows } from "../lib/workbench/manifest-read.ts";
 
 export const FIXTURE_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "corpus");
@@ -71,3 +76,20 @@ export function loadV12Corpus() {
 
 export const { rows: ROWS, corpus: CORPUS } = loadCorpus();
 export const { rows: V12_ROWS, corpus: V12_CORPUS } = loadV12Corpus();
+
+/**
+ * The bar's emitted descriptor (REQ-014), a byte copy of the real `ags-bar`
+ * v0.6.41 emitter output (see `fixtures/bar-layout.provenance.md`). The canvas
+ * fixtures derive their slots from THIS artifact, never from a demo table.
+ */
+export const BAR_LAYOUT_TEXT = fs.readFileSync(
+  path.join(FIXTURE_ROOT, "..", "bar-layout.json"),
+  "utf8",
+);
+const PARSED_BAR_LAYOUT = parseBarLayout(BAR_LAYOUT_TEXT);
+if (!PARSED_BAR_LAYOUT.ok) {
+  throw new Error(`the bar-layout fixture is invalid: ${PARSED_BAR_LAYOUT.issues.join("; ")}`);
+}
+export const BAR_LAYOUT = PARSED_BAR_LAYOUT.value;
+export const DESKTOP_DESCRIPTOR = desktopFromBarLayout(BAR_LAYOUT).descriptor;
+export const SLOTS = slotsFromBarLayout(BAR_LAYOUT);

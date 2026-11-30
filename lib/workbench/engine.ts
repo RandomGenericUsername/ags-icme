@@ -42,7 +42,6 @@ import {
 } from "./corpus.ts";
 import { analyzeFiles, EMPTY_PROPOSAL, type ArtProposal } from "./import.ts";
 import {
-  APP_LAYOUT,
   CHROME,
   ZOOM_MODES,
   deriveSlots,
@@ -442,7 +441,9 @@ export class Workbench {
 
   constructor(options: WorkbenchOptions = {}) {
     this.palette = options.palette ?? { ...FALLBACK_PALETTE };
-    this.layout = options.layout ?? APP_LAYOUT;
+    // The bar's emitted descriptor is the one call-site list (REQ-014); the
+    // engine never invents a demo layout. No descriptor means no slots.
+    this.layout = options.layout ?? [];
     this.slots = deriveSlots(this.layout);
     this.groups = options.corpus ?? {};
     this.onBusy = options.onBusy;

@@ -13,6 +13,18 @@ import type { RoleMap } from "../../lib/palette.ts";
 import type { EditorInputs } from "../../lib/inputs.ts";
 import type { MappingShow } from "../../lib/itr.ts";
 import { Workbench, artFromShow, buildCorpus } from "../../lib/workbench/engine.ts";
+import type { CallSite } from "../../lib/workbench/layout.ts";
+import type { DesktopBarDescriptor } from "ags-platform/kit/desktop/descriptor";
+import {
+  MISSING_DESCRIPTOR_NOTICE,
+  assertDesktopDescriptor,
+  barLayoutPath,
+  descriptorNotice,
+  desktopFromBarLayout,
+  parseBarLayout,
+  slotsFromBarLayout,
+  type BarLayoutDescriptor,
+} from "../../lib/workbench/descriptor.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import type { ZoomMode } from "../../lib/workbench/layout.ts";
 import { Canvas } from "./Canvas.ts";
@@ -52,8 +64,76 @@ function wallpaperPath(): string | null {
   return GLib.file_test(path, GLib.FileTest.EXISTS) ? path : null;
 }
 
+/** The bar's artifact path: `$XDG_STATE_HOME/ags/bar-layout.json` (REQ-014). */
+function layoutDescriptorPath(): string {
+  return barLayoutPath(GLib.get_user_state_dir());
+}
+
+interface WorkbenchDesktop {
+  /** The adapted platform descriptor; null when the artifact is unusable. */
+  desktop: DesktopBarDescriptor | null;
+  /** The descriptor's call sites, or none when there is no usable artifact. */
+  layout: readonly CallSite[];
+  /** The honest notice shown instead of a layout; null on success. */
+  notice: string | null;
+  /** The emitted artifact, kept for node-kind queries and evidence. */
+  emitted: BarLayoutDescriptor | null;
+}
+
+/**
+ * Read and adapt the bar's emitted descriptor. There is NO fallback table: a
+ * missing, unreadable or invalid artifact yields the honest notice and an empty
+ * layout, so the canvas can never show a fake bar.
+ */
+function readWorkbenchDesktop(): WorkbenchDesktop {
+  const path = layoutDescriptorPath();
+  if (!GLib.file_test(path, GLib.FileTest.EXISTS)) {
+    return { desktop: null, layout: [], notice: MISSING_DESCRIPTOR_NOTICE, emitted: null };
+  }
+  let text: string;
+  try {
+    const [ok, bytes] = GLib.file_get_contents(path);
+    if (!ok) {
+      return { desktop: null, layout: [], notice: descriptorNotice("unreadable"), emitted: null };
+    }
+    text = new TextDecoder().decode(bytes);
+  } catch {
+    return { desktop: null, layout: [], notice: descriptorNotice("unreadable"), emitted: null };
+  }
+  const parsed = parseBarLayout(text);
+  if (!parsed.ok) {
+    return {
+      desktop: null,
+      layout: [],
+      notice: descriptorNotice("invalid", parsed.issues[0]),
+      emitted: null,
+    };
+  }
+  try {
+    const adapted = desktopFromBarLayout(parsed.value);
+    return {
+      desktop: assertDesktopDescriptor(adapted.descriptor),
+      layout: slotsFromBarLayout(parsed.value),
+      notice: null,
+      emitted: parsed.value,
+    };
+  } catch (error) {
+    return {
+      desktop: null,
+      layout: [],
+      notice: descriptorNotice("invalid", error instanceof Error ? error.message : String(error)),
+      emitted: null,
+    };
+  }
+}
+
 export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
-  const engine = new Workbench({ palette: props.palette(), onBusy: props.onBusy });
+  const barDesktop = readWorkbenchDesktop();
+  const engine = new Workbench({
+    palette: props.palette(),
+    onBusy: props.onBusy,
+    layout: barDesktop.layout,
+  });
   const notice = new Gtk.Label({ css_classes: ["wb-notice"], xalign: 0, wrap: true, visible: false });
   let corpusError: string | null = null;
   let corpusTarget: string | null = null;
@@ -61,8 +141,16 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   const canvas = Canvas({
     engine,
     wallpaperPath: wallpaperPath(),
+    desktop: barDesktop.desktop,
+    notice: barDesktop.notice,
     onSlot: (slotId, anchor) => popover.open(slotId, anchor),
   });
+
+  if (barDesktop.notice !== null) {
+    // The notice is the canvas's content; the footer still reports state, but
+    // nothing on the canvas pretends to be a bar.
+    console.warn(`ags-icme: ${barDesktop.notice} (${layoutDescriptorPath()})`);
+  }
 
   const popover = Popover({
     engine,

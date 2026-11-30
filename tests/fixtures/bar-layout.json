@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "bar": [
+    {
+      "kind": "workspaces",
+      "inert": true
+    },
+    {
+      "kind": "clock",
+      "text": "20:14",
+      "inert": true
+    },
+    {
+      "kind": "audio",
+      "slot": "bar-audio",
+      "group": "volume",
+      "surface": "wallpaper",
+      "stateKey": "volume-medium"
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-battery",
+      "group": "battery",
+      "surface": "wallpaper",
+      "stateKey": "discharging-100",
+      "iconSize": 36
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-bluetooth",
+      "group": "bluetooth",
+      "surface": "wallpaper",
+      "stateKey": "bluetooth-on",
+      "iconSize": 28
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-network",
+      "group": "network",
+      "surface": "wallpaper",
+      "stateKey": "wifi-not-connected",
+      "iconSize": 28
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-btop",
+      "group": "btop",
+      "surface": "wallpaper",
+      "stateKey": "btop",
+      "iconSize": 28
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-thunderbird",
+      "group": "thunderbird",
+      "surface": "wallpaper",
+      "stateKey": "thunderbird",
+      "iconSize": 28
+    },
+    {
+      "kind": "panel-opener",
+      "slot": "bar-settings",
+      "target": "settings-panel",
+      "group": "settings",
+      "surface": "wallpaper",
+      "stateKey": "default"
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-power",
+      "group": "power-menu",
+      "surface": "wallpaper",
+      "stateKey": "default",
+      "iconSize": 28
+    }
+  ],
+  "panel": {
+    "id": "settings-panel",
+    "rows": [
+      {
+        "kind": "row",
+        "slot": "panel-wifi",
+        "group": "settings-panel",
+        "surface": "dark-glass",
+        "stateKey": "wifi-signal-full",
+        "iconSize": 20,
+        "label": "Wi-Fi",
+        "sub": "garuda-5G · 80%"
+      },
+      {
+        "kind": "row",
+        "slot": "panel-bluetooth",
+        "group": "settings-panel",
+        "surface": "dark-glass",
+        "stateKey": "bluetooth",
+        "iconSize": 20,
+        "label": "Bluetooth",
+        "sub": "Garuda Buds · 75%"
+      },
+      {
+        "kind": "row",
+        "slot": "panel-hyprmod",
+        "group": "settings-panel",
+        "surface": "dark-glass",
+        "stateKey": "hyprmod",
+        "iconSize": 20,
+        "label": "Hyprmod",
+        "sub": ""
+      },
+      {
+        "kind": "row",
+        "slot": "panel-display",
+        "group": "brightness",
+        "surface": "dark-glass",
+        "stateKey": "default",
+        "iconSize": 20,
+        "label": "Display",
+        "sub": "Brightness"
+      },
+      {
+        "kind": "row",
+        "slot": "panel-audio",
+        "group": "volume",
+        "surface": "dark-glass",
+        "stateKey": "volume-medium",
+        "iconSize": 20,
+        "label": "Sound",
+        "sub": "62%"
+      }
+    ]
+  }
+}

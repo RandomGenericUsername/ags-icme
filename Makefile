@@ -1,17 +1,17 @@
 .PHONY: help platform-dev deps types test conformance drift ci bundle typecheck gates clean-tags
 
 # The program tuple this app builds/tests against (AD-31/AD-34). Platform
-# v1.2.0 is the Generations v3 Appearance consumer (one composed palette + skin
+# v1.5.0 is the Generations v3 Appearance consumer (one composed palette + skin
 # + mode sheet read from `current/manifest.json` + `current/appearance/<app>.css`,
-# with an `appearance-refresh <genHash>` handler) plus the REQ-020 required
-# `surface.window` role and the media-controls/settings icon-registry release;
-# contracts v0.12.0 is the
-# generation/appearance token/manifest vocabulary plus the host-defaults,
-# format-aware-consumer and window-role vocabulary. Both are LOCAL-ONLY in this
-# run: local gates symlink them from .dev/ (gitignored), CI checks out the tags
-# explicitly once published.
-AGS_PLATFORM_VERSION := v1.2.0
-CONTRACTS_VERSION := v0.12.0
+# with an `appearance-refresh <genHash>` handler), the `surface.window` role and
+# the shared desktop kit (`DesktopBarDescriptor`, `renderDesktopBar`,
+# `DesktopNodeView`, `kit/desktop/style.css`) the workbench canvas renders;
+# contracts v0.14.0 is the generation/appearance token/manifest vocabulary plus
+# the host-defaults, format-aware-consumer and window-role vocabulary. Both are
+# LOCAL-ONLY in this run: local gates symlink them from .dev/ (gitignored), CI
+# checks out the tags explicitly once published.
+AGS_PLATFORM_VERSION := v1.5.0
+CONTRACTS_VERSION := v0.14.0
 AGS_PLATFORM_REPO := https://github.com/RandomGenericUsername/ags-platform.git
 AGS_PLATFORM_DEV ?=
 PLATFORM_FETCH_DIR := $(CURDIR)/.dev/ags-platform/$(AGS_PLATFORM_VERSION)
@@ -33,7 +33,7 @@ help:
 	@echo "make gates        all local gates: test + conformance + drift + bundle + typecheck"
 	@echo ""
 	@echo "Local-only tuple: put a checkout/symlink at"
-	@echo "  .dev/ags-platform/v1.2.0  (or AGS_PLATFORM_DEV=/path/to/ags-platform)"
+	@echo "  .dev/ags-platform/v1.5.0  (or AGS_PLATFORM_DEV=/path/to/ags-platform)"
 	@echo "and a contracts checkout at ../contracts (or set CONTRACTS_ROOT)."
 
 # The platform shortcut. It MUST point outside node_modules: Node refuses to
@@ -104,7 +104,7 @@ conformance: platform-dev
 	CONTRACTS_ROOT="$(CONTRACTS_ROOT)" node --test tests/app-contract.test.mjs
 
 # Contract drift: the shared event client, the vendored generated binding and
-# the app's `icme.saved` publisher against the canonical contracts v0.12.0
+# the app's `icme.saved` publisher against the canonical contracts v0.14.0
 # checkout. Stock runner.
 drift: platform-dev
 	@command -v node >/dev/null || { echo "FAIL: drift: node is not on PATH" >&2; exit 1; }

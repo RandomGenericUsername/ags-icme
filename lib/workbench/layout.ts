@@ -6,9 +6,10 @@
 // popover. Every number here is a contract the paint fixture pins.
 //
 // A slot is one icon call site in the bar or in an open panel. Slots are
-// DERIVED from `APP_LAYOUT` - the declarative table of call sites - and are
+// DERIVED from the bar's emitted layout descriptor (`descriptor.ts`) and are
 // identified by `(group, surface, state-key)`. There is no per-slot registry
-// and no per-slot workbench code: a new binding is one layout row.
+// and no per-slot workbench code: the bar's descriptor is the one call-site
+// list (REQ-014).
 //
 // Pure: no gi://*, no ags/* imports, so plain node runs it.
 
@@ -69,51 +70,10 @@ export interface Slot extends CallSite {
   size: number;
 }
 
-/**
- * The declared layout of the live bar + connectivity panel.
- *
- * This table is the app layout, not a workbench registry: it lists the same
- * call sites the bar and panel bind, in render order. Adding a widget means
- * adding its row here (and one `iconByStateKey` line in the consumer).
- */
-export const APP_LAYOUT: ReadonlyArray<CallSite> = [
-  { id: "bar-battery", group: "battery", surface: "wallpaper", stateKey: "discharging-75", where: "bar slot" },
-  { id: "bar-network", group: "network", surface: "wallpaper", stateKey: "wifi-full", where: "bar slot" },
-  { id: "bar-volume", group: "volume", surface: "wallpaper", stateKey: "volume-medium", where: "bar slot" },
-  { id: "bar-bluetooth", group: "bluetooth", surface: "wallpaper", stateKey: "bluetooth-on", where: "bar slot" },
-  { id: "bar-microphone", group: "microphone", surface: "wallpaper", stateKey: "microphone-mic-on", where: "bar slot" },
-  { id: "bar-power-menu", group: "power-menu", surface: "wallpaper", stateKey: "default", where: "bar slot" },
-  { id: "panel-bluetooth", group: "bluetooth", surface: "dark-glass", stateKey: "bluetooth-on", where: "panel row" },
-  { id: "panel-network", group: "network", surface: "dark-glass", stateKey: "wifi-full", where: "panel row" },
-  { id: "panel-battery", group: "battery", surface: "dark-glass", stateKey: "discharging-75", where: "panel row" },
-];
-
-/** Derive every slot from the declared layout, with its true chrome size. */
-export function deriveSlots(layout: ReadonlyArray<CallSite> = APP_LAYOUT): Slot[] {
+/** Derive every slot from the descriptor-derived call sites, with its true chrome size. */
+export function deriveSlots(layout: ReadonlyArray<CallSite>): Slot[] {
   return layout.map((site) => ({
     ...site,
     size: site.where === "bar slot" ? CHROME.barIcon : CHROME.panelIcon,
   }));
 }
-
-/** The four connectivity rows in the mirrored panel (labels are inert chrome). */
-export interface PanelRow {
-  slotId: string;
-  title: string;
-  sub: string;
-}
-
-/**
- * The bar's dedicated panel control (a gear), NOT a slot: it has no category
- * manager of its own. Every slot - `bar-network` included - opens its manager;
- * only this control toggles the connectivity panel. The panel starts closed
- * (owner: no panel until the control is clicked) and the nine-slot call-site
- * table above is unchanged.
- */
-export const PANEL_CONTROL_ID = "bar-panel-control";
-
-export const PANEL_ROWS: ReadonlyArray<PanelRow> = [
-  { slotId: "panel-bluetooth", title: "Bluetooth", sub: "Garuda Buds - connected" },
-  { slotId: "panel-network", title: "Wi-Fi", sub: "garuda-5G - strong" },
-  { slotId: "panel-battery", title: "Battery", sub: "75% - 3 h 10 m left" },
-];

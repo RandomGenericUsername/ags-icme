@@ -7,7 +7,8 @@ import fs from "node:fs";
 
 import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
-import { APP_LAYOUT, CHROME, PANEL_CONTROL_ID, deriveSlots } from "../lib/workbench/layout.ts";
+import { CHROME, deriveSlots } from "../lib/workbench/layout.ts";
+import { nodeKinds } from "../lib/workbench/descriptor.ts";
 import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
@@ -19,7 +20,7 @@ import {
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
 } from "../lib/workbench/manifest-verbs.ts";
-import { CORPUS, ROWS, SNAPSHOT_MANIFEST, V12_MANIFEST, V12_ROWS } from "./corpus-fixture.mjs";
+import { BAR_LAYOUT, CORPUS, ROWS, SLOTS, SNAPSHOT_MANIFEST, V12_MANIFEST, V12_ROWS } from "./corpus-fixture.mjs";
 import { loadV12Corpus } from "./corpus-fixture.mjs";
 
 let failures = 0;
@@ -36,7 +37,7 @@ function check(name, actual, expected) {
 function ok(name, condition) {
   check(name, Boolean(condition), true);
 }
-const bench = (options = {}) => new Workbench({ corpus: CORPUS, ...options });
+const bench = (options = {}) => new Workbench({ corpus: CORPUS, layout: SLOTS, ...options });
 
 // ---- the manifest reader (the real 130-row corpus) -----------------------
 const groupNames = Object.keys(ROWS);
@@ -100,13 +101,13 @@ check("v1.2.0 serves is read", V12_ROWS.battery.serves, ["wallpaper", "dark-glas
   const structural = buildCorpus(V12_ROWS, {});
   check("structure survives a missing art table", Boolean(structural.network), true);
   check("every v1.2.0 group survives a missing art table", Object.keys(structural).length, 23);
-  const workbench = new Workbench({ corpus: structural });
+  const workbench = new Workbench({ corpus: structural, layout: SLOTS });
   check("a structure-only corpus is not 'missing'", workbench.missing("network"), false);
   check("a structure-only corpus has no art yet", workbench.slotBytes("bar-network"), "");
 }
 {
   const { corpus } = loadV12Corpus();
-  const workbench = new Workbench({ corpus, palette: FALLBACK_PALETTE });
+  const workbench = new Workbench({ corpus, palette: FALLBACK_PALETTE, layout: SLOTS });
   check("the v1.2.0 corpus resolves the network slot", isResolved(workbench.slotBytes("bar-network")), true);
   check("the v1.2.0 network picker lists its 23 rows", workbench.variantsOf("network").length, 23);
 }
@@ -130,23 +131,27 @@ check("v1.2.0 serves is read", V12_ROWS.battery.serves, ["wallpaper", "dark-glas
   check("a duplicate row is loud", duplicate instanceof ManifestReadError, true);
 }
 
-// ---- layout --------------------------------------------------------------
-const slots = deriveSlots();
-check("nine slots", slots.length, 9);
-check("slot ids unique", new Set(slots.map((slot) => slot.id)).size, 9);
+// ---- layout (the bar's emitted descriptor, REQ-014) ----------------------
+const slots = SLOTS;
+check("descriptor slots", slots.length, 13);
+check("slot ids unique", new Set(slots.map((slot) => slot.id)).size, 13);
 check("bar icon size", slots.filter((slot) => slot.where === "bar slot").every((slot) => slot.size === CHROME.barIcon), true);
 check("panel icon size", slots.filter((slot) => slot.where === "panel row").every((slot) => slot.size === CHROME.panelIcon), true);
-check("layout is the app call-site table", APP_LAYOUT.every((site) => slots.some((slot) => slot.id === site.id)), true);
 check(
-  "every declared call site resolves in the real corpus",
-  APP_LAYOUT.every((site) => rowForState(CORPUS[site.group], site.stateKey) !== undefined),
+  "every descriptor call site resolves in the real corpus",
+  slots.every((slot) => rowForState(CORPUS[slot.group], slot.stateKey) !== undefined),
   true,
 );
+check(
+  "the panel opener is a call site, not a special slot id",
+  nodeKinds(BAR_LAYOUT).get("bar-settings"),
+  "panel-opener",
+);
 
-// a derived slot: a new binding is one row, no registry
-const extended = deriveSlots([...APP_LAYOUT, { id: "bar-extra", group: "volume", surface: "wallpaper", stateKey: "volume-low", where: "bar slot" }]);
-check("derives from the layout", extended.length, 10);
-check("derived slot is keyed by group/surface/state", [extended[9].group, extended[9].surface, extended[9].stateKey], ["volume", "wallpaper", "volume-low"]);
+// a derived slot: the engine still accepts one extra call site, no registry
+const extended = deriveSlots([...SLOTS, { id: "bar-extra", group: "volume", surface: "wallpaper", stateKey: "volume-low", where: "bar slot" }]);
+check("derives from the descriptor", extended.length, 14);
+check("derived slot is keyed by group/surface/state", [extended[13].group, extended[13].surface, extended[13].stateKey], ["volume", "wallpaper", "volume-low"]);
 
 // ---- model helpers -------------------------------------------------------
 check("rows in manifest order", variantsOf(CORPUS.volume), ["muted", "lowest", "low", "medium", "max"]);
@@ -228,7 +233,8 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   ]);
   check("every default tile is the state's default row", defaultNames.every((name) => name.endsWith("-default")), true);
   const ringed = (defaultModel.tiles ?? []).filter((tile) => tile.ringed).map((tile) => tile.variant);
-  check("the live wifi state is ringed", ringed, ["wifi-full-default"]);
+  const liveNetworkState = SLOTS.find((slot) => slot.id === "bar-network").stateKey;
+  check("the descriptor's live wifi state is ringed", ringed, [`${liveNetworkState}-default`]);
 
   workbench.applyStyle("network", "bold", "wallpaper");
   const boldNames = (workbench.popover().tiles ?? []).map((tile) => tile.variant);
@@ -257,10 +263,20 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
     (workbench.popover().tiles ?? []).map((tile) => tile.variant),
     ["bluetooth-on", "bluetooth-off"],
   );
-  workbench.open("panel-bluetooth");
+  // The real panel's bluetooth row is the settings-panel group, so the corpus's
+  // own dark-glass badge call site is the engine-level surface case here.
+  const surfaceBench = new Workbench({
+    corpus: CORPUS,
+    palette: FALLBACK_PALETTE,
+    layout: [
+      ...SLOTS,
+      { id: "panel-bluetooth-badge", group: "bluetooth", surface: "dark-glass", stateKey: "bluetooth-on", where: "panel row" },
+    ],
+  });
+  surfaceBench.open("panel-bluetooth-badge");
   check(
     "the panel bluetooth grid is the badge state rows",
-    (workbench.popover().tiles ?? []).map((tile) => tile.variant),
+    (surfaceBench.popover().tiles ?? []).map((tile) => tile.variant),
     ["bluetooth-on-badge", "bluetooth-off-badge"],
   );
 
@@ -294,7 +310,7 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
 
 // ---- missing group is loud ----------------------------------------------
 {
-  const workbench = new Workbench({ corpus: { ...CORPUS } });
+  const workbench = new Workbench({ corpus: { ...CORPUS }, layout: SLOTS });
   delete workbench.groups.volume;
   const model = workbench.open("bar-volume");
   check("the popover names the missing group", model.missing, true);
@@ -581,15 +597,15 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
   check("a second click closes it", workbench.togglePanel(), false);
   check("setPanelOpen is idempotent", [workbench.setPanelOpen(true), workbench.setPanelOpen(true)], [true, true]);
   check("one chevron size for every row", CHROME.rowChevron, 10);
-  check("the panel control is not a slot", Boolean(workbench.slot(PANEL_CONTROL_ID)), false);
-  check("the panel control is outside the 9-slot table", deriveSlots().some((slot) => slot.id === PANEL_CONTROL_ID), false);
   check("the network slot is a normal slot", workbench.slot("bar-network")?.group, "network");
-  check("the 9-slot layout table is unchanged", deriveSlots().length, 9);
+  check("the descriptor declares the spoken panel opener", nodeKinds(BAR_LAYOUT).get("bar-settings"), "panel-opener");
+  check("the panel opener paints from the settings group", workbench.slot("bar-settings")?.group, "settings");
+  check("the descriptor's slot table is stable", SLOTS.length, 13);
 }
 
 // ---- add a placeholder to existing art (REQ-013) -------------------------
 {
-  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE });
+  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });
   const before = workbench.render("volume", "max", "wallpaper");
   const result = workbench.addPlaceholder({
     group: "volume",
@@ -675,7 +691,7 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
   check("a blocked insertion stages nothing", workbench.stagedCount(), 0);
 }
 {
-  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE });
+  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });
   const before = workbench.render("volume", "max", "wallpaper");
   workbench.addPlaceholder({
     group: "volume",

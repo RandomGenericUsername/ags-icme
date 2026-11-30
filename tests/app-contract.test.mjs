@@ -216,7 +216,7 @@ test("the frozen copyable template is present for the next app", () => {
   }
 });
 
-test("the contracts v0.12.0 schema keeps restart invalid for this app", () => {
+test("the contracts v0.14.0 schema keeps restart invalid for this app", () => {
   const contractsRoot = findContractsRoot();
   assert.notEqual(contractsRoot, null, "cannot find contracts (set CONTRACTS_ROOT)");
   const schema = JSON.parse(
@@ -237,10 +237,10 @@ test("the contracts v0.12.0 schema keeps restart invalid for this app", () => {
   assert.equal(IDENTITY.holdsUnsavedState, true);
 });
 
-test("the Makefile pins the v1.2.0 appearance provider and v0.12.0 contracts", () => {
+test("the Makefile pins the v1.5.0 desktop-kit provider and v0.14.0 contracts", () => {
   const makefile = readText("Makefile");
-  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.2\.0$/m);
-  assert.match(makefile, /^CONTRACTS_VERSION := v0\.12\.0$/m);
+  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.5\.0$/m);
+  assert.match(makefile, /^CONTRACTS_VERSION := v0\.14\.0$/m);
 });
 
 // ── 3. App-scoped Appearance consumption ───────────────────────────────────
@@ -296,7 +296,8 @@ test("appearance consumption adds no request command and keeps the bundled fallb
     "no new request command is defined in the app",
   );
   assert.match(app, /handleEditorRequest\(\s*argv,/, "toggle/show route to the one window");
-  assert.match(app, /css:\s*style/, "style.css stays the AGS fallback sheet");
+  assert.match(app, /css:\s*`\$\{kitStyle\}/, "the kit sheet is included in app.start css");
+  assert.match(app, /import style from "\.\/style\.css"/, "style.css stays the AGS fallback sheet");
 
   const cssPath = join(ROOT, "style.css");
   assert.ok(existsSync(cssPath), "style.css must stay bundled");
@@ -337,23 +338,35 @@ test("the workbench cancels its tick callback with Gtk's tick API", () => {
   );
 });
 
-test("every workbench slot opens its manager and the panel has a separate control", () => {
+test("the canvas is the platform kit driven by the bar's emitted descriptor", () => {
   const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
   const layout = stripComments(readText("lib", "workbench", "layout.ts"));
-  assert.doesNotMatch(
-    canvas,
-    /PANEL_OPENER_SLOT|slot\.id\s*===/,
-    "no slot may be special-cased as the panel opener (BUG-003)",
-  );
+  const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
+  const app = stripComments(readText("app.tsx"));
+  const css = stripComments(readText("style.css"));
+  const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
+
+  // No demo layout and no re-implemented bar/panel markup.
+  assert.doesNotMatch(layout, /APP_LAYOUT|PANEL_ROWS|PANEL_CONTROL_ID/, "the demo tables are gone");
+  assert.doesNotMatch(canvas, /wb-bar|wb-prow|wb-panel\b|wb-spot/, "the canvas owns no bar/panel markup");
+  assert.match(canvas, /renderDesktopBar\(/, "the canvas renders through the shared kit");
+  assert.match(canvas, /DesktopNodeView\b/, "the kit's one host adapter mounts the nodes");
+  assert.match(canvas, /markNodeIds\(/, "node ids become stable widget markers");
+  assert.match(canvas, /collectMarked\(/, "slot controllers attach by node id");
   assert.match(
     canvas,
-    /button\.connect\("clicked", \(\) => props\.onSlot\(slot\.id, button\)\)/,
-    "every bar slot click opens its category manager",
+    /button\.connect\("clicked", \(\) => props\.onSlot\(id, button\)\)/,
+    "every slot click opens its category manager",
   );
-  assert.match(canvas, /wb-panelctl/, "the panel is toggled by its distinct control");
-  assert.match(canvas, /wb-panelctl-on/, "the control has an open state");
-  assert.match(layout, /PANEL_CONTROL_ID = "bar-panel-control"/);
-  assert.doesNotMatch(layout, /PANEL_OPENER_SLOT/, "the network slot is no longer the panel opener");
+  assert.match(canvas, /id === openerId/, "only the descriptor's panel-opener node toggles the panel");
+  assert.doesNotMatch(canvas, /slot\.id\s*===/, "no slot id is special-cased");
+  assert.match(app, /ags-platform\/kit\/desktop\/style\.css/, "the app includes the kit stylesheet");
+  assert.match(workbench, /barLayoutPath\(GLib\.get_user_state_dir\(\)\)/, "the descriptor is read from the XDG state home");
+  assert.match(workbench, /desktopFromBarLayout\(/, "the emitted artifact is adapted, not re-declared");
+  assert.match(descriptor, /bar layout descriptor not found - start the bar/, "the honest missing notice is pinned");
+  assert.match(descriptor, /media.*tray.*recording|unsupported/, "unsupported chrome is reported, not faked");
+  assert.doesNotMatch(css, /\.wb-bar\b|\.wb-prow\b|\.wb-panelctl\b|\.wb-spot\b/, "the workbench no longer copies the kit styling");
+  assert.match(css, /\.wb-missing\b/, "the missing-descriptor notice has a visible style");
 });
 
 test("the window size comes from the ags-icme layout tokens", () => {
