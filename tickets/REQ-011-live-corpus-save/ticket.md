@@ -120,6 +120,10 @@ Baseline: `main` at `aff5aa6` (clean), `itr 0.4.0 contract 0.2.0`,
    engine-level for the mapped-delete case and CLI-level otherwise.
 6. **Re-loading art into a declared style rewrites that row's template only**
    (no duplicate `add-variant`); a new `(state, style)` cell adds the row.
+7. **A target switch discards staging.** Save always writes the CURRENT
+   `inputs()`, so carrying staged rows from one checkout to another would write
+   the wrong file (a pre-existing gap). The workbench now names it: switching
+   the installed/repo target discards staging with a toast.
 
 ## Closeout
 

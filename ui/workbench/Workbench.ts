@@ -56,6 +56,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   const engine = new Workbench({ palette: props.palette(), onBusy: props.onBusy });
   const notice = new Gtk.Label({ css_classes: ["wb-notice"], xalign: 0, wrap: true, visible: false });
   let corpusError: string | null = null;
+  let corpusTarget: string | null = null;
 
   const canvas = Canvas({
     engine,
@@ -174,6 +175,13 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     const loaded = props.show();
     if (!loaded) return;
     const current = props.inputs();
+    // A different edit target is a different checkout: staged rows must never
+    // travel to it (the save writes the CURRENT `inputs()`).
+    if (corpusTarget !== null && corpusTarget !== current.iconsYaml && engine.stagedCount() > 0) {
+      engine.discard();
+      showToast("target changed - staging discarded (it belonged to the previous checkout)");
+    }
+    corpusTarget = current.iconsYaml;
     try {
       const text = manifestText(current.iconsYaml);
       if (text === null) throw new Error(`cannot read ${current.iconsYaml}`);
