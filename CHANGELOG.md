@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.12.0 — 2026-11-30
+
+- The workbench canvas now renders the REAL bar from the bar's emitted
+  descriptor through the shared platform desktop kit (REQ-014). `ags-bar`
+  v0.6.41 writes `$XDG_STATE_HOME/ags/bar-layout.json`; `lib/workbench/descriptor.ts`
+  validates it and adapts it to the platform `DesktopBarDescriptor`, and
+  `ui/workbench/Canvas.ts` mounts `renderDesktopBar` + `DesktopNodeView` from
+  `ags-platform` v1.5.0. The demo `APP_LAYOUT`/`PANEL_ROWS`/`PANEL_CONTROL_ID`
+  tables and the local `wb-bar`/`wb-panel`/`wb-prow`/`wb-spot`/`wb-panelctl`
+  styling are gone; the kit's `kit/desktop/style.css` is included.
+- Slots are derived from the descriptor (13 real call sites in the emitted
+  artifact: eight bar nodes plus five settings-panel rows), not a demo list.
+  Every node renders inert; slot controllers attach by node id and map
+  `(group, surface, stateKey)` to `engine.slotBytes` (content-addressed SVG
+  files for the kit's `IconSource`) and the group-scoped popover. The
+  descriptor's `panel-opener` node toggles the panel, which starts closed.
+- A missing/unreadable/invalid descriptor shows "bar layout descriptor not
+  found - start the bar" and nothing else: there is no silent fallback layout.
+  Bar-owned chrome the shared kit does not implement (`media`, `tray`,
+  `recording`) is reported as unsupported, never re-created.
+- Fixtures: the ten existing fixtures are adapted to the descriptor (paint now
+  covers 13 descriptor slots; scope/swap use the live state keys; surface uses
+  the corpus's own dark-glass bluetooth call site) and a new `canvas` fixture
+  renders `tests/fixtures/bar-layout.json` (a byte copy of the real emitter
+  output) through the kit: every declared node exactly once, every slot
+  address, closed panel/opener, unsupported-chrome reporting, missing notice.
+- The local/CI tuple moves to `ags-platform` v1.5.0 / `contracts` v0.14.0.
+
 ## v0.11.2 — 2026-11-30
 
 - The variant grid now follows the style axis. It lists one tile per fixed

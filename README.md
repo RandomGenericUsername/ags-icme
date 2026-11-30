@@ -121,18 +121,22 @@ process.
 The window body is the workbench (REQ-149, `dotfiles-v3` slice 4b): one screen,
 two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
 
-- **Canvas** - the desktop at true sizes: scene 1920x1080, a 48px transparent
-  bar with 28px icons over the live wallpaper, and the 340px dark-glass panel
-  with 44px rows and 20px icons. Ink is the surface contract's result
-  (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`). The connectivity
-  panel starts CLOSED and is toggled by a distinct gear control at the end of
-  the bar - a non-slot control, so every icon slot (the wifi/network slot
-  included) opens its category manager. Inert chrome is dimmed; only icon
-  slots and the gear control are interactive. Zoom is explicit: fit / 1:1 /
-  2x inspection; one chevron glyph at one px size is used on every panel row.
+- **Canvas** - the REAL bar, not a demo table. `ags-bar` v0.6.41 emits
+  `$XDG_STATE_HOME/ags/bar-layout.json` (order, live conditionals, real
+  settings-panel rows); `lib/workbench/descriptor.ts` adapts it to the platform
+  `DesktopBarDescriptor`, and the canvas mounts the ONE shared kernel renderer
+  (`renderDesktopBar` + `DesktopNodeView` from `ags-platform/kit/desktop`).
+  The 48/28/340/44/20/10 metrics, widget classes and panel chrome are the
+  kit's, not a workbench copy. Ink is the surface contract's result
+  (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`). The panel starts
+  CLOSED and the descriptor's own `panel-opener` node toggles it. Every node
+  renders inert; a slot controller is attached by node id, so every icon slot
+  opens its category manager. A missing/unreadable descriptor shows "bar
+  layout descriptor not found - start the bar" - never a fake layout. Zoom is
+  explicit: fit / 1:1 / 2x inspection, rendered as a metric-scaled descriptor.
 - **Slots** - every icon call site is `(group, surface, state-key)`, derived
-  from the declared layout in `lib/workbench/layout.ts`; there is no per-slot
-  registry.
+  from the bar's emitted descriptor (`slotsFromBarLayout`); there is no
+  per-slot registry and no declared demo layout.
 - **Corpus** - the groups, styles, state tables and art are the authoring
   checkout's real `icons.yaml`, not a mockup subset. Structure (`surface`,
   `serves`, `styles`, `surface_styles`, `bar_mappings.states`, each row's
@@ -192,8 +196,9 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   file byte-identical, keeps staging intact and its guard text (for example
   the mapped-variant delete refusal) reaches the drawer verbatim.
 
-`lib/workbench/` is pure (node-testable): `layout.ts` (geometry + the declared
-call sites), `manifest-read.ts` (the schema_major 2 row reader: surface, serves,
+`lib/workbench/` is pure (node-testable): `layout.ts` (geometry + the slot
+types), `descriptor.ts` (the emitted artifact -> platform descriptor + slots),
+`manifest-read.ts` (the schema_major 2 row reader: surface, serves,
 styles, surface_styles, state table, per-row state/style), `corpus.ts` (the
 corpus model built from those rows plus the CLI's art table),
 `manifest-verbs.ts` (pure argv builders for `itr manifest ...`), `art.ts`
@@ -204,13 +209,13 @@ cache) and `engine.ts` (staging, popover models, the typed save plan).
 `lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
 view plus the GJS write executor and the XDG disk cache.
 
-The executable acceptance contract is the ten-fixture suite adapted from the
+The executable acceptance contract is the eleven-fixture suite adapted from the
 validated mockup:
 
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity, corpus,
-                                    # placeholder - 10/10
+                                    # placeholder, canvas - 11/11
 node tests/workbench.mjs            # engine + corpus-reader unit suite
 ```
 
@@ -221,7 +226,11 @@ files for the canvas groups), so it is hermetic and still the real corpus;
 `ICME_CORPUS_MANIFEST=<live icons.yaml> node tests/workbench.mjs` parses the
 live checkout and asserts it agrees with the v1.2.0 snapshot. The `corpus`
 fixture is the regression: `network` must survive the v1.2.0 reader and a
-missing art table, and the slot must paint once the show lands. The fixture
+missing art table, and the slot must paint once the show lands. The `canvas`
+fixture renders `tests/fixtures/bar-layout.json` - a byte copy of the real
+`ags-bar` v0.6.41 emitter output (provenance beside it) - through the platform
+kit and pins every declared node exactly once, every slot address, the closed
+panel/opener, the reported unsupported chrome and the missing notice. The fixture
 file's header records the two honest adaptations: the mockup was a browser page (so
 `syntax` is module-load + ASCII-chrome audit and compile is
 `make typecheck`/`make bundle`), and GTK widget pixels are not measurable from
@@ -279,16 +288,16 @@ substitution change lands in both repos plus the fixture.
 
 ## Local development
 
-The program tuple is `ags-platform` `v1.2.0` (Generations v3 Appearance
-consumer with the required `surface.window` role plus the media-controls/settings
-icon-registry release) / `contracts`
-`v0.12.0` (generation + appearance token vocabulary plus the host-defaults,
+The program tuple is `ags-platform` `v1.5.0` (Generations v3 Appearance
+consumer with the required `surface.window` role, the desktop kit and the
+media-controls/settings icon-registry release) / `contracts`
+`v0.14.0` (generation + appearance token vocabulary plus the host-defaults,
 format-aware-consumer and window-role vocabulary) / `dotfiles-assets`. Those
 tags are local-only in this run; the local gates use a gitignored symlink under
 `.dev/`.
 
 ```sh
-ln -s ../../../ags-platform .dev/ags-platform/v1.2.0   # or use AGS_PLATFORM_DEV
+ln -s ../../../ags-platform .dev/ags-platform/v1.5.0   # or use AGS_PLATFORM_DEV
 make test          # pure unit tests (Node only)
 make conformance   # manifest + handler + template gate
 make drift         # shared event client <-> contracts drift gate
@@ -319,7 +328,8 @@ lib/templates.ts            template edit model (pure)
 lib/diff.ts                 YAML diff rendering (pure)
 lib/substitute.ts           family-typed {{PLACEHOLDER}} substitution (pure)
 lib/targets.ts              pure installed/repo target paths (node-tested)
-lib/workbench/layout.ts     scene/chrome metrics + the declared app call sites
+lib/workbench/layout.ts     scene/chrome metrics + slot types
+lib/workbench/descriptor.ts bar-layout.json -> platform descriptor + slots
 lib/workbench/manifest-read.ts  icons.yaml row reader (surface/styles/states)
 lib/workbench/corpus.ts     corpus model: rows + art -> resolved groups
 lib/workbench/manifest-verbs.ts pure `itr manifest ...` argv builders
@@ -333,7 +343,7 @@ lib/icme-saved.ts           pure `icme.saved` emit shape (generated binding)
 lib/icme-saved-gio.ts       hub `Emit` transport (GJS)
 lib/generated/contract.ts   VENDORED generated event contract (pinned)
 ui/                         EditorWindow + the workbench view
-ui/workbench/               canvas, slot popover, drawer, save executor
+ui/workbench/               canvas (kit-mounted), popover, drawer, save executor
 tests/                      pure library suites, publisher smoke, drift,
                             manifest/handler/template conformance
 tickets/                    LIFECYCLE, INDEX, _template, this repo's tickets
