@@ -2,13 +2,14 @@
 id: BUG-004
 title: "The live editor window grows past the screen and never looks registered"
 kind: bug
-status: in-progress
+status: done
 lane: direct
 links:
   openspec: none
   bmad: none
 worktree: .worktrees/BUG-004/
 branch: ticket/BUG-004-live-window-not-registered
+tag: v0.12.1
 severity: high
 repro: "ags run -d ~/.config/ags-icme --log-file /tmp/icme.log & sleep 3; ags toggle icon-color-mapping-editor-window -i icon-color-mapping-editor; ags request show -i icon-color-mapping-editor; hyprctl layers | grep -A2 gtk4-layer-shell; grim -o eDP-1 /tmp/icme.png"
 observed: "The layer-shell window is 1920x1125 at 0,2 (not the 1280x800 default), the footer is off-screen, and the screen looks exactly like the desktop: the descriptor canvas paints the live wallpaper and a mirrored bar. The user reads this as 'the window never opened'; an earlier instance's log also carries `no window registered with name \"icon-color-mapping-editor-window\"` from the launcher's `ags toggle` fallback."
