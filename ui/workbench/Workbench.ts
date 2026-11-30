@@ -11,7 +11,9 @@ import GLib from "gi://GLib?version=2.0";
 import { createEffect, type Accessor } from "ags";
 import type { RoleMap } from "../../lib/palette.ts";
 import type { EditorInputs } from "../../lib/inputs.ts";
-import { Workbench } from "../../lib/workbench/engine.ts";
+import type { MappingShow } from "../../lib/itr.ts";
+import { Workbench, artFromShow, buildCorpus } from "../../lib/workbench/engine.ts";
+import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import type { ZoomMode } from "../../lib/workbench/layout.ts";
 import { Canvas } from "./Canvas.ts";
 import { Popover } from "./Popover.ts";
@@ -20,12 +22,24 @@ import { createWorkbenchWriter } from "./save-gio.ts";
 export interface WorkbenchProps {
   palette: Accessor<RoleMap>;
   inputs: Accessor<EditorInputs>;
+  /** The loaded `itr mapping show` payload: art, merged pins and the palette. */
+  show: Accessor<MappingShow | null>;
   /** A load/refresh message for the footer; null hides it. */
   notice: () => string | null;
   /** The appearance refresh defers while a save is in flight. */
   onBusy(busy: boolean): void;
   /** Save succeeded: run the existing regenerate/refresh loop. */
   onSaved(): void;
+}
+
+/** Read the manifest text (structure only; YAML writing stays in itr). */
+function manifestText(path: string): string | null {
+  try {
+    const [ok, bytes] = GLib.file_get_contents(path);
+    return ok ? new TextDecoder().decode(bytes) : null;
+  } catch {
+    return null;
+  }
 }
 
 function wallpaperPath(): string | null {
@@ -41,6 +55,7 @@ function wallpaperPath(): string | null {
 export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   const engine = new Workbench({ palette: props.palette(), onBusy: props.onBusy });
   const notice = new Gtk.Label({ css_classes: ["wb-notice"], xalign: 0, wrap: true, visible: false });
+  let corpusError: string | null = null;
 
   const canvas = Canvas({
     engine,
@@ -150,6 +165,29 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     });
   }
 
+  // ---- corpus -------------------------------------------------------------
+  // Structure comes from the authoring checkout's icons.yaml (surface, serves,
+  // the styles axis and the fixed state table); art, merged pins and the
+  // palette come from the pinned itr `mapping show`. A reload keeps the
+  // declared call-site layout and replaces every group the canvas resolves.
+  function loadCorpus(): void {
+    const loaded = props.show();
+    if (!loaded) return;
+    const current = props.inputs();
+    try {
+      const text = manifestText(current.iconsYaml);
+      if (text === null) throw new Error(`cannot read ${current.iconsYaml}`);
+      engine.setCorpus(buildCorpus(readManifestRows(text), artFromShow(loaded)));
+      corpusError = null;
+    } catch (error) {
+      corpusError = `corpus failed to load: ${String(error)}`;
+      showToast(corpusError);
+    }
+    notice.set_label(corpusError ?? props.notice() ?? "");
+    notice.set_visible(corpusError !== null || props.notice() !== null);
+    refreshAll();
+  }
+
   // ---- state sync ---------------------------------------------------------
   function syncFooter(): void {
     const model = engine.footer();
@@ -234,9 +272,13 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     if (popover.widget.get_visible()) popover.rerender();
   });
   createEffect(() => {
+    props.show();
+    loadCorpus();
+  });
+  createEffect(() => {
     const message = props.notice();
-    notice.set_label(message ?? "");
-    notice.set_visible(message !== null);
+    notice.set_label(corpusError ?? message ?? "");
+    notice.set_visible(corpusError !== null || message !== null);
   });
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"] });
@@ -250,6 +292,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   root.append(drawer);
   root.append(footer);
 
+  loadCorpus();
   syncFooter();
   refreshDrawer();
   return root;

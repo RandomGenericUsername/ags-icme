@@ -6,6 +6,18 @@
 
 import { execAsync } from "ags/process";
 
+import {
+  manifestAddGroupArgv,
+  manifestAddStyleArgv,
+  manifestAddVariantArgv,
+  manifestDeleteVariantArgv,
+  type ManifestDeleteArgs,
+  type ManifestGroupArgs,
+  type ManifestStyleArgs,
+  type ManifestVariantArgs,
+} from "./workbench/manifest-verbs.ts";
+
+
 export type MappingOrigin = "vocabulary" | "group" | "variant";
 
 export interface MappingEntry {
@@ -200,4 +212,53 @@ export function manifestRegister(args: RegisterArgs): Promise<RegisterResult> {
     "--output",
     args.output,
   ]);
+}
+
+// ---------------------------------------------------------------------------
+// `itr manifest` row verbs (itr v0.4.0, schema_major 2 writer)
+//
+// D5: Python owns YAML. Every staged workbench row is one of these verbs; a
+// refusal is a non-zero exit with the guard message on stderr and the file
+// byte-identical, so the caller can leave staging intact and show the message.
+// The argv builders live in the pure `lib/workbench/manifest-verbs.ts`; this
+// module only executes them.
+// ---------------------------------------------------------------------------
+
+export {
+  manifestAddGroupArgv,
+  manifestAddStyleArgv,
+  manifestAddVariantArgv,
+  manifestDeleteVariantArgv,
+} from "./workbench/manifest-verbs.ts";
+export type {
+  ManifestDeleteArgs,
+  ManifestGroupArgs,
+  ManifestStyleArgs,
+  ManifestSurface,
+  ManifestVariantArgs,
+} from "./workbench/manifest-verbs.ts";
+
+/** Run a write verb; the CLI's stdout is a sentence, the guard text is stderr. */
+async function runVerb(argv: string[]): Promise<void> {
+  try {
+    await execAsync(["itr", ...argv]);
+  } catch (error) {
+    throw new ItrError(argv, String(error));
+  }
+}
+
+export function manifestAddGroup(args: ManifestGroupArgs): Promise<void> {
+  return runVerb(manifestAddGroupArgv(args));
+}
+
+export function manifestAddStyle(args: ManifestStyleArgs): Promise<void> {
+  return runVerb(manifestAddStyleArgv(args));
+}
+
+export function manifestAddVariant(args: ManifestVariantArgs): Promise<void> {
+  return runVerb(manifestAddVariantArgv(args));
+}
+
+export function manifestDeleteVariant(args: ManifestDeleteArgs): Promise<void> {
+  return runVerb(manifestDeleteVariantArgv(args));
 }

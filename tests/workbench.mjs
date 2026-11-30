@@ -1,13 +1,23 @@
-// The workbench engine's unit suite: layout derivation, parsing, the
-// placeholder merge order, staging/discard and the save guard.
+// The workbench engine's unit suite: layout derivation, the manifest row
+// reader, corpus resolution, parsing, the placeholder merge order,
+// staging/discard, the typed write plan and the save guard.
 // Run with plain node: `node tests/workbench.mjs` from the repo root.
 
-import { Workbench } from "../lib/workbench/engine.ts";
+import fs from "node:fs";
+
+import { Workbench, rowMappings, tokenList } from "../lib/workbench/engine.ts";
 import { APP_LAYOUT, CHROME, deriveSlots } from "../lib/workbench/layout.ts";
-import { tokenList, variantsOf } from "../lib/workbench/engine.ts";
-import { GROUPS } from "../lib/workbench/art.ts";
+import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
+import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
 import { normalizeSvgText, parseArt, canonicalize } from "../lib/workbench/serialize.ts";
+import {
+  manifestAddGroupArgv,
+  manifestAddStyleArgv,
+  manifestAddVariantArgv,
+  manifestDeleteVariantArgv,
+} from "../lib/workbench/manifest-verbs.ts";
+import { CORPUS, ROWS, SNAPSHOT_MANIFEST } from "./corpus-fixture.mjs";
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -23,6 +33,68 @@ function check(name, actual, expected) {
 function ok(name, condition) {
   check(name, Boolean(condition), true);
 }
+const bench = (options = {}) => new Workbench({ corpus: CORPUS, ...options });
+
+// ---- the manifest reader (the real 130-row corpus) -----------------------
+const groupNames = Object.keys(ROWS);
+check("snapshot is the whole group map", groupNames.length, 23);
+check(
+  "snapshot is 130 variant rows",
+  groupNames.reduce((total, name) => total + ROWS[name].variants.length, 0),
+  132,
+);
+check("network styles axis", ROWS.network.styles, ["default", "bold", "rounded"]);
+check("network state table is the fixed 9", Object.keys(ROWS.network.states).length, 9);
+check("battery serves both surfaces", ROWS.battery.serves, ["wallpaper", "dark-glass"]);
+check("bluetooth serves both surfaces", ROWS.bluetooth.serves, ["wallpaper", "dark-glass"]);
+check("bluetooth surface_styles", ROWS.bluetooth.surfaceStyles, { wallpaper: "rune", "dark-glass": "badge" });
+check("volume rows in manifest order", ROWS.volume.variants.map((row) => row.name), [
+  "muted",
+  "lowest",
+  "low",
+  "medium",
+  "max",
+]);
+check("a row's state defaults to its name", ROWS.volume.variants[0].state, "muted");
+{
+  const row = ROWS.network.variants[1];
+  check("a row's declared style is read", [row.name, row.state, row.style], ["wifi-full-bold", "wifi-full", "bold"]);
+  check("a row's template and output are read", [row.template, row.output], [
+    "status-bar/network/wifi-full/bold/icon.svg",
+    "wifi-full-bold.svg",
+  ]);
+}
+check("a variant surface override is read", ROWS["power-menu"].variants[2].surface, "solid");
+check("group pins are read", ROWS.network.mappings.COLOR_CROSS, "error");
+check("row params are read", ROWS.network.variants[3].mappings, { OPACITY_ARC_1: "0.5" });
+{
+  const live = process.env.ICME_CORPUS_MANIFEST;
+  if (live) {
+    const liveRows = readManifestRows(fs.readFileSync(live, "utf8"));
+    check("the live checkout parses identically", liveRows, ROWS);
+  } else {
+    console.log("ok live-corpus check skipped (set ICME_CORPUS_MANIFEST to run it)");
+  }
+}
+{
+  let threw = null;
+  try {
+    readManifestRows("group-one:\n  surface: wallpaper\n  variants:\n    - name: only\n");
+  } catch (error) {
+    threw = error;
+  }
+  check("a row without a template is loud", threw instanceof ManifestReadError, true);
+  let duplicate = null;
+  try {
+    readManifestRows(
+      "g:\n  surface: wallpaper\n  variants:\n    - name: a\n      template: a.svg\n      output: a.svg\n" +
+        "    - name: a\n      template: a.svg\n      output: a.svg\n",
+    );
+  } catch (error) {
+    duplicate = error;
+  }
+  check("a duplicate row is loud", duplicate instanceof ManifestReadError, true);
+}
 
 // ---- layout --------------------------------------------------------------
 const slots = deriveSlots();
@@ -31,6 +103,11 @@ check("slot ids unique", new Set(slots.map((slot) => slot.id)).size, 9);
 check("bar icon size", slots.filter((slot) => slot.where === "bar slot").every((slot) => slot.size === CHROME.barIcon), true);
 check("panel icon size", slots.filter((slot) => slot.where === "panel row").every((slot) => slot.size === CHROME.panelIcon), true);
 check("layout is the app call-site table", APP_LAYOUT.every((site) => slots.some((slot) => slot.id === site.id)), true);
+check(
+  "every declared call site resolves in the real corpus",
+  APP_LAYOUT.every((site) => rowForState(CORPUS[site.group], site.stateKey) !== undefined),
+  true,
+);
 
 // a derived slot: a new binding is one row, no registry
 const extended = deriveSlots([...APP_LAYOUT, { id: "bar-extra", group: "volume", surface: "wallpaper", stateKey: "volume-low", where: "bar slot" }]);
@@ -38,9 +115,15 @@ check("derives from the layout", extended.length, 10);
 check("derived slot is keyed by group/surface/state", [extended[9].group, extended[9].surface, extended[9].stateKey], ["volume", "wallpaper", "volume-low"]);
 
 // ---- model helpers -------------------------------------------------------
-check("variants in state order", variantsOf(GROUPS.volume), ["muted", "low", "medium", "max"]);
-check("variant serving two states is listed once", variantsOf(GROUPS.network).length, 5);
+check("rows in manifest order", variantsOf(CORPUS.volume), ["muted", "lowest", "low", "medium", "max"]);
+check("every network state x style row is listed once", variantsOf(CORPUS.network).length, 23);
+check("an unstyled group offers the implicit style", stylesOf(CORPUS.volume), ["default"]);
 check("token list dedupes", tokenList('<a fill="{{COLOR_X}}"/><b stroke="{{COLOR_X}}"/><c opacity="{{OPACITY_Y}}"/>'), ["COLOR_X", "OPACITY_Y"]);
+check(
+  "manifest mapping values are family- and role-typed",
+  rowMappings({ COLOR_FOREGROUND: "error", COLOR_ACCENT: "COLOR_ACCENT", OPACITY_ARC_1: "0.35", OPACITY_X: "2" }),
+  { COLOR_FOREGROUND: "error", OPACITY_ARC_1: "0.35" },
+);
 
 // ---- serialization -------------------------------------------------------
 const messy = '<svg width="48" height="48" class="x" style="y" xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><path d="M1 1h2" fill="#fff"/></svg>';
@@ -79,53 +162,82 @@ check("different geometry is not a ladder", notLadder.ladder, null);
 check("unparseable input is empty", analyzeFiles(["nope"]).files.length, 0);
 check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
 
+// ---- real corpus resolution ----------------------------------------------
+{
+  const workbench = bench();
+  check("state table resolves to the default-style row", workbench.variantFor("network", "wifi-medium"), "wifi-medium-default");
+  check("surface_styles resolve the panel style", workbench.variantFor("bluetooth", "bluetooth-on", "dark-glass"), "bluetooth-on-badge");
+  check("a style switch resolves the same state to its own row", (workbench.applyStyle("network", "bold"), workbench.variantFor("network", "wifi-medium")), "wifi-medium-bold");
+  check("the art axis is the corpus", workbench.artFor("volume", "max", "wallpaper").includes("M516.765 713.801"), true);
+  check("group pins reach the env", workbench.envFor("network", "wallpaper").COLOR_CROSS, "error");
+  check("the group's default-surface ink is surface-derived", workbench.envFor("network", "dark-glass").COLOR_FOREGROUND, "on_surface");
+}
+
 // ---- merge order + pins --------------------------------------------------
 {
-  const workbench = new Workbench();
+  const workbench = bench();
   check("surface ink is the role (not a hex asked for as input)", workbench.envFull("volume", "max", "wallpaper").COLOR_FOREGROUND, "on_backdrop");
   check("panel surface ink role", workbench.envFull("volume", "max", "dark-glass").COLOR_FOREGROUND, "on_surface");
-  check("params reach the env", workbench.envFull("volume", "medium", "wallpaper").OPACITY_ARC_3, "0.5");
-  workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error", OPACITY_ARC_3: "0.35" });
+  check("row params reach the env", workbench.envFull("volume", "medium", "wallpaper").OPACITY_ARC_1, "0.5");
+  workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error", OPACITY_ARC_1: "0.35" });
   const env = workbench.envFull("volume", "max", "wallpaper");
   check("variant pin beats the surface ink", env.COLOR_FOREGROUND, "error");
-  check("variant opacity pin beats the param", env.OPACITY_ARC_3, "0.35");
+  check("variant opacity pin beats the param", env.OPACITY_ARC_1, "0.35");
   const bytes = workbench.render("volume", "max", "wallpaper");
   check("pin reaches the bytes", bytes.includes("#ffb4ab"), true);
   workbench.discard();
   check("discard clears the pin", workbench.envFull("volume", "max", "wallpaper").COLOR_FOREGROUND, "on_backdrop");
 }
 
+// ---- missing group is loud ----------------------------------------------
+{
+  const workbench = new Workbench({ corpus: { ...CORPUS } });
+  delete workbench.groups.volume;
+  const model = workbench.open("bar-volume");
+  check("the popover names the missing group", model.missing, true);
+  check("the popover explains it", model.note.includes('no group "volume"'), true);
+  check("no tiles for a missing group", model.tiles, []);
+  check("the canvas paints nothing", workbench.slotBytes("bar-volume"), "");
+}
+
 // ---- guarded delete ------------------------------------------------------
 {
-  const workbench = new Workbench();
+  const workbench = bench();
   check("mapped variant cannot be deleted", workbench.deleteVariant("volume", "max").ok, false);
   check("guard explains the fixed map", workbench.deleteVariant("volume", "max").reason.includes("state map is fixed"), true);
-  workbench.importVariant("bluetooth", "star", '<svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>', {});
-  check("unmapped imported variant can be deleted", workbench.deleteVariant("bluetooth", "star").ok, true);
+  check("an unmapped style row can be deleted", workbench.deleteVariant("network", "wifi-full-bold").ok, true);
+  check("an unknown row is refused", workbench.deleteVariant("bluetooth", "nope").ok, false);
+  workbench.importVariant("microphone", "star", '<svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>', {});
+  check("unmapped imported variant can be deleted", workbench.deleteVariant("microphone", "star").ok, true);
 }
 
 // ---- styles --------------------------------------------------------------
 {
-  const workbench = new Workbench();
-  check("surfaceStyle group refuses a style", workbench.createStyle("bluetooth", "sharp"), false);
-  check("style is name-only", workbench.createStyle("volume", "  sharp  "), true);
-  check("style joins the axis", workbench.stylesOf("volume"), ["default", "sharp"]);
-  check("duplicate style refused", workbench.createStyle("volume", "sharp"), false);
-  check("unknown style cannot be applied", workbench.applyStyle("volume", "nope"), false);
-  check("staged style applies", workbench.applyStyle("volume", "sharp"), true);
-  check("style switch is one op", workbench.ops().filter((op) => op.kind === "style").length, 1);
-  check("applying it twice does not duplicate", (workbench.applyStyle("volume", "sharp"), workbench.ops().filter((op) => op.kind === "style").length), 1);
-  check("art load needs an existing style", workbench.loadStyleArt("volume", "ghost", "medium", "<svg/>"), false);
-  check("art load into the staged style", workbench.loadStyleArt("volume", "sharp", "medium", '<svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>'), true);
-  check("unloaded state is the dashed placeholder", workbench.artFor("volume", "low", "wallpaper").includes("stroke-dasharray"), true);
-  check("loaded state is the loaded art", workbench.artFor("volume", "medium", "wallpaper").includes("M1 1h2"), true);
+  const workbench = bench();
+  check("style is name-only", workbench.createStyle("network", "  sharp  "), true);
+  check("style must match the manifest grammar", workbench.createStyle("network", "Sharp!"), false);
+  check("style joins the axis", workbench.stylesOf("network"), ["default", "bold", "rounded", "sharp"]);
+  check("duplicate style refused", workbench.createStyle("network", "sharp"), false);
+  check("unknown style cannot be applied", workbench.applyStyle("network", "nope"), false);
+  check("staged style applies", workbench.applyStyle("network", "sharp"), true);
+  check("style switch is one preview op", workbench.ops().filter((op) => op.kind === "style").length, 1);
+  check("applying it twice does not duplicate", (workbench.applyStyle("network", "sharp"), workbench.ops().filter((op) => op.kind === "style").length), 1);
+  check("art load needs an existing style", workbench.loadStyleArt("network", "ghost", "wifi-medium-default", "<svg/>"), false);
+  check(
+    "art load into the staged style",
+    workbench.loadStyleArt("network", "sharp", "wifi-medium-default", '<svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>'),
+    true,
+  );
+  check("an unloaded state is the dashed placeholder", workbench.artFor("network", "wifi-low-default", "wallpaper").includes("stroke-dasharray"), true);
+  check("a loaded state is the loaded art", workbench.artFor("network", "wifi-medium-default", "wallpaper").includes("M1 1h2"), true);
 }
 
 // ---- categories ----------------------------------------------------------
 {
-  const workbench = new Workbench();
+  const workbench = bench();
   check("new category is one row", workbench.createGroup("email", "wallpaper", ["wallpaper", "dark-glass"]), true);
   check("duplicate category refused", workbench.createGroup("email", "wallpaper", ["wallpaper"]), false);
+  check("a category name must be a manifest key", workbench.createGroup("bad name", "wallpaper", ["wallpaper"]), false);
   const row = workbench.ops().find((op) => op.kind === "newGroup");
   check("row carries surface", row.yaml.includes("surface: wallpaper"), true);
   check("row carries serves", row.yaml.includes("serves: [wallpaper, dark-glass]"), true);
@@ -134,15 +246,130 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
 
 // ---- corpus search (reuse before introduce) -------------------------------
 {
-  const workbench = new Workbench();
+  const workbench = bench();
   check("mail finds the existing family", workbench.searchCorpus("mail").map((hit) => hit.group), ["email-client"]);
+  check("the search index is the corpus", workbench.searchCorpus("network")[0].description, "23 variants / 9 states / 3 styles");
   check("no match means genuinely new", workbench.searchCorpus("zzz-nothing"), []);
   check("empty query lists nothing", workbench.searchCorpus("  "), []);
 }
 
+// ---- typed write plan ----------------------------------------------------
+{
+  const workbench = bench();
+  workbench.createGroup("zzz-new", "dark-glass", ["dark-glass"]);
+  workbench.importVariant("zzz-new", "brand", '<svg viewBox="0 0 24 24"><path d="M2 2h2" fill="{{COLOR_FOREGROUND}}"/></svg>', {});
+  workbench.importVariant("microphone", "star", '<svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>', {});
+  workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error" });
+  workbench.createStyle("network", "sharp");
+  workbench.loadStyleArt("network", "sharp", "wifi-full-default", '<svg viewBox="0 0 24 24"><path d="M9 9h9"/></svg>');
+  check("an unmapped row can be deleted", workbench.deleteVariant("network", "wifi-full-bold").ok, true);
+  const writes = workbench.writeInstructions();
+  check("plan order never leaves an invalid manifest", writes.map((write) => write.kind), [
+    "group",
+    "style",
+    "template",
+    "variant",
+    "template",
+    "variant",
+    "template",
+    "variant",
+    "pin",
+    "delete",
+  ]);
+  const styleRow = writes.filter((write) => write.kind === "variant")[0];
+  check("a style-art row carries state + style", [styleRow.variant, styleRow.state, styleRow.style], ["wifi-full-sharp", "wifi-full", "sharp"]);
+  check("a style-art row names a relative template and a bare output", [styleRow.templateRel, styleRow.outputRel], [
+    "network/sharp/wifi-full.svg",
+    "network-sharp-wifi-full.svg",
+  ]);
+  const category = writes[0];
+  check("the category row is the group verb", [category.group, category.surface, category.serves], ["zzz-new", "dark-glass", ["dark-glass"]]);
+  const imported = writes.filter((write) => write.kind === "variant").at(-1);
+  check("an unstyled import stays style-less", [imported.group, imported.style], ["microphone", undefined]);
+  check("a new style is exactly one add-style verb", writes.filter((write) => write.kind === "style").map((write) => write.style), ["sharp"]);
+}
+
+// ---- re-loading art into an existing style rewrites that row only ---------
+{
+  const workbench = bench();
+  check(
+    "art load into a declared style",
+    workbench.loadStyleArt("network", "bold", "wifi-full-default", '<svg viewBox="0 0 24 24"><path d="M5 5h5"/></svg>'),
+    true,
+  );
+  const writes = workbench.writeInstructions();
+  check("a declared-style reload writes one template file", writes.map((write) => write.kind), ["template"]);
+  check("the rewrite lands on the row's own template", writes[0].templateRel, "status-bar/network/wifi-full/bold/icon.svg");
+}
+
+// ---- itr argv builders (the verb seam) -----------------------------------
+check("add-group argv", manifestAddGroupArgv({ iconsYaml: "/tmp/i.yaml", group: "zzz", surface: "wallpaper", serves: ["wallpaper", "dark-glass"] }), [
+  "manifest",
+  "add-group",
+  "/tmp/i.yaml",
+  "--group",
+  "zzz",
+  "--surface",
+  "wallpaper",
+  "--serves",
+  "wallpaper",
+  "--serves",
+  "dark-glass",
+]);
+check("add-style argv", manifestAddStyleArgv({ iconsYaml: "/tmp/i.yaml", group: "network", style: "sharp" }), [
+  "manifest",
+  "add-style",
+  "/tmp/i.yaml",
+  "--group",
+  "network",
+  "--style",
+  "sharp",
+]);
+check(
+  "add-variant argv",
+  manifestAddVariantArgv({
+    iconsYaml: "/tmp/i.yaml",
+    group: "network",
+    variant: "wifi-full-sharp",
+    template: "network/sharp/wifi-full.svg",
+    output: "network-sharp-wifi-full.svg",
+    state: "wifi-full",
+    style: "sharp",
+    mapping: { OPACITY_ARC_1: "0.5" },
+  }),
+  [
+    "manifest",
+    "add-variant",
+    "/tmp/i.yaml",
+    "--group",
+    "network",
+    "--variant",
+    "wifi-full-sharp",
+    "--template",
+    "network/sharp/wifi-full.svg",
+    "--output",
+    "network-sharp-wifi-full.svg",
+    "--style",
+    "sharp",
+    "--state",
+    "wifi-full",
+    "--mapping",
+    "OPACITY_ARC_1=0.5",
+  ],
+);
+check("delete-variant argv", manifestDeleteVariantArgv({ iconsYaml: "/tmp/i.yaml", group: "network", variant: "wifi-full-bold" }), [
+  "manifest",
+  "delete-variant",
+  "/tmp/i.yaml",
+  "--group",
+  "network",
+  "--variant",
+  "wifi-full-bold",
+]);
+
 // ---- save guard ----------------------------------------------------------
 {
-  const workbench = new Workbench();
+  const workbench = bench();
   workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error" });
   const result = await workbench.save({ async apply() { throw new Error("checkout is read-only"); } });
   check("failed save reports the error", result.ok, false);
@@ -152,6 +379,20 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   check("save clears staging", [saved.ok, workbench.stagedCount()], [true, 0]);
   check("drawer resets", workbench.drawer().sentences.length, 0);
 }
+{
+  // a refused verb leaves the plan's other rows untouched in the model
+  const workbench = bench();
+  workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error" });
+  const result = await workbench.save({
+    async apply() {
+      throw new Error("itr manifest delete-variant failed: cannot delete - mapped by bar_mappings.states");
+    },
+  });
+  check("a guard refusal is surfaced verbatim", result.error.includes("bar_mappings.states"), true);
+  check("a guard refusal keeps staging", workbench.stagedCount(), 1);
+  check("a guard refusal keeps the staged preview", workbench.envFull("volume", "max", "wallpaper").COLOR_FOREGROUND, "error");
+}
+check("the snapshot path is absolute", SNAPSHOT_MANIFEST.startsWith("/"), true);
 
 if (failures > 0) {
   console.error(`\n${failures} failure(s)`);

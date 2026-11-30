@@ -75,7 +75,7 @@ export interface Slot extends CallSite {
  * adding its row here (and one `iconByStateKey` line in the consumer).
  */
 export const APP_LAYOUT: ReadonlyArray<CallSite> = [
-  { id: "bar-battery", group: "battery", surface: "wallpaper", stateKey: "discharging-87", where: "bar slot" },
+  { id: "bar-battery", group: "battery", surface: "wallpaper", stateKey: "discharging-75", where: "bar slot" },
   { id: "bar-network", group: "network", surface: "wallpaper", stateKey: "wifi-full", where: "bar slot" },
   { id: "bar-volume", group: "volume", surface: "wallpaper", stateKey: "volume-medium", where: "bar slot" },
   { id: "bar-bluetooth", group: "bluetooth", surface: "wallpaper", stateKey: "bluetooth-on", where: "bar slot" },
@@ -83,7 +83,7 @@ export const APP_LAYOUT: ReadonlyArray<CallSite> = [
   { id: "bar-power-menu", group: "power-menu", surface: "wallpaper", stateKey: "default", where: "bar slot" },
   { id: "panel-bluetooth", group: "bluetooth", surface: "dark-glass", stateKey: "bluetooth-on", where: "panel row" },
   { id: "panel-network", group: "network", surface: "dark-glass", stateKey: "wifi-full", where: "panel row" },
-  { id: "panel-battery", group: "battery", surface: "dark-glass", stateKey: "discharging-87", where: "panel row" },
+  { id: "panel-battery", group: "battery", surface: "dark-glass", stateKey: "discharging-75", where: "panel row" },
 ];
 
 /** Derive every slot from the declared layout, with its true chrome size. */
@@ -104,5 +104,5 @@ export interface PanelRow {
 export const PANEL_ROWS: ReadonlyArray<PanelRow> = [
   { slotId: "panel-bluetooth", title: "Bluetooth", sub: "Garuda Buds - connected" },
   { slotId: "panel-network", title: "Wi-Fi", sub: "garuda-5G - strong" },
-  { slotId: "panel-battery", title: "Battery", sub: "87% - 3 h 10 m left" },
+  { slotId: "panel-battery", title: "Battery", sub: "75% - 3 h 10 m left" },
 ];

@@ -452,6 +452,7 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
   const workbenchRoot = WorkbenchView({
     palette,
     inputs,
+    show,
     notice: () => loadError() ?? (show() ? null : "Loading mappings..."),
     onBusy: (busy: boolean) => setSaving(busy),
     onSaved: () => {

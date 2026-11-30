@@ -1,0 +1,83 @@
+// Pure argv builders for the `itr manifest` row verbs (itr v0.4.0).
+//
+// Kept free of `ags/process` so the node suites can pin the exact verb, flags
+// and order the GJS executor uses (`ui/workbench/save-gio.ts`). `lib/itr.ts`
+// re-exports these and adds the executor that shells out.
+//
+// D5: Python owns YAML. The GUI never writes a row itself; it names the verb.
+
+export type ManifestSurface = "wallpaper" | "dark-glass" | "solid";
+
+export interface ManifestGroupArgs {
+  iconsYaml: string;
+  group: string;
+  surface: ManifestSurface;
+  serves?: ReadonlyArray<ManifestSurface>;
+  mapping?: Record<string, string>;
+}
+
+export interface ManifestStyleArgs {
+  iconsYaml: string;
+  group: string;
+  style: string;
+}
+
+export interface ManifestVariantArgs {
+  iconsYaml: string;
+  group: string;
+  variant: string;
+  template: string;
+  output: string;
+  state?: string;
+  style?: string;
+  mapping?: Record<string, string>;
+}
+
+export interface ManifestDeleteArgs {
+  iconsYaml: string;
+  group: string;
+  variant: string;
+}
+
+function mappingFlags(mapping: Record<string, string> | undefined): string[] {
+  const flags: string[] = [];
+  for (const [token, value] of Object.entries(mapping ?? {})) {
+    flags.push("--mapping", `${token}=${value}`);
+  }
+  return flags;
+}
+
+export function manifestAddGroupArgv(args: ManifestGroupArgs): string[] {
+  const argv = ["manifest", "add-group", args.iconsYaml, "--group", args.group, "--surface", args.surface];
+  for (const surface of args.serves ?? []) argv.push("--serves", surface);
+  argv.push(...mappingFlags(args.mapping));
+  return argv;
+}
+
+export function manifestAddStyleArgv(args: ManifestStyleArgs): string[] {
+  return ["manifest", "add-style", args.iconsYaml, "--group", args.group, "--style", args.style];
+}
+
+export function manifestAddVariantArgv(args: ManifestVariantArgs): string[] {
+  const argv = [
+    "manifest",
+    "add-variant",
+    args.iconsYaml,
+    "--group",
+    args.group,
+    "--variant",
+    args.variant,
+    "--template",
+    args.template,
+    "--output",
+    args.output,
+  ];
+  if (args.style !== undefined) argv.push("--style", args.style);
+  if (args.state !== undefined) argv.push("--state", args.state);
+  argv.push(...mappingFlags(args.mapping));
+  return argv;
+}
+
+export function manifestDeleteVariantArgv(args: ManifestDeleteArgs): string[] {
+  return ["manifest", "delete-variant", args.iconsYaml, "--group", args.group, "--variant", args.variant];
+}

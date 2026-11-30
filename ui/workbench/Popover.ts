@@ -108,31 +108,29 @@ export function Popover(props: PopoverProps): PopoverView {
     scroll.set_child(body);
     root.append(scroll);
 
+    if (model.surfaceNote) body.append(note(model.surfaceNote));
     if (model.styleAxis) {
-      if (model.styleAxis.surfaceNote) body.append(note(model.styleAxis.surfaceNote));
-      else {
-        body.append(section("Style - how it is drawn"));
-        const axis = new Gtk.Box({ spacing: 6, css_classes: ["wb-axis"] });
-        for (const item of model.styleAxis.items) {
-          const button = flatButton(item.style + (item.staged ? " *" : ""), ["wb-axisbtn"], () => {
-            props.engine.applyStyle(groupOf(model), item.style);
-            props.onChanged();
-            rerender();
-          });
-          if (item.selected) button.add_css_class("wb-sel");
-          if (item.staged) button.add_css_class("wb-staged-new");
-          axis.append(button);
-        }
-        if (model.styleAxis.canAddStyle) {
-          const add = flatButton("+ style", ["wb-axisbtn", "wb-dashed"], () => {
-            props.engine.beginNewStyle();
-            rerender();
-          });
-          axis.append(add);
-        }
-        body.append(axis);
-        body.append(note(model.styleAxis.note));
+      body.append(section("Style - how it is drawn"));
+      const axis = new Gtk.Box({ spacing: 6, css_classes: ["wb-axis"] });
+      for (const item of model.styleAxis.items) {
+        const button = flatButton(item.style + (item.staged ? " *" : ""), ["wb-axisbtn"], () => {
+          props.engine.applyStyle(groupOf(model), item.style);
+          props.onChanged();
+          rerender();
+        });
+        if (item.selected) button.add_css_class("wb-sel");
+        if (item.staged) button.add_css_class("wb-staged-new");
+        axis.append(button);
       }
+      if (model.styleAxis.canAddStyle) {
+        const add = flatButton("+ style", ["wb-axisbtn", "wb-dashed"], () => {
+          props.engine.beginNewStyle();
+          rerender();
+        });
+        axis.append(add);
+      }
+      body.append(axis);
+      body.append(note(model.styleAxis.note));
     }
 
     if (model.mode === "tiles") renderTiles(body, model);

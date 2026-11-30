@@ -21,12 +21,17 @@
 //     canonical serializer (`canonicalize`), which is the same document the
 //     canvas, tiles and import preview render.
 //
+// REQ-011: the corpus is the authoring checkout's (a byte snapshot of
+// `dotfiles-assets` v1.0.0 `icons/mappings/icons.yaml`: 23 groups, 130 rows),
+// so group names, variant names, styles, state keys and art are the real ones.
+//
 // Usage: node tests/workbench-fixtures.mjs
 
 import { Workbench, isResolved } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, SCENE, zoomScale } from "../lib/workbench/layout.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
+import { CORPUS } from "./corpus-fixture.mjs";
 
 const results = [];
 let failures = 0;
@@ -48,16 +53,23 @@ async function fixture(name, fn) {
   }
 }
 
+const bench = (palette) => new Workbench({ corpus: CORPUS, ...(palette ? { palette } : {}) });
+
 // ---- fixture 1: syntax (module load + ASCII-only chrome text) --------------
 await fixture("syntax", () => {
-  const workbench = new Workbench();
+  const workbench = bench();
   workbench.open("bar-volume");
   const model = workbench.popover();
   const strings = [model.title, model.ink.sentence, model.note ?? ""];
   for (const tile of model.tiles ?? []) strings.push(tile.inspect.template, tile.inspect.artifact);
   workbench.open("bar-bluetooth");
   const style = workbench.popover();
-  strings.push(style.styleAxis?.note ?? "", style.styleAxis?.surfaceNote ?? "");
+  strings.push(style.styleAxis?.note ?? "", style.surfaceNote ?? "");
+  // a call site on a surface the group does not declare is loud, in ASCII
+  workbench.open("panel-network");
+  const panel = workbench.popover();
+  assert(panel.surfaceNote?.includes("wallpaper"), "an unserved surface must be named");
+  strings.push(panel.surfaceNote ?? "");
   workbench.beginImportSearch();
   const search = workbench.popover();
   strings.push(
@@ -86,7 +98,7 @@ await fixture("syntax", () => {
 
 // ---- fixture 2: paint (9 slots, true sizes, live ink, resolved) ------------
 await fixture("paint", () => {
-  const workbench = new Workbench({ palette: FALLBACK_PALETTE });
+  const workbench = bench(FALLBACK_PALETTE);
   assert(workbench.slots.length === 9, `expected 9 slots, found ${workbench.slots.length}`);
   const shape = /<(?:path|rect|circle|line|ellipse|polygon)\b/;
   for (const slot of workbench.slots) {
@@ -104,9 +116,6 @@ await fixture("paint", () => {
   assert(zoomScale("fit", 960, 540) === 0.5, "fit zoom is not computed from the viewport");
   assert(zoomScale("1", 960, 540) === 1 && zoomScale("2", 960, 540) === 2, "1:1 / 2x are fixed scales");
   const bar = workbench.slotBytes("bar-volume");
-  // the badge style carries its own declared tint (COLOR_BADGE_BG), so the
-  // surface-ink assertion uses the row that draws foreground ink: the network
-  // arcs. Every panel icon that paints {{COLOR_FOREGROUND}} gets on_surface.
   const panel = workbench.slotBytes("panel-network");
   assert(bar.includes(FALLBACK_PALETTE.on_backdrop), "bar glyph ink is not the live on_backdrop");
   assert(panel.includes(FALLBACK_PALETTE.on_surface), "panel glyph ink is not the live on_surface");
@@ -115,24 +124,29 @@ await fixture("paint", () => {
 
 // ---- fixture 3: scope (group-scoped picker only) --------------------------
 await fixture("scope", () => {
-  const workbench = new Workbench();
+  const workbench = bench();
   workbench.open("bar-bluetooth");
   const model = workbench.popover();
   assert(model.width === 300, `popover is ${model.width}px, want ${CHROME.popoverWidth}`);
   assert(model.title.includes("bluetooth"), `popover title wrong: ${model.title}`);
   const names = (model.tiles ?? []).map((tile) => tile.variant);
-  assert(names.length === 2, `bluetooth tiles: ${names.join(",")}`);
-  for (const foreign of ["muted", "max", "full", "87", "default", "mic-on", "on-badge"]) {
+  // the real group: two states x two surface styles (rune for the bar, badge
+  // for the panel), so the picker is exactly these four rows
+  assert(
+    names.join(",") === "bluetooth-on,bluetooth-off,bluetooth-on-badge,bluetooth-off-badge",
+    `bluetooth tiles: ${names.join(",")}`,
+  );
+  for (const foreign of ["muted", "max", "wifi-full-default", "battery-75", "power-mode-balanced", "mic-on"]) {
     assert(!names.includes(foreign), `group-scoped pick violated: ${foreign} offered in bluetooth`);
   }
   const ringed = (model.tiles ?? []).filter((tile) => tile.ringed).map((tile) => tile.variant);
-  assert(ringed.length === 1 && ringed[0] === "on", `live state ring wrong: ${ringed.join(",")}`);
+  assert(ringed.length === 1 && ringed[0] === "bluetooth-on", `live state ring wrong: ${ringed.join(",")}`);
   return `clicking the bluetooth slot offers exactly bluetooth: ${names.join(", ")}`;
 });
 
 // ---- fixture 4: swap (tile click inert; style-axis click swaps bytes) ------
 await fixture("swap", () => {
-  const workbench = new Workbench();
+  const workbench = bench();
   const volumeBefore = workbench.slotBytes("bar-volume");
   workbench.open("bar-volume");
   const tiles = workbench.popover().tiles ?? [];
@@ -149,33 +163,48 @@ await fixture("swap", () => {
   assert(workbench.applyStyle("network", "bold"), "style switch refused");
   const after = workbench.slotBytes("bar-network");
   assert(before !== after, "style switch did not change the slot");
-  assert(before.includes('stroke-width="2"'), "default style signature missing");
-  assert(after.includes('stroke-width="3.4"'), "bold style did not reach the bytes");
-  const want = workbench.render("network", "full", "wallpaper");
+  assert(workbench.variantFor("network", "wifi-full") === "wifi-full-bold", "the style did not re-resolve the state");
+  const want = workbench.render("network", "wifi-full-bold", "wallpaper");
   assert(after === want, "byte identity broken: canvas bytes != rendered template bytes");
   assert(canonicalize(after) === canonicalize(want), "DOM-to-DOM identity broken");
+  const defaultArt = workbench.render("network", "wifi-full-default", "wallpaper");
+  assert(defaultArt !== want, "the bold row draws the default art - the style axis is inert");
   const ops = workbench.ops();
   assert(ops.length === 1, `style switch did not stage exactly one op (=${ops.length})`);
   assert(ops[0].kind === "style" && ops[0].style === "bold", `wrong op recorded: ${JSON.stringify(ops[0])}`);
-  return "tile clicks inert (remap decree pinned) - network default->bold via the style axis: bytes swapped, identical, staging +1";
+  return "tile clicks inert (remap decree pinned) - network wifi-full default->bold: the state re-resolves to its bold row, bytes swapped, identical, staging +1";
 });
 
-// ---- fixture 5: surface (same group, per-surface art) ---------------------
+// ---- fixture 5: surface (same group, two surfaces, two art sets) ----------
 await fixture("surface", () => {
-  const workbench = new Workbench();
-  workbench.open("panel-bluetooth");
-  const panelArt = (workbench.popover().tiles ?? []).find((tile) => tile.variant === "on")?.art ?? "";
-  assert(panelArt.includes("<circle") && panelArt.includes(FALLBACK_PALETTE.primary_container), "panel bluetooth tile is not the badge");
+  const workbench = bench(FALLBACK_PALETTE);
   workbench.open("bar-bluetooth");
-  const barArt = (workbench.popover().tiles ?? []).find((tile) => tile.variant === "on")?.art ?? "";
-  assert(!barArt.includes("<circle"), "bar bluetooth tile should be the rune (no badge circle)");
-  assert(barArt.includes(FALLBACK_PALETTE.on_backdrop), "bar bluetooth tile is not on_backdrop ink");
-  return "same group, two surfaces: panel tile = badge, bar tile = rune - both kept";
+  const barTile = (workbench.popover().tiles ?? []).find((tile) => tile.ringed);
+  workbench.open("panel-bluetooth");
+  const panelModel = workbench.popover();
+  const panelTile = (panelModel.tiles ?? []).find((tile) => tile.ringed);
+  assert(barTile?.variant === "bluetooth-on", `bar live row is ${barTile?.variant}`);
+  assert(panelTile?.variant === "bluetooth-on-badge", `panel live row is ${panelTile?.variant}`);
+  // surface_styles: the bar takes the rune, the panel takes the badge
+  assert(barTile.art.includes("M324 699.5"), "bar bluetooth tile is not the rune drawing");
+  assert(!barTile.art.includes("M512 987C774.335 987"), "bar bluetooth tile leaked the badge drawing");
+  assert(panelTile.art.includes("M512 987C774.335 987"), "panel bluetooth tile is not the badge drawing");
+  assert(workbench.slotBytes("panel-bluetooth").includes("M512 987C774.335 987"), "the panel slot does not paint the badge");
+  assert(workbench.slotBytes("bar-bluetooth").includes("M324 699.5"), "the bar slot does not paint the rune");
+  assert(panelTile.art.includes(FALLBACK_PALETTE.primary), "the badge row's own tint pin is missing");
+  assert(barTile.art.includes(FALLBACK_PALETTE.on_backdrop), "bar bluetooth tile is not on_backdrop ink");
+  assert(barTile.art !== panelTile.art, "the two surfaces resolved the same drawing");
+  assert(workbench.variantFor("bluetooth", "bluetooth-on", "wallpaper") === "bluetooth-on", "bar style resolution moved");
+  assert(workbench.variantFor("bluetooth", "bluetooth-on", "dark-glass") === "bluetooth-on-badge", "panel style resolution moved");
+  const other = bench(FALLBACK_PALETTE);
+  other.open("panel-network");
+  assert(other.popover().surfaceNote?.includes("wallpaper"), "an unserved surface must warn");
+  return "same group, two surfaces: panel tile = badge, bar tile = rune - both kept, the unserved call site warns";
 });
 
 // ---- fixture 6: import (scope, ladder, placeholders, style, new group) ----
 await fixture("import", () => {
-  const workbench = new Workbench();
+  const workbench = bench();
   const star =
     '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">' +
     '<path d="M12 2.5l2.6 6.2 6.7.5-5.1 4.4 1.6 6.6L12 16.7l-5.8 3.5 1.6-6.6L2.7 9.2l6.7-.5z" fill="#e3e1e9"/></svg>';
@@ -190,7 +219,7 @@ await fixture("import", () => {
   const tile = (popover.tiles ?? []).find((entry) => entry.variant === "star");
   assert(tile, "staged import tile missing from the bluetooth grid");
   assert(tile.staged, "import tile not marked staged");
-  assert((popover.tiles ?? []).length === 3, `bluetooth grid should have 3 tiles, has ${(popover.tiles ?? []).length}`);
+  assert((popover.tiles ?? []).length === 5, `bluetooth grid should have 5 tiles, has ${(popover.tiles ?? []).length}`);
   assert(tile.art.includes(FALLBACK_PALETTE.on_backdrop), "imported tile not rendered in the slot's computed ink");
   workbench.open("bar-volume");
   assert(!(workbench.popover().tiles ?? []).some((entry) => entry.variant === "star"), "imported bluetooth tile leaked into the volume picker");
@@ -212,19 +241,20 @@ await fixture("import", () => {
   assert(opacityFields.length >= 2, "OPACITY_* params not proposed for the ladder");
   workbench.close();
 
-  // placeholders: icme's core job, first-class on every variant tile
+  // placeholders: icme's core job, first-class on every variant tile.
+  // volume/max draws the canonical strips template: COLOR_FOREGROUND + ARC_1.
   workbench.open("bar-volume");
   popover = workbench.popover();
   assert((popover.tiles ?? []).some((entry) => entry.variant === "max"), "volume max tile missing");
   workbench.openTokens("max");
   popover = workbench.popover();
-  assert((popover.tokens?.fields ?? []).length === 4, `volume max should list 4 tokens, has ${(popover.tokens?.fields ?? []).length}`);
+  assert((popover.tokens?.fields ?? []).length === 2, `volume max should list 2 tokens, has ${(popover.tokens?.fields ?? []).length}`);
   const colorField = (popover.tokens?.fields ?? []).find((field) => field.token === "COLOR_FOREGROUND");
   assert(colorField?.family === "color" && colorField.options?.includes("error"), "COLOR tokens must offer a role-pin dropdown");
-  const opacityField = (popover.tokens?.fields ?? []).find((field) => field.token === "OPACITY_ARC_3");
+  const opacityField = (popover.tokens?.fields ?? []).find((field) => field.token === "OPACITY_ARC_1");
   assert(opacityField?.family === "opacity", "OPACITY tokens must offer a numeric input");
   assert(
-    workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error", OPACITY_ARC_3: "0.35" }),
+    workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error", OPACITY_ARC_1: "0.35" }),
     "placeholder pins did not stage",
   );
   assert(workbench.ops().some((op) => op.kind === "tokens" && op.variant === "max"), "placeholder pins did not stage");
@@ -235,8 +265,9 @@ await fixture("import", () => {
   assert(maxTile?.art.includes('opacity="0.35"'), "the OPACITY pin did not reach the tile bytes");
   assert(maxTile?.staged, "a pinned variant must be marked staged");
 
-  // style axis: NAME-ONLY creation, then load one SVG per state
-  workbench.open("bar-volume");
+  // style axis on the real styled group (network declares default/bold/rounded):
+  // NAME-ONLY creation, then load one SVG per state
+  workbench.open("bar-network");
   popover = workbench.popover();
   assert(popover.styleAxis?.canAddStyle, "the + style entry point is missing");
   workbench.beginNewStyle();
@@ -248,12 +279,12 @@ await fixture("import", () => {
     "style form must offer nothing but the name (owner decree: no stroke/line knobs)",
   );
   const beforeStyle = workbench.ops().length;
-  assert(workbench.createStyle("volume", "sharp"), "style creation refused");
+  assert(workbench.createStyle("network", "sharp"), "style creation refused");
   assert(workbench.ops().length === beforeStyle + 1, "style creation did not stage exactly one op");
-  const drop = workbench.beginStyleDrop("volume", "wallpaper", "sharp");
-  assert(drop.drop?.target === "volume/sharp", `load step must name the group/style target, got ${drop.drop?.target}`);
+  const drop = workbench.beginStyleDrop("network", "wallpaper", "sharp");
+  assert(drop.drop?.target === "network/sharp", `load step must name the group/style target, got ${drop.drop?.target}`);
   assert(drop.drop?.load === true, "load step must be the art-load path");
-  workbench.open("bar-volume");
+  workbench.open("bar-network");
   const sharp = (workbench.popover().styleAxis?.items ?? []).find((item) => item.style === "sharp");
   assert(sharp, "staged style missing from the style axis");
   assert(sharp.staged, "staged style not marked on the axis");
@@ -262,18 +293,20 @@ await fixture("import", () => {
     '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">' +
     '<path d="M12 3l9 18H3z" fill="#e3e1e9"/></svg>';
   assert(
-    workbench.loadStyleArt("volume", "sharp", "medium", triangle, { COLOR_FOREGROUND: "COLOR_FOREGROUND" }, "wallpaper"),
+    workbench.loadStyleArt("network", "sharp", "wifi-medium-default", triangle, { COLOR_FOREGROUND: "COLOR_FOREGROUND" }, "wallpaper"),
     "style art load failed",
   );
-  workbench.open("bar-volume");
+  workbench.open("bar-network");
   assert(
     (workbench.popover().styleAxis?.items ?? []).some((item) => item.style === "sharp"),
     "axis lost the staged style after the art load",
   );
-  assert(workbench.applyStyle("volume", "sharp"), "clicking the staged style did not apply it");
-  const volumeBytes = workbench.slotBytes("bar-volume");
-  assert(volumeBytes.includes("M12 3l9 18"), "loaded style art did not reach the canvas bytes");
-  const lowTile = (workbench.popover().tiles ?? []).find((entry) => entry.variant === "low");
+  assert(workbench.applyStyle("network", "sharp"), "clicking the staged style did not apply it");
+  const medium = workbench.render("network", "wifi-medium-default", "wallpaper", "sharp");
+  assert(medium.includes("M12 3l9 18"), "loaded style art did not reach the rendered bytes");
+  const networkBytes = workbench.slotBytes("bar-network");
+  assert(networkBytes.includes("stroke-dasharray"), "a state without loaded art under a new style must show the empty placeholder");
+  const lowTile = (workbench.popover().tiles ?? []).find((entry) => entry.variant === "wifi-low-default");
   assert(lowTile?.art.includes("stroke-dasharray"), "an unloaded state under a user style must show the empty placeholder");
 
   // new category: first-class
@@ -283,12 +316,12 @@ await fixture("import", () => {
   const row = workbench.ops().find((op) => op.kind === "newGroup");
   assert(row?.yaml.includes("email:") && row?.yaml.includes("serves"), "new-group yaml row missing");
   workbench.close();
-  return "import staged into bluetooth only - ladder = one template + OPACITY_* - pins staged on volume max - style created name-only then art loaded - new category staged";
+  return "import staged into bluetooth only - ladder = one template + OPACITY_* - pins staged on volume max - style created name-only then art loaded on network - new category staged";
 });
 
-// ---- fixture 7: save (diff, pipeline, staging cleared) -------------------
+// ---- fixture 7: save (diff, typed verb plan, staging cleared) ------------
 await fixture("save", async () => {
-  const workbench = new Workbench();
+  const workbench = bench();
   const star =
     '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">' +
     '<path d="M12 2.5l2.6 6.2 6.7.5-5.1 4.4 1.6 6.6L12 16.7l-5.8 3.5 1.6-6.6L2.7 9.2l6.7-.5z" fill="#e3e1e9"/></svg>';
@@ -307,31 +340,43 @@ await fixture("save", async () => {
   const result = await workbench.save(writer);
   assert(result.ok, `save failed: ${result.error}`);
   assert(written !== null && written.ops.length === 2, "the writer did not receive the staged rows");
+  assert(
+    written.writes.map((write) => write.kind).join(",") === "template,variant,pin",
+    `the write plan is not template -> variant -> pin: ${written.writes.map((write) => write.kind).join(",")}`,
+  );
+  assert(written.writes[1].variant === "star" && written.writes[1].group === "bluetooth", "the import row is not the add-variant verb payload");
+  // bluetooth declares the rune/badge axis, so a new row must name its style
+  assert(written.writes[1].style === "rune", `a styled group's row must carry --style (got ${written.writes[1].style})`);
   assert(workbench.ops().length === 0, "staging not cleared by save");
   assert(result.pipeline.join(",") === "writing,saved,regenerating,refreshed", `pipeline sequence wrong: ${result.pipeline.join(",")}`);
   assert(workbench.footer().text.includes("nothing staged"), "footer did not reset after save");
-  assert(workbench.group("bluetooth")?.states["imported-star"] === "star", "imported variant did not join the model on save");
+  assert(workbench.group("bluetooth")?.variants.star !== undefined, "imported variant did not join the model on save");
+  assert(workbench.variantFor("bluetooth", "star") === "star", "the imported row does not resolve");
   assert(workbench.drawer().sentences.length === 0, "drawer still lists staged changes after save");
-  return "diff shown - pipeline writing->saved->regenerating->refreshed - staging cleared - star became a real variant";
+  return "diff shown - plan template -> variant -> pin - pipeline writing->saved->regenerating->refreshed - staging cleared - star became a real row";
 });
 
 // ---- fixture 8: byteidentity (deterministic family-typed substitution) ---
 await fixture("byteidentity", () => {
-  const workbench = new Workbench();
-  const env = workbench.envFull("network", "medium", "wallpaper");
-  const bytes = workbench.render("network", "medium", "wallpaper", "bold");
+  const workbench = bench(FALLBACK_PALETTE);
+  const env = workbench.envFull("network", "wifi-medium-default", "wallpaper");
+  const bytes = workbench.render("network", "wifi-medium-default", "wallpaper");
   assert(!/\{\{/.test(bytes), "unsubstituted token left in rendered bytes");
-  assert(bytes.includes('stroke-width="3.4"'), "bold style param did not reach the bytes");
   assert(
-    bytes.includes("a 3 3 0 0 1") && bytes.includes("a 6 6 0 0 1") && bytes.includes("a 9 9 0 0 1"),
-    "same-strips decree violated: network medium must draw all three arcs",
+    (bytes.match(/fill-opacity=/g) ?? []).length === 4,
+    "same-strips decree violated: the wifi drawing must paint all four arcs",
   );
-  assert(bytes.split('opacity="0.5"').length - 1 === 2, "today's ladder violated: medium must dim exactly the outer two arcs");
-  assert(bytes === workbench.render("network", "medium", "wallpaper", "bold"), "substitution is not deterministic");
-  assert(canonicalize(bytes) === bytes, "serialization is not a fixpoint");
+  assert(bytes.split('fill-opacity="0.5"').length - 1 === 2, "today's ladder violated: medium must dim exactly the outer two arcs");
+  assert(bytes.split('fill-opacity="1"').length - 1 === 2, "the inner two arcs must stay fully painted");
+  assert(bytes === workbench.render("network", "wifi-medium-default", "wallpaper"), "substitution is not deterministic");
+  assert(canonicalize(canonicalize(bytes)) === canonicalize(bytes), "serialization is not a fixpoint");
   assert(env.COLOR_FOREGROUND === "on_backdrop", `surface ink role wrong: ${env.COLOR_FOREGROUND}`);
-  assert(env.OPACITY_ARC_3 === "0.5", "variant params did not reach the mapping table");
-  return "substitute() family-typed + deterministic; network = same-strip outside-in dimming ladder (fixture-pinned)";
+  assert(env.OPACITY_ARC_1 === "0.5", "row params did not reach the mapping table");
+  const bold = workbench.render("network", "wifi-medium-bold", "wallpaper");
+  assert(bold !== bytes, "the bold row is the default drawing");
+  assert(!/\{\{/.test(bold), "the bold row is not fully substituted");
+  assert(canonicalize(canonicalize(bold)) === canonicalize(bold), "the bold row is not a serialization fixpoint");
+  return "substitute() family-typed + deterministic; network = same-strip outside-in dimming ladder on the real corpus art (4 arcs, 2 dimmed)";
 });
 
 const passed = results.filter((entry) => entry.ok).length;

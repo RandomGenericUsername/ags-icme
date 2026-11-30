@@ -10,21 +10,35 @@
 //   - styles are name-only + loaded art, no parameter knobs;
 //   - a placeholder pin is a palette role (`color_mappings` parity);
 //   - Save is the only write and the drawer states the promotion boundary.
+//
+// REQ-011: the groups, styles, state tables and art are the authoring
+// checkout's real corpus (`corpus.ts`), not a mockup subset. Save routes every
+// row through the pinned itr manifest verbs (D5: Python owns YAML).
 
 import { substitute, tokenFamily } from "../substitute.ts";
 import {
-  CORPUS_INDEX,
   FALLBACK_PALETTE,
-  GROUPS,
   PIN_ROLES,
   SURFACES,
   TOKEN_ROLES,
   emptyTemplate,
-  type GroupDef,
   type Palette,
   type PaletteRole,
   type SurfaceContract,
 } from "./art.ts";
+import {
+  EMPTY_CORPUS,
+  IMPLICIT_STYLE,
+  artFromShow,
+  buildCorpus,
+  declaresStyles,
+  rowForState,
+  styleForSurface,
+  stylesOf,
+  variantsOf,
+  type Corpus,
+  type GroupDef,
+} from "./corpus.ts";
 import { analyzeFiles, EMPTY_PROPOSAL, type ArtProposal } from "./import.ts";
 import {
   APP_LAYOUT,
@@ -61,15 +75,27 @@ type ImportStore = Record<string, Record<string, ImportedArt>>;
 type PinStore = Record<string, Record<string, Record<string, string>>>;
 
 /**
- * One typed write the executor must perform. Rows are `icons.yaml` edits the
- * pinned itr CLI cannot express yet (style / category / style-art); the GJS
- * writer rejects them instead of guessing YAML.
+ * One typed write the executor performs, in this order (groups -> styles ->
+ * template files -> variant rows -> pins -> deletes), so no intermediate state
+ * is an invalid manifest: a bare category is the documented step between
+ * `add-group` and its first `add-variant`.
  */
 export type WriteInstruction =
+  | { kind: "group"; group: string; surface: Surface; serves: Surface[] }
+  | { kind: "style"; group: string; style: string }
+  | { kind: "template"; group: string; templateRel: string; svg: string }
+  | {
+      kind: "variant";
+      group: string;
+      variant: string;
+      state: string;
+      style?: string;
+      templateRel: string;
+      outputRel: string;
+      mappings: Record<string, string>;
+    }
   | { kind: "pin"; group: string; variant: string; token: string; value: string }
-  | { kind: "template"; group: string; variant: string; style?: string; svg: string }
-  | { kind: "register"; group: string; variant: string; templateRel: string; outputRel: string }
-  | { kind: "row"; group: string; yaml: string };
+  | { kind: "delete"; group: string; variant: string };
 
 export interface SavePlan {
   ops: StagedOp[];
@@ -103,40 +129,6 @@ export const PROMOTION_NOTE =
 // Model helpers
 // ---------------------------------------------------------------------------
 
-function cloneGroups(source: Record<string, GroupDef>): Record<string, GroupDef> {
-  const out: Record<string, GroupDef> = {};
-  for (const [name, group] of Object.entries(source)) {
-    out[name] = {
-      ...group,
-      serves: [...group.serves],
-      styles: [...group.styles],
-      surfaceStyle: group.surfaceStyle ? { ...group.surfaceStyle } : undefined,
-      states: { ...group.states },
-      params: Object.fromEntries(
-        Object.entries(group.params).map(([variant, params]) => [variant, { ...params }]),
-      ),
-      styleArt: Object.fromEntries(
-        Object.entries(group.styleArt).map(([style, art]) => [style, { ...art }]),
-      ),
-      template: group.template,
-    };
-  }
-  return out;
-}
-
-/** Variant names in state order (a variant can serve several states). */
-export function variantsOf(group: GroupDef): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const variant of Object.values(group.states)) {
-    if (!seen.has(variant)) {
-      seen.add(variant);
-      out.push(variant);
-    }
-  }
-  return out;
-}
-
 export function tokenList(template: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -146,6 +138,22 @@ export function tokenList(template: string): string[] {
       seen.add(token);
       out.push(token);
     }
+  }
+  return out;
+}
+
+/** Only values the manifest accepts: real roles / hex literals, numeric params. */
+export function rowMappings(env: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [token, raw] of Object.entries(env)) {
+    const value = String(raw ?? "").trim();
+    if (value === "") continue;
+    if (tokenFamily(token) === "opacity") {
+      const number = Number(value);
+      if (Number.isFinite(number) && number >= 0 && number <= 1) out[token] = String(number);
+      continue;
+    }
+    if (/^#[0-9a-fA-F]{6}$/.test(value) || /^[a-z][a-z0-9_]*$/.test(value)) out[token] = value;
   }
   return out;
 }
@@ -174,7 +182,6 @@ export interface AxisItem {
 
 export interface StyleAxis {
   items: AxisItem[];
-  surfaceNote?: string;
   note: string;
   canAddStyle: boolean;
 }
@@ -228,10 +235,14 @@ export interface PopoverModel {
   surface: Surface;
   ink: InkLine;
   styleAxis?: StyleAxis;
+  /** Loud when the call site's surface is not one the group declares. */
+  surfaceNote?: string;
   tiles?: VariantTile[];
   addTile?: { label: string };
   stateMap?: StateMapRow[];
   note?: string;
+  /** True when the corpus has no group for this slot (never silent). */
+  missing?: boolean;
   importStep?: {
     searchLabel: string;
     placeholder: string;
@@ -286,6 +297,8 @@ export interface DrawerModel {
 export interface WorkbenchOptions {
   palette?: Palette;
   layout?: ReadonlyArray<CallSite>;
+  /** The authoring checkout's corpus (`buildCorpus`); absent = nothing resolves. */
+  corpus?: Corpus;
   /** Notified around a save so the appearance refresh can defer. */
   onBusy?: (busy: boolean) => void;
 }
@@ -308,12 +321,15 @@ const STYLE_NOTE =
 const TOKEN_NOTE =
   "A pin maps a placeholder to a palette role (the corpus color_mappings). " +
   "Leave it empty and the computed surface ink wins. OPACITY_* take numbers 0..1.";
+const STYLE_NAME = /^[a-z][a-z0-9-]*$/;
+const GROUP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 export class Workbench {
   palette: Palette;
-  readonly layout: ReadonlyArray<CallSite>;
+  layout: ReadonlyArray<CallSite>;
   readonly slots: readonly Slot[];
-  groups: Record<string, GroupDef>;
+  /** The loaded corpus, keyed by group name (staged categories included). */
+  groups: Corpus;
 
   private imported: ImportStore = {};
   private newGroups: Record<string, { surface: Surface; serves: Surface[] }> = {};
@@ -339,8 +355,28 @@ export class Workbench {
     this.palette = options.palette ?? { ...FALLBACK_PALETTE };
     this.layout = options.layout ?? APP_LAYOUT;
     this.slots = deriveSlots(this.layout);
-    this.groups = cloneGroups(GROUPS);
+    this.groups = options.corpus ?? {};
     this.onBusy = options.onBusy;
+  }
+
+  // -- corpus --------------------------------------------------------------
+
+  /**
+   * Swap the loaded corpus after a reload (load / post-save refresh).
+   * Staging is owned by the save path, not by a reload: callers only reload
+   * when nothing is staged (a fresh target or right after a successful save).
+   */
+  setCorpus(corpus: Corpus): void {
+    const shells: Corpus = {};
+    for (const [name, group] of Object.entries(this.groups)) {
+      if (group.shell && corpus[name] === undefined) shells[name] = group;
+    }
+    this.groups = { ...corpus, ...shells };
+  }
+
+  /** True when the corpus has no such group (call sites stay loud). */
+  missing(groupName: string): boolean {
+    return this.groups[groupName] === undefined;
   }
 
   // -- palette -------------------------------------------------------------
@@ -371,61 +407,98 @@ export class Workbench {
   stylesOf(groupName: string): string[] {
     const group = this.groups[groupName];
     if (!group) return [];
-    return [...group.styles, ...Object.keys(this.stagedStyles[groupName] ?? {})];
+    return [...stylesOf(group), ...Object.keys(this.stagedStyles[groupName] ?? {})];
   }
 
-  styleOf(groupName: string): string {
+  /**
+   * The selected style: an explicit switch wins, else the surface's own style
+   * (`surface_styles`), else the group's first declared style.
+   */
+  styleOf(groupName: string, surface?: Surface): string {
     const group = this.groups[groupName];
-    if (!group) return "default";
-    return this.stagedStyle[groupName] ?? this.savedStyle[groupName] ?? group.styles[0];
+    if (!group) return IMPLICIT_STYLE;
+    return (
+      this.stagedStyle[groupName] ??
+      this.savedStyle[groupName] ??
+      styleForSurface(group, surface)
+    );
   }
 
-  /** Fixed resolution data: the state key's variant. Never remapped. */
-  variantFor(groupName: string, stateKey: string): string | undefined {
-    return this.groups[groupName]?.states[stateKey];
+  /** Fixed resolution data: the state key's row under the selected style. */
+  variantFor(groupName: string, stateKey: string, surface?: Surface): string | undefined {
+    const group = this.groups[groupName];
+    if (!group) return undefined;
+    return rowForState(group, stateKey, this.styleOf(groupName, surface));
   }
 
   variantsOf(groupName: string): string[] {
     const group = this.groups[groupName];
-    return group ? variantsOf(group) : [];
+    if (!group) return [];
+    return [...variantsOf(group), ...Object.keys(this.imported[groupName] ?? {})];
   }
 
-  /** Resolve the art source for one variant at a surface (and optional style). */
-  artFor(groupName: string, variant: string, surface: Surface, styleOverride?: string): string {
+  /** The state a row draws (reverse of the fixed table; the row's own key). */
+  stateOf(groupName: string, variant: string): string {
     const group = this.groups[groupName];
-    if (!group) return `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"></svg>`;
-    const style =
-      styleOverride ??
-      (group.surfaceStyle ? group.surfaceStyle[surface] ?? group.styles[0] : this.styleOf(groupName));
-    if (this.stagedStyles[groupName]?.[style]) {
-      const loaded = this.stagedStyleArt[groupName]?.[style]?.[variant];
-      return loaded ? loaded.tpl : emptyTemplate();
+    if (!group) return variant;
+    for (const [state, name] of Object.entries(group.states)) {
+      if (name === variant) return state;
     }
-    const saved = this.savedStyleArt[groupName]?.[style]?.[variant];
-    if (this.savedStyleArt[groupName]?.[style]) return saved ? saved.tpl : emptyTemplate();
+    return group.variants[variant]?.state ?? variant;
+  }
+
+  /** Resolve the art source for one row at a surface (and optional style). */
+  artFor(groupName: string, variant: string, surface: Surface, styleOverride?: string): string {
+    void surface;
+    const group = this.groups[groupName];
+    if (!group) return emptyTemplate();
+    const style = styleOverride ?? this.styleOf(groupName);
+    const state = this.stateOf(groupName, variant);
+    if (this.stagedStyles[groupName]?.[style] && !group.styles.includes(style)) {
+      // A style created here: only the states whose art was loaded draw; the
+      // rest are the honest dashed placeholder.
+      return this.stagedStyleArt[groupName]?.[style]?.[state]?.tpl ?? emptyTemplate();
+    }
+    const staged = this.stagedStyleArt[groupName]?.[style]?.[state];
+    if (staged) return staged.tpl;
+    const saved = this.savedStyleArt[groupName]?.[style]?.[state];
+    if (saved) return saved.tpl;
     const stagedImport = this.imported[groupName]?.[variant];
     if (stagedImport) return stagedImport.tpl;
-    return group.template(variant, style);
+    return group.variants[variant]?.svg ?? emptyTemplate();
   }
 
-  /** Mapping table for a surface: the ink role plus the canonical token roles. */
+  /**
+   * Mapping table for a surface: the surface's ink plus the group's own pins.
+   *
+   * A group-level `COLOR_FOREGROUND` equal to that group's default-surface ink
+   * is surface-derived data, not a tint: the call site's surface wins, so one
+   * row serves the bar and the panel (schema surface-ink rule).
+   */
   envFor(groupName: string, surface: Surface): Record<string, string> {
     const env: Record<string, string> = {
       ...TOKEN_ROLES,
       COLOR_FOREGROUND: this.surfaceContract(surface).role,
     };
-    // Group-level pins would land here (merge order defaults -> group ->
-    // variant, exactly like the corpus); the canonical art carries none.
+    const group = this.groups[groupName];
+    if (!group) return env;
+    const defaultInk = this.surfaceContract(group.surface).role;
+    for (const [token, value] of Object.entries(group.groupPins)) {
+      if (token === "COLOR_FOREGROUND" && value === defaultInk) continue;
+      env[token] = value;
+    }
     return env;
   }
 
-  /** Full mapping table: surface ink -> variant params -> variant pins. */
+  /** Full mapping table: surface ink -> group pins -> row params/pins -> staging. */
   envFull(groupName: string, variant: string, surface: Surface): Record<string, string> {
     const env = this.envFor(groupName, surface);
     const group = this.groups[groupName];
-    if (!group) return env;
-    const params = group.params[variant] ?? {};
-    for (const [token, value] of Object.entries(params)) env[token] = String(value);
+    const row = group?.variants[variant];
+    if (row) {
+      for (const [token, value] of Object.entries(row.params)) env[token] = String(value);
+      for (const [token, value] of Object.entries(row.pins)) env[token] = String(value);
+    }
     const pins = this.stagedTokens[groupName]?.[variant] ?? this.savedTokens[groupName]?.[variant];
     if (pins) {
       for (const [token, value] of Object.entries(pins)) {
@@ -449,11 +522,11 @@ export class Workbench {
     return substitute(template, this.envFull(groupName, variant, surface), this.palette, "preview");
   }
 
-  /** The slot's canvas bytes: the live state's variant at the slot's surface. */
+  /** The slot's canvas bytes: the live state's row at the slot's surface. */
   slotBytes(slotId: string): string {
     const slot = this.slot(slotId);
     if (!slot) return "";
-    const variant = this.variantFor(slot.group, slot.stateKey);
+    const variant = this.variantFor(slot.group, slot.stateKey, slot.surface);
     if (variant === undefined) return "";
     return this.render(slot.group, variant, slot.surface);
   }
@@ -461,7 +534,7 @@ export class Workbench {
   slotAt(slotId: string): { slot: Slot; variant: string } | null {
     const slot = this.slot(slotId);
     if (!slot) return null;
-    const variant = this.variantFor(slot.group, slot.stateKey);
+    const variant = this.variantFor(slot.group, slot.stateKey, slot.surface);
     return variant === undefined ? null : { slot, variant };
   }
 
@@ -508,68 +581,79 @@ export class Workbench {
       mode: this.mode,
       width: CHROME.popoverWidth,
       slotId: slot.id,
-      title: group ? `${slot.group} - ${slot.where}` : slot.group,
+      title: group ? `${slot.group} - ${slot.where}` : `${slot.group} - not in the corpus`,
       where: slot.where,
       stateKey: slot.stateKey,
       surface,
       ink,
     };
-    if (!group) return model;
-    model.styleAxis = group.surfaceStyle
-      ? {
-          items: [],
-          surfaceNote:
-            "This group draws different art per surface: " +
-            Object.entries(group.surfaceStyle)
-              .map(([name, style]) => `${name} - ${style}`)
-              .join(" / ") +
-            ". Both are kept; the surface picks.",
-          note: STYLE_NOTE,
-          canAddStyle: false,
-        }
-      : {
-          items: this.stylesOf(slot.group).map((style) => ({
-            style,
-            selected:
-              style ===
-              (group.surfaceStyle ? group.surfaceStyle[surface] : this.styleOf(slot.group)),
-            staged: Boolean(this.stagedStyles[slot.group]?.[style]),
-          })),
-          note: STYLE_NOTE,
-          canAddStyle: true,
-        };
+    if (!group) {
+      // Never silent: a call site whose group is not in the loaded corpus says
+      // so instead of rendering an empty picker.
+      model.missing = true;
+      model.note =
+        `the corpus has no group "${slot.group}" - this ${slot.where} resolves nothing. ` +
+        "Reload the authoring checkout or fix the call site.";
+      model.tiles = [];
+      return model;
+    }
+    if (!group.serves.includes(surface)) {
+      model.surfaceNote =
+        `${slot.group} declares ${group.serves.join(" / ")} ink; this ${slot.where} asks for ` +
+        `${surface} - the corpus has no row served on it.`;
+    }
+    const slotStyle = this.styleOf(slot.group, surface);
+    model.styleAxis = {
+      items: this.stylesOf(slot.group).map((style) => ({
+        style,
+        selected: style === slotStyle,
+        staged: Boolean(this.stagedStyles[slot.group]?.[style]),
+      })),
+      note: STYLE_NOTE,
+      canAddStyle: true,
+    };
 
     if (this.mode === "tiles") {
-      const activeStyle = group.surfaceStyle
-        ? group.surfaceStyle[surface] ?? group.styles[0]
-        : this.styleOf(slot.group);
-      const liveVariant = this.variantFor(slot.group, slot.stateKey);
-      const names = [...this.variantsOf(slot.group), ...Object.keys(this.imported[slot.group] ?? {})];
-      model.tiles = names.map((variant) => ({
-        variant,
-        art: this.render(slot.group, variant, surface, activeStyle),
-        ringed: variant === liveVariant,
-        staged: Boolean(this.imported[slot.group]?.[variant] ?? this.stagedTokens[slot.group]?.[variant]),
-        inert: true,
-        tokens: tokenList(this.artFor(slot.group, variant, surface, activeStyle)),
-        inspect: {
-          template: `icons/templates/${slot.group}/${variant}.svg`,
-          artifact: `${slot.group}-${variant}@${surface}.svg`,
-          inkRole: contract.role,
-          ink: this.inkFor(surface),
-        },
-      }));
+      const style = slotStyle;
+      const activeStyle = this.stagedStyles[slot.group]?.[style] ? style : undefined;
+      const liveVariant = this.variantFor(slot.group, slot.stateKey, surface);
+      const names = this.variantsOf(slot.group);
+      model.tiles = names.map((variant) => {
+        const row = group.variants[variant];
+        const template = this.artFor(slot.group, variant, surface, activeStyle);
+        const art = this.render(slot.group, variant, surface, activeStyle);
+        return {
+          variant,
+          art,
+          ringed: variant === liveVariant,
+          staged: Boolean(
+            this.imported[slot.group]?.[variant] ??
+              this.stagedTokens[slot.group]?.[variant] ??
+              this.stagedStyleArt[slot.group]?.[style]?.[this.stateOf(slot.group, variant)],
+          ),
+          inert: true,
+          tokens: tokenList(template),
+          inspect: {
+            template: `icons/templates/${row ? row.template : `${slot.group}/${variant}.svg`}`,
+            artifact: row ? row.output : `${slot.group}-${variant}.svg`,
+            inkRole: contract.role,
+            ink: this.inkFor(surface),
+          },
+        };
+      });
       model.addTile = { label: "import SVG" };
-      model.stateMap = Object.keys(group.states).map((stateKey) => ({
-        stateKey,
-        variant: group.states[stateKey],
-      }));
+      const stateEntries = Object.entries(group.states);
+      model.stateMap = (
+        stateEntries.length > 0
+          ? stateEntries
+          : Object.values(group.variants).map((row) => [row.state, row.name] as [string, string])
+      ).map(([stateKey, variant]) => ({ stateKey, variant }));
       model.note = POPOVER_NOTE;
     } else if (this.mode === "import0") {
       model.importStep = {
         searchLabel: "Search the corpus first (duplicates are stopped at the door)",
         placeholder: "try: mail, thunder, power, signal...",
-        hint: `type to search ${CORPUS_INDEX.length} groups`,
+        hint: `type to search ${Object.keys(this.groups).length} groups`,
         results: [],
         dropCurrentLabel: `Drop art into ${slot.group}`,
         newGroupLabel: "Create a new category",
@@ -616,16 +700,16 @@ export class Workbench {
     } else if (this.mode === "tokens") {
       const target = this.tokenTarget ?? {
         group: slot.group,
-        variant: this.variantFor(slot.group, slot.stateKey) ?? "",
+        variant: this.variantFor(slot.group, slot.stateKey, surface) ?? "",
         surface,
-        style: group.surfaceStyle ? group.surfaceStyle[surface] : this.styleOf(slot.group),
+        style: slotStyle,
       };
       model.tokens = {
         group: target.group,
         variant: target.variant,
         style: target.style,
         fields: this.tokenFields(target.group, target.variant, target.surface, target.style),
-        preview: this.render(target.group, target.variant, target.surface, target.style),
+        preview: this.render(target.group, target.variant, target.surface),
         note: TOKEN_NOTE,
       };
     }
@@ -649,22 +733,20 @@ export class Workbench {
     if (tokenFamily(token) === "opacity") {
       return { token, family: "opacity", value: pinned !== "" ? pinned : fallback };
     }
-    return {
-      token,
-      family: "color",
-      value: pinned,
-      options: PIN_ROLES,
-    };
+    const options = [...PIN_ROLES];
+    if (pinned !== "" && !options.includes(pinned)) options.push(pinned);
+    return { token, family: "color", value: pinned, options };
   }
 
   tokenFields(groupName: string, variant: string, surface: Surface, style?: string): TokenField[] {
     const template = this.artFor(groupName, variant, surface, style);
     const pins = this.stagedTokens[groupName]?.[variant] ?? this.savedTokens[groupName]?.[variant] ?? {};
-    const params = this.groups[groupName]?.params[variant] ?? {};
+    const row = this.groups[groupName]?.variants[variant];
+    const groupPins = this.groups[groupName]?.groupPins ?? {};
     return tokenList(template).map((token) => {
       const pinned = pins[token] ?? "";
       if (tokenFamily(token) === "opacity") {
-        return this.fieldFor(token, pinned, params[token] ?? "0.5");
+        return this.fieldFor(token, pinned, row?.params[token] ?? groupPins[token] ?? "1");
       }
       return this.fieldFor(token, pinned, "");
     });
@@ -697,11 +779,12 @@ export class Workbench {
 
   openTokens(variant: string): PopoverModel {
     const slot = this.slot(this.activeSlotId) ?? this.slots[0];
-    const group = this.groups[slot.group];
-    const style = group?.surfaceStyle
-      ? group.surfaceStyle[slot.surface] ?? group.styles[0]
-      : this.styleOf(slot.group);
-    this.tokenTarget = { group: slot.group, variant, surface: slot.surface, style };
+    this.tokenTarget = {
+      group: slot.group,
+      variant,
+      surface: slot.surface,
+      style: this.styleOf(slot.group, slot.surface),
+    };
     this.mode = "tokens";
     return this.popover();
   }
@@ -751,18 +834,24 @@ export class Workbench {
     this.stagedOps.push(op);
   }
 
-  /** Stage a style switch: the whole state map redraws. */
+  /** Stage a style selection (a preview; the manifest row is the axis itself). */
   applyStyle(groupName: string, style: string): boolean {
     const group = this.groups[groupName];
     if (!group) return false;
     if (!this.stylesOf(groupName).includes(style)) return false;
     this.stagedStyle[groupName] = style;
+    const declared = stylesOf(group).includes(style);
+    const axis = [...stylesOf(group), ...Object.keys(this.stagedStyles[groupName] ?? {})];
     this.pushOp({
       kind: "style",
       group: groupName,
       style,
-      sentence: `${groupName} - style ${style} redraws every state`,
-      yaml: `${groupName}:\n  style: ${style}   # the whole state map redraws`,
+      sentence: declared
+        ? `${groupName} - style ${style} selected (preview; the consumer picks the style in code)`
+        : `${groupName} - style ${style} declared on the axis`,
+      yaml: declared
+        ? `# ${groupName}: style ${style} is already on the axis - selection writes no row`
+        : `${groupName}:\n  styles: [${[...new Set(axis)].join(", ")}]`,
     });
     return true;
   }
@@ -771,7 +860,12 @@ export class Workbench {
   deleteVariant(groupName: string, variant: string): { ok: boolean; reason?: string } {
     const group = this.groups[groupName];
     if (!group) return { ok: false, reason: "unknown group" };
-    const mapped = Object.keys(group.states).filter((key) => group.states[key] === variant);
+    if (group.variants[variant] === undefined && this.imported[groupName]?.[variant] === undefined) {
+      return { ok: false, reason: `cannot delete - ${groupName} has no variant ${variant}` };
+    }
+    const mapped = Object.entries(group.states)
+      .filter(([, name]) => name === variant)
+      .map(([key]) => key);
     if (mapped.length > 0) {
       return {
         ok: false,
@@ -783,7 +877,7 @@ export class Workbench {
       group: groupName,
       variant,
       sentence: `${groupName} - variant ${variant} removed`,
-      yaml: `${groupName}:\n  variants:   # - ${variant}`,
+      yaml: `${groupName}:\n  # itr manifest delete-variant --group ${groupName} --variant ${variant}`,
     });
     return { ok: true };
   }
@@ -807,12 +901,11 @@ export class Workbench {
     }
     this.stagedTokens[groupName][variant] = kept;
     const active = Object.entries(kept);
-    const colors = active.filter(([token]) => tokenFamily(token) === "color");
-    const opacities = active.filter(([token]) => tokenFamily(token) === "opacity");
     const row =
       `- { name: ${variant}` +
-      (colors.length ? `, color_mappings: { ${colors.map(([t, v]) => `${t}: ${v}`).join(", ")} }` : "") +
-      (opacities.length ? `, params: { ${opacities.map(([t, v]) => `${t}: ${v}`).join(", ")} }` : "") +
+      (active.length
+        ? `, color_mappings: { ${active.map(([t, v]) => `${t}: ${v}`).join(", ")} }`
+        : "") +
       " }";
     this.pushOp({
       kind: "tokens",
@@ -821,7 +914,7 @@ export class Workbench {
       sentence: `${groupName} - ${variant} placeholders ${
         active.length ? `pinned: ${active.map(([t, v]) => `${t} -> ${v}`).join(", ")}` : "cleared (back to computed)"
       }`,
-      yaml: `${groupName}:\n  variants:\n    ${row}`,
+      yaml: `${groupName}:\n  variants:\n    ${row}   # itr mapping set --variant`,
     });
     this.mode = "tiles";
     return true;
@@ -831,7 +924,8 @@ export class Workbench {
   createStyle(groupName: string, name: string): boolean {
     const group = this.groups[groupName];
     const trimmed = String(name ?? "").trim();
-    if (!group || group.surfaceStyle || trimmed === "") return false;
+    if (!group || trimmed === "") return false;
+    if (!STYLE_NAME.test(trimmed)) return false;
     if (this.stylesOf(groupName).includes(trimmed)) return false;
     this.stagedStyles[groupName] ??= {};
     this.stagedStyles[groupName][trimmed] = true;
@@ -840,12 +934,12 @@ export class Workbench {
       group: groupName,
       style: trimmed,
       sentence: `${groupName} - new style ${trimmed} (a named set of art - load one SVG per state)`,
-      yaml: `${groupName}:\n  styles: [${this.stylesOf(groupName).join(", ")}]`,
+      yaml: `${groupName}:\n  styles: [${[...new Set(this.stylesOf(groupName))].join(", ")}]`,
     });
     return true;
   }
 
-  /** Load one SVG per state into a style (staged). */
+  /** Load one SVG per state into a style (staged row, written on save). */
   loadStyleArt(
     groupName: string,
     style: string,
@@ -857,21 +951,27 @@ export class Workbench {
     const group = this.groups[groupName];
     if (!group) return false;
     const staged = this.stagedStyles[groupName]?.[style];
-    const saved = this.savedStyleArt[groupName]?.[style];
-    if (!staged && !saved) return false;
+    const declared = group.styles.includes(style) || group.shell === true;
+    if (!staged && !declared) return false;
     const template = env?.COLOR_FOREGROUND === "COLOR_FOREGROUND" ? tokenizeForeground(rawSvg) : rawSvg;
+    const state = this.stateOf(groupName, variant);
     this.stagedStyleArt[groupName] ??= {};
     this.stagedStyleArt[groupName][style] ??= {};
-    this.stagedStyleArt[groupName][style][variant] = { tpl: template, env: { ...(env ?? {}) } };
+    this.stagedStyleArt[groupName][style][state] = { tpl: template, env: { ...(env ?? {}) } };
+    const opaque = declaresStyles(group) || staged;
+    const rowName = opaque ? `${state}-${style}` : state;
     this.pushOp({
       kind: "styleArt",
       group: groupName,
       style,
-      variant,
-      sentence: `${groupName} - loaded ${variant} art into style ${style}`,
+      variant: rowName,
+      sentence: `${groupName} - loaded ${state} art into style ${style}`,
       yaml:
-        `${groupName}:\n  styles: [${this.stylesOf(groupName).join(", ")}]\n` +
-        `  variants:\n    - { name: ${variant}, style: ${style}, template: ${groupName}/${style}/${variant}.svg }`,
+        `${groupName}:\n` +
+        (opaque ? `  styles: [${[...new Set(this.stylesOf(groupName))].join(", ")}]\n` : "") +
+        `  variants:\n    - { name: ${rowName}, state: ${state}` +
+        (opaque ? `, style: ${style}` : "") +
+        `, template: ${groupName}/${style}/${state}.svg, output: ${groupName}-${style}-${state}.svg }`,
     });
     return true;
   }
@@ -889,10 +989,7 @@ export class Workbench {
     const template = env?.COLOR_FOREGROUND === "COLOR_FOREGROUND" ? tokenizeForeground(rawSvg) : rawSvg;
     this.imported[groupName] ??= {};
     this.imported[groupName][name] = { tpl: template, env: { ...(env ?? {}) } };
-    const opacities = Object.keys(env ?? {}).filter((token) => tokenFamily(token) === "opacity");
-    const params = opacities.length
-      ? `\n    params: { ${opacities.map((token) => `${token}: ${env?.[token]}`).join(", ")} }`
-      : "";
+    const params = rowMappings(env ?? {});
     const newGroup = this.newGroups[groupName];
     this.pushOp({
       kind: "import",
@@ -903,7 +1000,12 @@ export class Workbench {
         (newGroup
           ? `${groupName}:\n  surface: ${newGroup.surface}\n  serves: [${newGroup.serves.join(", ")}]\n`
           : "") +
-        `${groupName}:\n  variants:\n    - { name: ${name}, template: ${groupName}/${name}.svg }${params}`,
+        `${groupName}:\n  variants:\n    - { name: ${name}, state: ${name}, template: ${groupName}/${name}.svg,` +
+        ` output: ${groupName}-${name}.svg${
+          Object.keys(params).length ? `, color_mappings: { ${Object.entries(params)
+            .map(([token, value]) => `${token}: ${value}`)
+            .join(", ")} }` : ""
+        } }`,
     });
     this.mode = "tiles";
     return true;
@@ -912,18 +1014,20 @@ export class Workbench {
   /** Create a category row: name + surface + serves. */
   createGroup(name: string, surface: Surface, serves: ReadonlyArray<Surface>): boolean {
     const trimmed = String(name ?? "").trim();
-    if (trimmed === "" || this.groups[trimmed]) return false;
+    if (trimmed === "" || !GROUP_NAME.test(trimmed)) return false;
+    if (this.groups[trimmed]) return false;
     const resolved = serves.length > 0 ? [...serves] : [surface];
     this.newGroups[trimmed] = { surface, serves: resolved };
     this.groups[trimmed] = {
       group: trimmed,
       surface,
       serves: resolved,
-      styles: ["default"],
-      styleArt: { default: { sw: 2, cap: "round" } },
+      styles: [],
+      surfaceStyles: {},
       states: {},
-      params: {},
-      template: () => `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"></svg>`,
+      cells: {},
+      variants: {},
+      groupPins: {},
       shell: true,
     };
     this.pushOp({
@@ -967,13 +1071,20 @@ export class Workbench {
     return this.popover();
   }
 
+  /** Reuse-before-introduce search over the loaded corpus. */
   searchCorpus(query: string): ReuseHit[] {
     const needle = query.trim().toLowerCase();
     if (needle === "") return [];
-    return CORPUS_INDEX.filter(
-      (entry) =>
-        entry.group.toLowerCase().includes(needle) || entry.description.toLowerCase().includes(needle),
-    ).map((entry) => ({ group: entry.group, description: entry.description }));
+    return Object.values(this.groups)
+      .filter((group) => group.group.toLowerCase().includes(needle))
+      .map((group) => ({ group: group.group, description: this.describe(group) }));
+  }
+
+  private describe(group: GroupDef): string {
+    const rows = Object.keys(group.variants).length;
+    const states = Object.keys(group.states).length;
+    const styles = group.styles.length > 0 ? `${group.styles.length} styles` : "one style";
+    return states > 0 ? `${rows} variants / ${states} states / ${styles}` : `${rows} variants / ${styles}`;
   }
 
   /** Parse dropped/pasted sources; on success the model moves to the name step. */
@@ -1072,8 +1183,101 @@ export class Workbench {
     }
   }
 
-  private writeInstructions(): WriteInstruction[] {
+  /**
+   * Where a (state, style) art load lands: the existing row when the cell is
+   * already drawn (template rewrite only), else a new `<state>-<style>` row.
+   */
+  private styleArtTarget(
+    groupName: string,
+    style: string,
+    state: string,
+  ): { rowName: string; style?: string; templateRel: string; outputRel: string; existing: boolean } {
+    const group = this.groups[groupName];
+    const declared = this.willDeclareStyles(groupName);
+    const existingName = group ? (group.cells[state]?.[style] ?? group.cells[state]?.[stylesOf(group)[0]]) : undefined;
+    const existing = group?.variants[`${state}-${style}`] ?? (existingName ? group?.variants[existingName] : undefined);
+    if (existing && existing.style === style) {
+      return {
+        rowName: existing.name,
+        style: existing.style,
+        templateRel: existing.template,
+        outputRel: existing.output,
+        existing: true,
+      };
+    }
+    const rowName = declared.length > 0 ? `${state}-${style}` : state;
+    return {
+      rowName,
+      style: declared.length > 0 ? style : undefined,
+      templateRel: `${groupName}/${style}/${state}.svg`,
+      outputRel: `${groupName}-${style}-${state}.svg`,
+      existing: false,
+    };
+  }
+
+  /** The styles a group will declare once this save lands. */
+  private willDeclareStyles(groupName: string): string[] {
+    const group = this.groups[groupName];
+    if (!group) return [];
+    return [...new Set([...group.styles, ...Object.keys(this.stagedStyles[groupName] ?? {})])];
+  }
+
+  /**
+   * The typed write plan, in an order that is valid at every step:
+   * category rows, style axes, template files, variant rows, pins, deletes.
+   */
+  writeInstructions(): WriteInstruction[] {
     const writes: WriteInstruction[] = [];
+
+    for (const [group, spec] of Object.entries(this.newGroups)) {
+      writes.push({ kind: "group", group, surface: spec.surface, serves: [...spec.serves] });
+    }
+
+    for (const [group, styles] of Object.entries(this.stagedStyles)) {
+      for (const style of Object.keys(styles)) writes.push({ kind: "style", group, style });
+    }
+
+    for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
+      for (const [style, art] of Object.entries(styles)) {
+        for (const [state, loaded] of Object.entries(art)) {
+          const target = this.styleArtTarget(groupName, style, state);
+          writes.push({ kind: "template", group: groupName, templateRel: target.templateRel, svg: loaded.tpl });
+          // Re-loading art into an existing row rewrites that row's template
+          // only; a new (state, style) cell needs the add-variant row.
+          if (target.existing) continue;
+          writes.push({
+            kind: "variant",
+            group: groupName,
+            variant: target.rowName,
+            state,
+            style: target.style,
+            templateRel: target.templateRel,
+            outputRel: target.outputRel,
+            mappings: rowMappings(loaded.env),
+          });
+        }
+      }
+    }
+
+    for (const [groupName, variants] of Object.entries(this.imported)) {
+      const declared = this.willDeclareStyles(groupName);
+      const style = declared.length > 0 ? this.styleOf(groupName) : undefined;
+      for (const [variant, art] of Object.entries(variants)) {
+        const templateRel = `${groupName}/${variant}.svg`;
+        writes.push({ kind: "template", group: groupName, templateRel, svg: art.tpl });
+        writes.push({
+          kind: "variant",
+          group: groupName,
+          variant,
+          state: variant,
+          style,
+          templateRel,
+          outputRel: `${groupName}-${variant}.svg`,
+          mappings: rowMappings(art.env),
+        });
+      }
+    }
+
     for (const [groupName, variants] of Object.entries(this.stagedTokens)) {
       for (const [variant, pins] of Object.entries(variants)) {
         for (const [token, value] of Object.entries(pins)) {
@@ -1081,34 +1285,10 @@ export class Workbench {
         }
       }
     }
-    for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
-      for (const [style, art] of Object.entries(styles)) {
-        for (const [variant, loaded] of Object.entries(art)) {
-          writes.push({ kind: "template", group: groupName, variant, style, svg: loaded.tpl });
-        }
-      }
-    }
-    for (const [groupName, variants] of Object.entries(this.imported)) {
-      for (const [variant, art] of Object.entries(variants)) {
-        writes.push({ kind: "template", group: groupName, variant, svg: art.tpl });
-        writes.push({
-          kind: "register",
-          group: groupName,
-          variant,
-          templateRel: `${groupName}/${variant}.svg`,
-          outputRel: `${groupName}-${variant}.svg`,
-        });
-      }
-    }
+
     for (const op of this.stagedOps) {
-      if (
-        op.kind === "style" ||
-        op.kind === "newGroup" ||
-        op.kind === "newStyle" ||
-        op.kind === "delete" ||
-        op.kind === "styleArt"
-      ) {
-        writes.push({ kind: "row", group: op.group, yaml: op.yaml });
+      if (op.kind === "delete" && op.variant !== undefined) {
+        writes.push({ kind: "delete", group: op.group, variant: op.variant });
       }
     }
     return writes;
@@ -1120,24 +1300,61 @@ export class Workbench {
       this.savedStyle[groupName] = style;
     }
     for (const [groupName, styles] of Object.entries(this.stagedStyles)) {
+      const group = this.groups[groupName];
+      if (!group) continue;
       for (const style of Object.keys(styles)) {
-        if (!this.groups[groupName].styles.includes(style)) this.groups[groupName].styles.push(style);
+        if (!group.styles.includes(style)) group.styles.push(style);
       }
     }
     for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
       this.savedStyleArt[groupName] ??= {};
+      const group = this.groups[groupName];
       for (const [style, art] of Object.entries(styles)) {
         this.savedStyleArt[groupName][style] ??= {};
-        for (const [variant, loaded] of Object.entries(art)) {
-          this.savedStyleArt[groupName][style][variant] = loaded;
+        for (const [state, loaded] of Object.entries(art)) {
+          this.savedStyleArt[groupName][style][state] = loaded;
+          if (!group) continue;
+          const target = this.styleArtTarget(groupName, style, state);
+          if (target.existing) {
+            const row = group.variants[target.rowName];
+            if (row) row.svg = loaded.tpl;
+            group.cells[state] ??= {};
+            group.cells[state][style] = target.rowName;
+            continue;
+          }
+          group.variants[target.rowName] = {
+            name: target.rowName,
+            state,
+            style,
+            template: target.templateRel,
+            output: target.outputRel,
+            svg: loaded.tpl,
+            pins: {},
+            params: {},
+          };
+          group.cells[state] ??= {};
+          group.cells[state][style] = target.rowName;
         }
       }
     }
     for (const [groupName, variants] of Object.entries(this.imported)) {
       const group = this.groups[groupName];
-      group.states ??= {};
-      for (const variant of Object.keys(variants)) {
-        group.states[`imported-${variant}`] = variant;
+      if (!group) continue;
+      const style = group.styles.length > 0 ? this.styleOf(groupName) : IMPLICIT_STYLE;
+      for (const [variant, art] of Object.entries(variants)) {
+        group.variants[variant] = {
+          name: variant,
+          state: variant,
+          style,
+          template: `${groupName}/${variant}.svg`,
+          output: `${groupName}-${variant}.svg`,
+          svg: art.tpl,
+          pins: {},
+          params: {},
+        };
+        group.cells[variant] ??= {};
+        group.cells[variant][style] = variant;
+        group.states[variant] = variant;
       }
     }
     for (const [groupName, variants] of Object.entries(this.stagedTokens)) {
@@ -1145,6 +1362,19 @@ export class Workbench {
       for (const [variant, pins] of Object.entries(variants)) {
         this.savedTokens[groupName][variant] = { ...pins };
       }
+    }
+    for (const op of this.stagedOps) {
+      if (op.kind !== "delete" || op.variant === undefined) continue;
+      const group = this.groups[op.group];
+      if (!group) continue;
+      delete group.variants[op.variant];
+      for (const [state, cell] of Object.entries(group.cells)) {
+        for (const [style, name] of Object.entries(cell)) {
+          if (name === op.variant) delete cell[style];
+        }
+        if (Object.keys(cell).length === 0) delete group.cells[state];
+      }
+      delete group.states[op.variant];
     }
     for (const [name, shell] of Object.entries(this.newGroups)) {
       const group = this.groups[name];
@@ -1184,4 +1414,6 @@ export function isResolved(bytes: string): boolean {
   return !hasUnresolvedToken(bytes) && bytes.includes("<svg");
 }
 
-export type { GroupDef, Palette, PaletteRole };
+export { EMPTY_CORPUS, artFromShow, buildCorpus };
+export type { Corpus, GroupDef } from "./corpus.ts";
+export type { Palette, PaletteRole };
