@@ -20,6 +20,7 @@
 // A missing/unreadable descriptor renders a visible notice and nothing else:
 // the canvas never falls back to a fake layout.
 
+import { createRoot } from "ags";
 import { Gtk } from "ags/gtk4";
 import GLib from "gi://GLib?version=2.0";
 import {
@@ -62,6 +63,8 @@ interface Mounted {
   metrics: DesktopMetrics;
   nodes: Map<string, Gtk.Widget>;
   opener: Gtk.Widget | null;
+  /** Tear down the kit tree's reactive effects (gnim root scope). */
+  dispose: () => void;
 }
 
 /** Render one kit node through the platform's single host adapter. */
@@ -87,9 +90,19 @@ function collectMarked(root: Gtk.Widget, out: Map<string, Gtk.Widget>): void {
 export function Canvas(props: CanvasProps): CanvasView {
   const { engine, desktop } = props;
   let mode: ZoomMode = "fit";
-  let currentScale = 1;
+  // 0 means "not laid out yet": the window's default 1280x800 must win until
+  // the canvas has a real allocation (BUG-004). Mounting at scale 1 before the
+  // map requests the full 1920x1080 scene, which grows the layer-shell window
+  // to 1920x1125 and pushes the footer off-screen.
+  let currentScale = 0;
+  let dirty = true;
 
-  const overlay = new Gtk.Overlay({ css_classes: ["wb-stage"] });
+  const overlay = new Gtk.Overlay({
+    css_classes: ["wb-stage"],
+    hexpand: true,
+    vexpand: true,
+    overflow: Gtk.Overflow.HIDDEN,
+  });
 
   if (desktop === null) {
     // Honest absence: a visible notice, no demo bar, no fake panel.
@@ -169,49 +182,66 @@ export function Canvas(props: CanvasProps): CanvasView {
     if (mounted !== null) {
       scene.remove(mounted.bar);
       scene.remove(mounted.panel);
+      mounted.dispose();
       mounted = null;
     }
 
-    const scaled = scaleDesktopDescriptor(barDescriptor, scale);
-    const view = renderDesktopBar(scaled, {
-      icons: (group, surface, stateKey) => slotIconSourceAt(engine, group, surface, stateKey),
-      inert: true,
-    });
-    const bar = viewWidget(markNodeIds(view.bar));
-    const panel = viewWidget(markNodeIds(view.panel));
-    const nodes = new Map<string, Gtk.Widget>();
-    collectMarked(bar, nodes);
-    collectMarked(panel, nodes);
+    // Mount inside a gnim root: the kit's host adapter creates reactive
+    // effects per node (the slot icon source accessors). Outside a root those
+    // effects are never disposed and gnim warns on every remount (BUG-004).
+    // The root also gives a remount a clean tear-down, so a repaint cannot
+    // accumulate one effect set per frame.
+    const next = createRoot((dispose) => {
+      const scaled = scaleDesktopDescriptor(barDescriptor, scale);
+      const view = renderDesktopBar(scaled, {
+        icons: (group, surface, stateKey) => slotIconSourceAt(engine, group, surface, stateKey),
+        inert: true,
+      });
+      const bar = viewWidget(markNodeIds(view.bar));
+      const panel = viewWidget(markNodeIds(view.panel));
+      const nodes = new Map<string, Gtk.Widget>();
+      collectMarked(bar, nodes);
+      collectMarked(panel, nodes);
 
-    // The kit's inert shell dims the whole subtree; the workbench keeps the
-    // chrome dimmed per node but the slots (and their shells) readable.
-    for (const id of ["bar", "bar-start", "bar-center", "bar-end", barDescriptor.panel.id]) {
-      nodes.get(id)?.remove_css_class("is-inert");
-    }
-
-    // The slot controller, attached by node id. There is no slot-id special
-    // case: the descriptor's own `panel-opener` KIND is the only toggle.
-    let opener: Gtk.Widget | null = null;
-    for (const [id, widget] of nodes) {
-      const slot = engine.slot(id);
-      if (slot === undefined) continue;
-      widget.remove_css_class("is-inert");
-      widget.set_sensitive(true);
-      widget.add_css_class("wb-slot");
-      const staged = engine.ops().some((op) => op.group === slot.group);
-      if (staged) widget.add_css_class("wb-staged");
-      const button = widget as Gtk.Button;
-      if (id === openerId) {
-        opener = button;
-        button.connect("clicked", () => togglePanel());
-      } else {
-        button.connect("clicked", () => props.onSlot(id, button));
+      // The kit's inert shell dims the whole subtree; the workbench keeps the
+      // chrome dimmed per node but the slots (and their shells) readable.
+      for (const id of ["bar", "bar-start", "bar-center", "bar-end", barDescriptor.panel.id]) {
+        nodes.get(id)?.remove_css_class("is-inert");
       }
-    }
 
-    scene.put(bar, 0, 0);
-    scene.put(panel, 0, 0);
-    mounted = { bar, panel, metrics: desktopMetrics(scaled), nodes, opener };
+      // The slot controller, attached by node id. There is no slot-id special
+      // case: the descriptor's own `panel-opener` KIND is the only toggle.
+      let nextOpener: Gtk.Widget | null = null;
+      for (const [id, widget] of nodes) {
+        const slot = engine.slot(id);
+        if (slot === undefined) continue;
+        widget.remove_css_class("is-inert");
+        widget.set_sensitive(true);
+        widget.add_css_class("wb-slot");
+        const staged = engine.ops().some((op) => op.group === slot.group);
+        if (staged) widget.add_css_class("wb-staged");
+        const button = widget as Gtk.Button;
+        if (id === openerId) {
+          nextOpener = button;
+          button.connect("clicked", () => togglePanel());
+        } else {
+          button.connect("clicked", () => props.onSlot(id, button));
+        }
+      }
+
+      return {
+        bar,
+        panel,
+        metrics: desktopMetrics(scaled),
+        nodes,
+        opener: nextOpener,
+        dispose,
+      };
+    });
+
+    scene.put(next.bar, 0, 0);
+    scene.put(next.panel, 0, 0);
+    mounted = next;
     syncPanel();
   }
 
@@ -220,10 +250,12 @@ export function Canvas(props: CanvasProps): CanvasView {
     const height = overlay.get_height();
     if (width <= 0 || height <= 0) return;
     const nextScale = zoomScale(mode, width, height);
-    if (mounted === null || nextScale !== currentScale) {
-      currentScale = nextScale;
-      mount(currentScale);
-    }
+    // A resize that keeps the same fit scale does not need a remount; the
+    // geometry is already correct. A dirty repaint always remounts.
+    if (!dirty && mounted !== null && nextScale === currentScale) return;
+    dirty = false;
+    currentScale = nextScale;
+    mount(currentScale);
     applyGeometry();
   }
 
@@ -251,8 +283,11 @@ export function Canvas(props: CanvasProps): CanvasView {
   function repaint(): void {
     // The bytes changed (staged edit, style flip, corpus reload): rebuild the
     // kit tree so every slot paints the engine's current save-truth bytes.
-    mount(currentScale);
-    applyGeometry();
+    // Before the first map the overlay has no allocation; mounting now would
+    // request the full scene and grow the layer-shell window (BUG-004), so the
+    // mount waits for the map tick.
+    dirty = true;
+    if (overlay.get_width() > 0 && overlay.get_height() > 0) applyLayout();
   }
 
   // GTK4 exposes the allocation only through get_width()/get_height() (no
@@ -283,6 +318,7 @@ export function Canvas(props: CanvasProps): CanvasView {
     repaint,
     setZoom(next: ZoomMode) {
       mode = next;
+      dirty = true;
       applyLayout();
     },
     scale: () => currentScale,

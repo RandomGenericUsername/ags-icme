@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.12.1 — 2026-11-30
+
+- **Live window sizing fixed (BUG-004).** The workbench canvas used to mount
+  the kit at scale 1 during `WorkbenchView` construction, before the window
+  was mapped. That requested the full 1920x1080 scene and grew the layer-shell
+  window to 1920x1125, covering the monitor with the desktop mirror and
+  clipping the footer off-screen; the editor looked like it never opened. The
+  canvas now starts with an unknown scale, defers the mount to the map tick,
+  scales the scene to the real 1280x800 allocation, clips it
+  (`overflow: HIDDEN`) and stays idempotent while the fit scale is unchanged.
+- The kit subtree mounts inside a gnim `createRoot`, so the per-node effects
+  are disposed on a remount instead of warning
+  `effects created outside a createRoot` and accumulating.
+- `main()` registers the editor window before `appearance.apply()` and quits
+  the instance if construction fails, so a windowless bus owner can no longer
+  answer the launcher's `ags toggle` with `no window registered`.
+- The footer's two status labels ellipsize, keeping the window at the
+  1280x800 default instead of widening to 1316.
+- `make live-window` (LOCAL) runs the real app and checks the window name is
+  registered, `ags request show` answers `ok` in under 1 s, and the live log is
+  free of registration / GLib source / promise-rejection errors.
+
 ## v0.12.0 — 2026-11-30
 
 - The workbench canvas now renders the REAL bar from the bar's emitted

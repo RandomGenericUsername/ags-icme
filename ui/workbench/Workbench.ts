@@ -8,6 +8,7 @@
 import { Gtk } from "ags/gtk4";
 import Gio from "gi://Gio?version=2.0";
 import GLib from "gi://GLib?version=2.0";
+import Pango from "gi://Pango?version=1.0";
 import { createEffect, type Accessor } from "ags";
 import type { RoleMap } from "../../lib/palette.ts";
 import type { EditorInputs } from "../../lib/inputs.ts";
@@ -163,9 +164,22 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   const footer = new Gtk.Box({ spacing: 13, css_classes: ["wb-foot"] });
   footer.append(new Gtk.Label({ label: "Icon Workbench", css_classes: ["wb-brand"] }));
   footer.append(
-    new Gtk.Label({ label: "schema_major 2 - live palette", css_classes: ["wb-meta"] }),
+    new Gtk.Label({
+      label: "schema_major 2 - live palette",
+      css_classes: ["wb-meta"],
+      // The footer stays within the 1280 dashboard default: the long status
+      // text must ellipsize rather than widen the layer-shell window beyond
+      // the screen (BUG-004).
+      ellipsize: Pango.EllipsizeMode.END,
+      max_width_chars: 28,
+    }),
   );
-  const stagedLabel = new Gtk.Label({ label: "", css_classes: ["wb-chg"] });
+  const stagedLabel = new Gtk.Label({
+    label: "",
+    css_classes: ["wb-chg"],
+    ellipsize: Pango.EllipsizeMode.END,
+    max_width_chars: 32,
+  });
   footer.append(stagedLabel);
   const reviewButton = new Gtk.Button({ label: "review changes", css_classes: ["wb-link"] });
   footer.append(reviewButton);

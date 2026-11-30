@@ -134,6 +134,11 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   opens its category manager. A missing/unreadable descriptor shows "bar
   layout descriptor not found - start the bar" - never a fake layout. Zoom is
   explicit: fit / 1:1 / 2x inspection, rendered as a metric-scaled descriptor.
+  The canvas mounts only after the window has a real allocation and scales
+  the scene to FIT it (never at 1:1 before the map): a pre-map full-scene
+  request used to grow the layer-shell window to 1920x1125 and push the
+  footer off-screen (BUG-004, v0.12.1). The mount runs inside a gnim root, so
+  the kit's per-node effects are disposed on every remount.
 - **Slots** - every icon call site is `(group, surface, state-key)`, derived
   from the bar's emitted descriptor (`slotsFromBarLayout`); there is no
   per-slot registry and no declared demo layout.
@@ -303,12 +308,17 @@ make conformance   # manifest + handler + template gate
 make drift         # shared event client <-> contracts drift gate
 make typecheck     # LOCAL desktop stack: ags + GIR declarations
 make bundle        # LOCAL: `ags bundle app.tsx build/ags-icme.js`
+make live-window   # LOCAL: live window registration + request smoke
 make gates         # all of the above
 ```
 
 `make test`, `make conformance` and `make drift` are the stock-runner gates.
 Typecheck is local and authoritative; CI deliberately has no self-hosted job
-(AD-19/AD-23).
+(AD-19/AD-23). `make live-window` is the local live-path check: it reuses or
+starts the real instance and asserts the window name is registered, `ags
+request show` answers `ok` in under 1 s, and the log has no registration,
+GLib-source or promise-rejection failures. The fixture gate cannot see a
+layer-shell window, so this is the complement to `make gates`.
 
 Run the app from this checkout:
 

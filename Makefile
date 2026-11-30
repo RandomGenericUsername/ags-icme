@@ -1,4 +1,4 @@
-.PHONY: help platform-dev deps types test conformance drift ci bundle typecheck gates clean-tags
+.PHONY: help platform-dev deps types test conformance drift ci bundle typecheck gates clean-tags live-window
 
 # The program tuple this app builds/tests against (AD-31/AD-34). Platform
 # v1.5.0 is the Generations v3 Appearance consumer (one composed palette + skin
@@ -29,6 +29,7 @@ help:
 	@echo "make drift        shared event client <-> contracts drift gate"
 	@echo "make typecheck    desktop-stack tsc gate (LOCAL; needs ags + GIR)"
 	@echo "make bundle       ags bundle smoke build (LOCAL; needs ags)"
+	@echo "make live-window  live window/request regression check (LOCAL; needs ags + a Wayland desktop)"
 	@echo "make ci           stock-runner gate: test + conformance + drift"
 	@echo "make gates        all local gates: test + conformance + drift + bundle + typecheck"
 	@echo ""
@@ -156,6 +157,12 @@ typecheck: deps types platform-dev
 	rm -f "$$log"
 
 gates: test conformance drift bundle typecheck
+
+# Live-path regression (LOCAL): the fixture gate cannot see a layer-shell
+# window that never registers, a window that grows past the screen, or a
+# request surface that never answers. Reuses a warm instance or starts one.
+live-window:
+	@bash scripts/live-window-check.sh
 
 clean-tags:
 	@rm -rf build

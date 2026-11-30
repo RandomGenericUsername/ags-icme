@@ -386,6 +386,53 @@ test("the window size comes from the ags-icme layout tokens", () => {
   assert.doesNotMatch(window, /default_width=\{1280\}|default_height=\{800\}/);
 });
 
+test("main registers the window before appearance work and fails closed", () => {
+  // BUG-004: the AGS bus name is claimed before `main()`, so the window has
+  // to be registered as early as possible. A construction throw must release
+  // the bus name (quit) instead of leaving a windowless instance that answers
+  // ToggleWindow with "no window registered".
+  const main = stripComments(
+    functionBody(readText("app.tsx"), "main()"),
+  );
+  const register = main.indexOf("addWindow(EditorWindow(monitor, appearance))");
+  const apply = main.indexOf("appearance.apply()");
+  assert.notEqual(register, -1, "main registers the one editor window");
+  assert.notEqual(apply, -1, "main still applies the composed appearance");
+  assert.ok(
+    register < apply,
+    "the window is registered before appearance.apply() can delay/throw",
+  );
+  assert.match(main, /catch\s*\(error\)[\s\S]*?app\.quit\(\)/, "a failed construction quits the instance");
+});
+
+test("the canvas mounts after a real allocation, inside a reactive root", () => {
+  // BUG-004 regression: a pre-map mount at scale 1 requested the full
+  // 1920x1080 scene and grew the layer-shell window to 1920x1125, pushing the
+  // footer off-screen. The canvas must defer the mount to the map tick, never
+  // mount at a zero/unknown scale, and own the node effects in a root so a
+  // remount disposes the previous tree.
+  const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
+  assert.match(canvas, /let currentScale = 0;/, "the scale starts unknown, not 1");
+  assert.match(canvas, /let dirty = true;/, "a pre-map repaint is deferred");
+  assert.match(canvas, /createRoot\(/, "the kit subtree mounts inside a reactive root");
+
+  const repaint = functionBody(canvas, "function repaint()");
+  assert.doesNotMatch(repaint, /mount\(currentScale\)/, "repaint never mounts at the unknown scale");
+  assert.match(repaint, /dirty = true;/, "repaint marks the canvas dirty");
+  assert.match(
+    repaint,
+    /if \(overlay\.get_width\(\) > 0 && overlay\.get_height\(\) > 0\) applyLayout\(\);/,
+    "repaint only applies once the overlay has an allocation",
+  );
+
+  const layout = functionBody(canvas, "function applyLayout()");
+  assert.match(layout, /if \(width <= 0 \|\| height <= 0\) return;/, "no allocation, no mount");
+  assert.match(layout, /if \(!dirty && mounted !== null && nextScale === currentScale\) return;/);
+  assert.match(canvas, /overflow: Gtk\.Overflow\.HIDDEN/, "the stage clips the scaled scene");
+  assert.match(canvas, /hexpand: true,\s*\n\s*vexpand: true,/, "the stage fills its window slot");
+});
+
+
 // ── 4. The live handler is the v3 pending-preserving one ───────────────────
 
 test("app.tsx registers the v3 appearance-refresh handler", () => {

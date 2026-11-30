@@ -110,12 +110,33 @@ app.start({
     }
   },
   main() {
+    // Register the one window FIRST. The AGS bus name is claimed before
+    // `main()` runs, so a launcher's `ags toggle` can land in the gap between
+    // registration and the first window. Adding the window before the
+    // appearance work keeps that gap to the construction itself; a throw here
+    // must never leave a bus-owning zombie that answers `ToggleWindow` with
+    // "no window registered" (BUG-004), so the app quits instead.
+    const monitor = app.get_monitors()[0];
+    if (!monitor) {
+      console.error("icme: no monitor - cannot create the editor window");
+      app.quit();
+      return;
+    }
+    try {
+      addWindow(EditorWindow(monitor, appearance));
+    } catch (error) {
+      console.error("icme: editor window construction failed", error);
+      app.quit();
+      return;
+    }
     // One apply installs the committed generation's composed palette + skin +
     // mode sheet. Missing artifacts are a no-op and an identical generation is
-    // coalesced.
-    appearance.apply();
-    // Single centered window on the primary monitor (dev tool, not chrome).
-    const monitor = app.get_monitors()[0];
-    if (monitor) addWindow(EditorWindow(monitor, appearance));
+    // coalesced. It runs after the window exists so a slow/failed artifact
+    // read can never keep the window off the bus.
+    try {
+      appearance.apply();
+    } catch (error) {
+      console.error("icme: appearance apply failed; using the bundled sheet", error);
+    }
   },
 });
