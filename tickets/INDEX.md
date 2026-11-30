@@ -28,6 +28,7 @@
 - [BUG-001-window-identity-stale-palette/ticket.md](./BUG-001-window-identity-stale-palette/ticket.md) — ICME window identity mismatch and stale palette UI | `done` | severity: high | fixed with ags-platform v0.4.0 provider; companion REQ-003-theme-roles
 - [BUG-002-request-reply-source-id/ticket.md](./BUG-002-request-reply-source-id/ticket.md) — The `ags request` reply can be cancelled by a stale Gtk tick id | `done` | severity: high | fixed in v0.11.1; links: worktree .worktrees/BUG-002/, branch ticket/BUG-002-request-reply-source-id
 - [BUG-003-workbench-style-filter-panel-control/ticket.md](./BUG-003-workbench-style-filter-panel-control/ticket.md) — Filter the variant grid by the selected style and move the panel opener off the Wi-Fi slot | `done` | severity: high | fixed in v0.11.2; links: worktree .worktrees/BUG-003/, branch ticket/BUG-003-workbench-style-filter-panel-control
+- [BUG-004-live-window-not-registered/ticket.md](./BUG-004-live-window-not-registered/ticket.md) — The live editor window grows past the screen and never looks registered | `in-progress` | severity: high | links: worktree .worktrees/BUG-004/, branch ticket/BUG-004-live-window-not-registered
 
 ## Ops tasks
 
