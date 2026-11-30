@@ -52,13 +52,24 @@ import {
 } from "./layout.ts";
 import { hasUnresolvedToken, tokenizeForeground } from "./serialize.ts";
 
-export type OpKind = "import" | "newGroup" | "newStyle" | "styleArt" | "tokens" | "style" | "delete";
+export type OpKind =
+  | "import"
+  | "newGroup"
+  | "newStyle"
+  | "styleArt"
+  | "tokens"
+  | "style"
+  | "surfaceStyle"
+  | "surfaceStyleUnset"
+  | "delete";
 
 export interface StagedOp {
   kind: OpKind;
   group: string;
   variant?: string;
   style?: string;
+  /** The surface a `surfaceStyle` / `surfaceStyleUnset` op targets. */
+  surface?: Surface;
   /** One human sentence for the drawer. */
   sentence: string;
   /** The exact `icons.yaml` rows this op writes, as plain YAML text. */
@@ -76,13 +87,16 @@ type PinStore = Record<string, Record<string, Record<string, string>>>;
 
 /**
  * One typed write the executor performs, in this order (groups -> styles ->
- * template files -> variant rows -> pins -> deletes), so no intermediate state
- * is an invalid manifest: a bare category is the documented step between
- * `add-group` and its first `add-variant`.
+ * surface styles -> template files -> variant rows -> pins -> deletes), so no
+ * intermediate state is an invalid manifest: a bare category is the documented
+ * step between `add-group` and its first `add-variant`, and a surface style is
+ * selected only after `add-style` declared it.
  */
 export type WriteInstruction =
   | { kind: "group"; group: string; surface: Surface; serves: Surface[] }
   | { kind: "style"; group: string; style: string }
+  | { kind: "surfaceStyle"; group: string; surface: Surface; style: string }
+  | { kind: "surfaceStyleUnset"; group: string; surface: Surface }
   | { kind: "template"; group: string; templateRel: string; svg: string }
   | {
       kind: "variant";
@@ -184,6 +198,10 @@ export interface StyleAxis {
   items: AxisItem[];
   note: string;
   canAddStyle: boolean;
+  /** The fallback style (`styles[0]`), what `--unset` resolves to. */
+  defaultStyle: string;
+  /** True when this surface has a selection (persisted or staged) to clear. */
+  canUseDefault: boolean;
 }
 
 export interface TileInspection {
@@ -316,8 +334,8 @@ const POPOVER_NOTE =
   "A state means what it says - the map is fixed, not a design choice. " +
   "Change how the family draws via the style axis, or bring new art through import.";
 const STYLE_NOTE =
-  "A style switch redraws every state of this group - state and style are two axes. " +
-  "New styles stage like everything else.";
+  "A style switch picks what THIS surface renders (surface_styles) - state and style are two axes. " +
+  "Any declared style is legal on any served surface; save writes the row, use default removes it.";
 const TOKEN_NOTE =
   "A pin maps a placeholder to a palette role (the corpus color_mappings). " +
   "Leave it empty and the computed surface ink wins. OPACITY_* take numbers 0..1.";
@@ -338,8 +356,8 @@ export class Workbench {
   private savedStyleArt: StyleArtStore = {};
   private stagedTokens: PinStore = {};
   private savedTokens: PinStore = {};
-  private stagedStyle: Record<string, string> = {};
-  private savedStyle: Record<string, string> = {};
+  /** Pending `surface_styles[surface]` selections; null = `--unset`. */
+  private stagedSurfaceStyles: Record<string, Record<string, string | null>> = {};
   private stagedOps: StagedOp[] = [];
 
   private activeSlotId: string = DEFAULT_SLOT;
@@ -411,17 +429,29 @@ export class Workbench {
   }
 
   /**
-   * The selected style: an explicit switch wins, else the surface's own style
-   * (`surface_styles`), else the group's first declared style.
+   * The style a surface renders: a staged `surface_styles` pick wins, else the
+   * corpus's persisted map, else the group's first declared style. Without a
+   * surface, the axis default (`styles[0]`) is the answer.
    */
   styleOf(groupName: string, surface?: Surface): string {
     const group = this.groups[groupName];
     if (!group) return IMPLICIT_STYLE;
-    return (
-      this.stagedStyle[groupName] ??
-      this.savedStyle[groupName] ??
-      styleForSurface(group, surface)
-    );
+    if (surface === undefined) return stylesOf(group)[0];
+    const staged = this.stagedSurfaceStyles[groupName];
+    if (staged !== undefined && Object.prototype.hasOwnProperty.call(staged, surface)) {
+      return staged[surface] ?? stylesOf(group)[0];
+    }
+    return styleForSurface(group, surface);
+  }
+
+  /** True when this surface carries a selection that `--unset` can remove. */
+  private hasSurfaceStyle(groupName: string, surface: Surface): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    const staged = this.stagedSurfaceStyles[groupName];
+    if (staged?.[surface] === null) return false;
+    if (group.surfaceStyles[surface] !== undefined) return true;
+    return staged?.[surface] !== undefined;
   }
 
   /** Fixed resolution data: the state key's row under the selected style. */
@@ -449,10 +479,9 @@ export class Workbench {
 
   /** Resolve the art source for one row at a surface (and optional style). */
   artFor(groupName: string, variant: string, surface: Surface, styleOverride?: string): string {
-    void surface;
     const group = this.groups[groupName];
     if (!group) return emptyTemplate();
-    const style = styleOverride ?? this.styleOf(groupName);
+    const style = styleOverride ?? this.styleOf(groupName, surface);
     const state = this.stateOf(groupName, variant);
     if (this.stagedStyles[groupName]?.[style] && !group.styles.includes(style)) {
       // A style created here: only the states whose art was loaded draw; the
@@ -611,6 +640,8 @@ export class Workbench {
       })),
       note: STYLE_NOTE,
       canAddStyle: true,
+      defaultStyle: stylesOf(group)[0],
+      canUseDefault: this.willDeclareStyles(slot.group).length > 0 && this.hasSurfaceStyle(slot.group, surface),
     };
 
     if (this.mode === "tiles") {
@@ -822,36 +853,82 @@ export class Workbench {
   }
 
   private pushOp(op: StagedOp): void {
-    this.stagedOps = this.stagedOps.filter(
-      (existing) =>
-        !(
-          existing.kind === op.kind &&
-          existing.group === op.group &&
-          existing.variant === op.variant &&
-          existing.style === op.style
-        ),
-    );
+    const isSurfaceStyle = op.kind === "surfaceStyle" || op.kind === "surfaceStyleUnset";
+    this.stagedOps = this.stagedOps.filter((existing) => {
+      // A surface has at most one pending selection: picking again (or `use
+      // default`) replaces the earlier op rather than stacking set + unset.
+      if (isSurfaceStyle) {
+        const existingSurfaceStyle =
+          existing.kind === "surfaceStyle" || existing.kind === "surfaceStyleUnset";
+        if (existingSurfaceStyle && existing.group === op.group && existing.surface === op.surface) {
+          return false;
+        }
+      }
+      return !(
+        existing.kind === op.kind &&
+        existing.group === op.group &&
+        existing.variant === op.variant &&
+        existing.style === op.style &&
+        existing.surface === op.surface
+      );
+    });
     this.stagedOps.push(op);
   }
 
-  /** Stage a style selection (a preview; the manifest row is the axis itself). */
-  applyStyle(groupName: string, style: string): boolean {
+  /**
+   * Stage a surface's style selection as `surface_styles[surface] = style`
+   * (itr v0.5.0 `manifest set-surface-style`). The slot's surface decides;
+   * `surface` omitted means the group's default surface. Selecting the style
+   * the surface already resolves is a no-op - there is no row to write. A style
+   * created in this session is selectable too: the plan writes `add-style`
+   * before this instruction, so create + pick + save is valid.
+   */
+  applyStyle(groupName: string, style: string, surface?: Surface): boolean {
     const group = this.groups[groupName];
     if (!group) return false;
+    const target = surface ?? group.surface;
     if (!this.stylesOf(groupName).includes(style)) return false;
-    this.stagedStyle[groupName] = style;
-    const declared = stylesOf(group).includes(style);
-    const axis = [...stylesOf(group), ...Object.keys(this.stagedStyles[groupName] ?? {})];
+    if (!group.serves.includes(target)) return false;
+    if (this.styleOf(groupName, target) === style) return true;
+    this.stagedSurfaceStyles[groupName] ??= {};
+    this.stagedSurfaceStyles[groupName][target] = style;
+    const notes = this.stagedStyles[groupName]?.[style] ? " (declared by this save)" : "";
     this.pushOp({
-      kind: "style",
+      kind: "surfaceStyle",
       group: groupName,
+      surface: target,
       style,
-      sentence: declared
-        ? `${groupName} - style ${style} selected (preview; the consumer picks the style in code)`
-        : `${groupName} - style ${style} declared on the axis`,
-      yaml: declared
-        ? `# ${groupName}: style ${style} is already on the axis - selection writes no row`
-        : `${groupName}:\n  styles: [${[...new Set(axis)].join(", ")}]`,
+      sentence: `${groupName} - ${target} renders style ${style}${notes}`,
+      yaml:
+        `${groupName}:\n  surface_styles:\n    ${target}: ${style}` +
+        `   # itr manifest set-surface-style --surface ${target} --style ${style}`,
+    });
+    return true;
+  }
+
+  /**
+   * Return a surface to the group's default (`styles[0]`): stage
+   * `manifest set-surface-style --unset`, which removes the entry. An absent
+   * entry is the server default, so no style name is written.
+   */
+  useDefaultStyle(groupName: string, surface?: Surface): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    const target = surface ?? group.surface;
+    if (!group.serves.includes(target)) return false;
+    if (this.willDeclareStyles(groupName).length === 0) return false;
+    if (!this.hasSurfaceStyle(groupName, target)) return false;
+    this.stagedSurfaceStyles[groupName] ??= {};
+    this.stagedSurfaceStyles[groupName][target] = null;
+    const fallback = stylesOf(group)[0];
+    this.pushOp({
+      kind: "surfaceStyleUnset",
+      group: groupName,
+      surface: target,
+      sentence: `${groupName} - ${target} back to the default style (${fallback})`,
+      yaml:
+        `${groupName}:\n  surface_styles:\n    # ${target}: removed - falls back to styles[0] = ${fallback}` +
+        `   # itr manifest set-surface-style --surface ${target} --unset`,
     });
     return true;
   }
@@ -1138,7 +1215,7 @@ export class Workbench {
     this.stagedStyles = {};
     this.stagedStyleArt = {};
     this.stagedTokens = {};
-    this.stagedStyle = {};
+    this.stagedSurfaceStyles = {};
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;
     this.tokenTarget = null;
@@ -1237,6 +1314,16 @@ export class Workbench {
       for (const style of Object.keys(styles)) writes.push({ kind: "style", group, style });
     }
 
+    // `surface_styles` needs the style declared first, so it follows the style
+    // axis and precedes every template/variant row.
+    for (const [group, surfaces] of Object.entries(this.stagedSurfaceStyles)) {
+      for (const [surface, style] of Object.entries(surfaces)) {
+        const resolved = surface as Surface;
+        if (style === null) writes.push({ kind: "surfaceStyleUnset", group, surface: resolved });
+        else writes.push({ kind: "surfaceStyle", group, surface: resolved, style });
+      }
+    }
+
     for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
       for (const [style, art] of Object.entries(styles)) {
         for (const [state, loaded] of Object.entries(art)) {
@@ -1296,14 +1383,19 @@ export class Workbench {
 
   /** Promote staged rows to the model's saved state (post-write). */
   private commit(): void {
-    for (const [groupName, style] of Object.entries(this.stagedStyle)) {
-      this.savedStyle[groupName] = style;
-    }
     for (const [groupName, styles] of Object.entries(this.stagedStyles)) {
       const group = this.groups[groupName];
       if (!group) continue;
       for (const style of Object.keys(styles)) {
         if (!group.styles.includes(style)) group.styles.push(style);
+      }
+    }
+    for (const [groupName, surfaces] of Object.entries(this.stagedSurfaceStyles)) {
+      const group = this.groups[groupName];
+      if (!group) continue;
+      for (const [surface, style] of Object.entries(surfaces)) {
+        if (style === null) delete group.surfaceStyles[surface];
+        else group.surfaceStyles[surface] = style;
       }
     }
     for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
@@ -1387,7 +1479,7 @@ export class Workbench {
     this.stagedStyles = {};
     this.stagedStyleArt = {};
     this.stagedTokens = {};
-    this.stagedStyle = {};
+    this.stagedSurfaceStyles = {};
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;
     this.tokenTarget = null;

@@ -31,6 +31,7 @@ import { Workbench, isResolved } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, SCENE, zoomScale } from "../lib/workbench/layout.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
+import { manifestSetSurfaceStyleArgv } from "../lib/workbench/manifest-verbs.ts";
 import { CORPUS } from "./corpus-fixture.mjs";
 
 const results = [];
@@ -160,10 +161,10 @@ await fixture("swap", () => {
   workbench.open("bar-network");
   const axis = workbench.popover().styleAxis?.items ?? [];
   assert(axis.length === 3, `network style axis missing: ${axis.map((i) => i.style).join(",")}`);
-  assert(workbench.applyStyle("network", "bold"), "style switch refused");
+  assert(workbench.applyStyle("network", "bold", "wallpaper"), "style switch refused");
   const after = workbench.slotBytes("bar-network");
   assert(before !== after, "style switch did not change the slot");
-  assert(workbench.variantFor("network", "wifi-full") === "wifi-full-bold", "the style did not re-resolve the state");
+  assert(workbench.variantFor("network", "wifi-full", "wallpaper") === "wifi-full-bold", "the style did not re-resolve the state");
   const want = workbench.render("network", "wifi-full-bold", "wallpaper");
   assert(after === want, "byte identity broken: canvas bytes != rendered template bytes");
   assert(canonicalize(after) === canonicalize(want), "DOM-to-DOM identity broken");
@@ -171,8 +172,17 @@ await fixture("swap", () => {
   assert(defaultArt !== want, "the bold row draws the default art - the style axis is inert");
   const ops = workbench.ops();
   assert(ops.length === 1, `style switch did not stage exactly one op (=${ops.length})`);
-  assert(ops[0].kind === "style" && ops[0].style === "bold", `wrong op recorded: ${JSON.stringify(ops[0])}`);
-  return "tile clicks inert (remap decree pinned) - network wifi-full default->bold: the state re-resolves to its bold row, bytes swapped, identical, staging +1";
+  assert(
+    ops[0].kind === "surfaceStyle" && ops[0].style === "bold" && ops[0].surface === "wallpaper",
+    `wrong op recorded: ${JSON.stringify(ops[0])}`,
+  );
+  const plan = workbench.writeInstructions();
+  assert(
+    plan.length === 1 && plan[0].kind === "surfaceStyle" && plan[0].group === "network" &&
+      plan[0].surface === "wallpaper" && plan[0].style === "bold",
+    `the style switch is not exactly one surface_styles write: ${JSON.stringify(plan)}`,
+  );
+  return "tile clicks inert (remap decree pinned) - network wifi-full default->bold on wallpaper: the state re-resolves to its bold row, bytes swapped, identical, staging +1 surfaceStyle";
 });
 
 // ---- fixture 5: surface (same group, two surfaces, two art sets) ----------
@@ -199,7 +209,60 @@ await fixture("surface", () => {
   const other = bench(FALLBACK_PALETTE);
   other.open("panel-network");
   assert(other.popover().surfaceNote?.includes("wallpaper"), "an unserved surface must warn");
-  return "same group, two surfaces: panel tile = badge, bar tile = rune - both kept, the unserved call site warns";
+
+  // The flip: selecting the panel's drawing for the bar is one surface_styles
+  // write, nothing else (itr v0.5.0 `manifest set-surface-style`).
+  const barBefore = workbench.slotBytes("bar-bluetooth");
+  assert(
+    workbench.applyStyle("bluetooth", "badge", "dark-glass"),
+    "the panel should already resolve badge - selecting it must be a no-op, not a refusal",
+  );
+  assert(workbench.stagedCount() === 0, "selecting the effective style staged a row");
+  assert(workbench.applyStyle("bluetooth", "badge", "wallpaper"), "the bar refused the panel drawing");
+  const plan = workbench.writeInstructions();
+  assert(
+    plan.length === 1 &&
+      plan[0].kind === "surfaceStyle" &&
+      plan[0].group === "bluetooth" &&
+      plan[0].surface === "wallpaper" &&
+      plan[0].style === "badge",
+    `a bluetooth flip must be exactly one surfaceStyle write: ${JSON.stringify(plan)}`,
+  );
+  const argv = manifestSetSurfaceStyleArgv({
+    iconsYaml: "/tmp/icons.yaml",
+    group: "bluetooth",
+    surface: "wallpaper",
+    style: "badge",
+  });
+  assert(
+    argv.join(" ") ===
+      "manifest set-surface-style /tmp/icons.yaml --group bluetooth --surface wallpaper --style badge",
+    `flip argv wrong: ${argv.join(" ")}`,
+  );
+  assert(workbench.slotBytes("bar-bluetooth").includes("M512 987C774.335 987"), "the bar did not repaint the badge");
+  assert(workbench.slotBytes("panel-bluetooth").includes("M512 987C774.335 987"), "the panel lost its badge");
+  // use default: --unset on the same surface only, then the bar's bytes return
+  assert(workbench.useDefaultStyle("bluetooth", "wallpaper"), "use default refused");
+  const unsets = workbench.writeInstructions();
+  assert(
+    unsets.length === 1 && unsets[0].kind === "surfaceStyleUnset" &&
+      unsets[0].surface === "wallpaper" && unsets[0].group === "bluetooth",
+    `use default must be exactly one surfaceStyleUnset: ${JSON.stringify(unsets)}`,
+  );
+  assert(
+    manifestSetSurfaceStyleArgv({
+      iconsYaml: "/tmp/icons.yaml",
+      group: "bluetooth",
+      surface: "wallpaper",
+      unset: true,
+    }).join(" ") ===
+      "manifest set-surface-style /tmp/icons.yaml --group bluetooth --surface wallpaper --unset",
+    "unset argv wrong",
+  );
+  assert(workbench.slotBytes("bar-bluetooth") === barBefore, "falling back to styles[0] did not restore the bar bytes");
+  workbench.discard();
+  assert(workbench.slotBytes("bar-bluetooth") === barBefore, "discard did not restore the bar bytes");
+  return "same group, two surfaces: panel tile = badge, bar tile = rune - both kept - a badge flip on the bar is exactly one set-surface-style write, use default is one --unset and the bytes return";
 });
 
 // ---- fixture 6: import (scope, ladder, placeholders, style, new group) ----

@@ -16,6 +16,7 @@ import {
   manifestAddStyleArgv,
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
+  manifestSetSurfaceStyleArgv,
 } from "../lib/workbench/manifest-verbs.ts";
 import { CORPUS, ROWS, SNAPSHOT_MANIFEST } from "./corpus-fixture.mjs";
 
@@ -167,7 +168,7 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   const workbench = bench();
   check("state table resolves to the default-style row", workbench.variantFor("network", "wifi-medium"), "wifi-medium-default");
   check("surface_styles resolve the panel style", workbench.variantFor("bluetooth", "bluetooth-on", "dark-glass"), "bluetooth-on-badge");
-  check("a style switch resolves the same state to its own row", (workbench.applyStyle("network", "bold"), workbench.variantFor("network", "wifi-medium")), "wifi-medium-bold");
+  check("a style switch resolves the same state to its own row", (workbench.applyStyle("network", "bold", "wallpaper"), workbench.variantFor("network", "wifi-medium", "wallpaper")), "wifi-medium-bold");
   check("the art axis is the corpus", workbench.artFor("volume", "max", "wallpaper").includes("M516.765 713.801"), true);
   check("group pins reach the env", workbench.envFor("network", "wallpaper").COLOR_CROSS, "error");
   check("the group's default-surface ink is surface-derived", workbench.envFor("network", "dark-glass").COLOR_FOREGROUND, "on_surface");
@@ -218,10 +219,11 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   check("style must match the manifest grammar", workbench.createStyle("network", "Sharp!"), false);
   check("style joins the axis", workbench.stylesOf("network"), ["default", "bold", "rounded", "sharp"]);
   check("duplicate style refused", workbench.createStyle("network", "sharp"), false);
-  check("unknown style cannot be applied", workbench.applyStyle("network", "nope"), false);
-  check("staged style applies", workbench.applyStyle("network", "sharp"), true);
-  check("style switch is one preview op", workbench.ops().filter((op) => op.kind === "style").length, 1);
-  check("applying it twice does not duplicate", (workbench.applyStyle("network", "sharp"), workbench.ops().filter((op) => op.kind === "style").length), 1);
+  check("unknown style cannot be applied", workbench.applyStyle("network", "nope", "wallpaper"), false);
+  check("staged style applies", workbench.applyStyle("network", "sharp", "wallpaper"), true);
+  check("style switch is one surface write", workbench.ops().filter((op) => op.kind === "surfaceStyle").length, 1);
+  check("applying it twice does not duplicate", (workbench.applyStyle("network", "sharp", "wallpaper"), workbench.ops().filter((op) => op.kind === "surfaceStyle").length), 1);
+  check("an unserved surface cannot select a style", workbench.applyStyle("network", "sharp", "solid"), false);
   check("art load needs an existing style", workbench.loadStyleArt("network", "ghost", "wifi-medium-default", "<svg/>"), false);
   check(
     "art load into the staged style",
@@ -230,6 +232,38 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   );
   check("an unloaded state is the dashed placeholder", workbench.artFor("network", "wifi-low-default", "wallpaper").includes("stroke-dasharray"), true);
   check("a loaded state is the loaded art", workbench.artFor("network", "wifi-medium-default", "wallpaper").includes("M1 1h2"), true);
+}
+
+// ---- surface style flips (itr v0.5.0 set-surface-style) ------------------
+{
+  const workbench = bench();
+  check("a surface starts on its declared style", workbench.styleOf("bluetooth", "wallpaper"), "rune");
+  check(
+    "selecting the effective style is a no-op",
+    (workbench.applyStyle("bluetooth", "rune", "wallpaper"), workbench.stagedCount()),
+    0,
+  );
+  check("a declared style flips the slot's surface", workbench.applyStyle("bluetooth", "badge", "wallpaper"), true);
+  check("the flip writes exactly the surface row", workbench.writeInstructions(), [
+    { kind: "surfaceStyle", group: "bluetooth", surface: "wallpaper", style: "badge" },
+  ]);
+  check("the flip is one drawer sentence", workbench.ops()[0].sentence, "bluetooth - wallpaper renders style badge");
+  check("the diff is the exact icons.yaml row", workbench.ops()[0].yaml, [
+    "bluetooth:",
+    "  surface_styles:",
+    "    wallpaper: badge   # itr manifest set-surface-style --surface wallpaper --style badge",
+  ].join("\n"));
+  check("the bar slot repaints the badge", workbench.slotBytes("bar-bluetooth").includes("M512 987C774.335 987"), true);
+  check("the other surface keeps its own pick", workbench.styleOf("bluetooth", "dark-glass"), "badge");
+  check("use default stages the unset", workbench.useDefaultStyle("bluetooth", "wallpaper"), true);
+  check("the unset replaces the pick", workbench.writeInstructions(), [
+    { kind: "surfaceStyleUnset", group: "bluetooth", surface: "wallpaper" },
+  ]);
+  check("the unset sentence names the fallback", workbench.ops()[0].sentence, "bluetooth - wallpaper back to the default style (rune)");
+  check("the bar falls back to styles[0]", workbench.styleOf("bluetooth", "wallpaper"), "rune");
+  check("use default twice is refused", workbench.useDefaultStyle("bluetooth", "wallpaper"), false);
+  workbench.discard();
+  check("discard restores the persisted pick", workbench.styleOf("bluetooth", "wallpaper"), "rune");
 }
 
 // ---- categories ----------------------------------------------------------
@@ -261,12 +295,19 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   workbench.importVariant("microphone", "star", '<svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>', {});
   workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error" });
   workbench.createStyle("network", "sharp");
+  workbench.applyStyle("network", "sharp", "wallpaper");
+  check(
+    "a newly created style can be picked on a surface",
+    workbench.writeInstructions().map((write) => write.kind).slice(1, 3),
+    ["style", "surfaceStyle"],
+  );
   workbench.loadStyleArt("network", "sharp", "wifi-full-default", '<svg viewBox="0 0 24 24"><path d="M9 9h9"/></svg>');
   check("an unmapped row can be deleted", workbench.deleteVariant("network", "wifi-full-bold").ok, true);
   const writes = workbench.writeInstructions();
   check("plan order never leaves an invalid manifest", writes.map((write) => write.kind), [
     "group",
     "style",
+    "surfaceStyle",
     "template",
     "variant",
     "template",
@@ -366,6 +407,16 @@ check("delete-variant argv", manifestDeleteVariantArgv({ iconsYaml: "/tmp/i.yaml
   "--variant",
   "wifi-full-bold",
 ]);
+check(
+  "set-surface-style argv",
+  manifestSetSurfaceStyleArgv({ iconsYaml: "/tmp/i.yaml", group: "bluetooth", surface: "wallpaper", style: "badge" }),
+  ["manifest", "set-surface-style", "/tmp/i.yaml", "--group", "bluetooth", "--surface", "wallpaper", "--style", "badge"],
+);
+check(
+  "set-surface-style --unset argv",
+  manifestSetSurfaceStyleArgv({ iconsYaml: "/tmp/i.yaml", group: "bluetooth", surface: "wallpaper", unset: true }),
+  ["manifest", "set-surface-style", "/tmp/i.yaml", "--group", "bluetooth", "--surface", "wallpaper", "--unset"],
+);
 
 // ---- save guard ----------------------------------------------------------
 {
@@ -391,6 +442,31 @@ check("delete-variant argv", manifestDeleteVariantArgv({ iconsYaml: "/tmp/i.yaml
   check("a guard refusal is surfaced verbatim", result.error.includes("bar_mappings.states"), true);
   check("a guard refusal keeps staging", workbench.stagedCount(), 1);
   check("a guard refusal keeps the staged preview", workbench.envFull("volume", "max", "wallpaper").COLOR_FOREGROUND, "error");
+}
+{
+  // a refused surface style verb leaves the file untouched and staging intact
+  const workbench = bench();
+  check("the flip is staged before save", workbench.applyStyle("bluetooth", "badge", "wallpaper"), true);
+  const result = await workbench.save({
+    async apply(plan) {
+      check("the writer receives the surface verb", plan.writes, [
+        { kind: "surfaceStyle", group: "bluetooth", surface: "wallpaper", style: "badge" },
+      ]);
+      throw new Error("itr manifest set-surface-style failed: style 'badge' is not a declared style");
+    },
+  });
+  check("a refused surface verb is surfaced verbatim", result.error.includes("not a declared style"), true);
+  check("a refused surface verb keeps staging", workbench.stagedCount(), 1);
+  check("a refused surface verb keeps the preview", workbench.styleOf("bluetooth", "wallpaper"), "badge");
+  const saved = await workbench.save({ async apply() {} });
+  check("the surface flip saves", [saved.ok, workbench.stagedCount()], [true, 0]);
+  check("the saved flip joins the corpus", workbench.group("bluetooth").surfaceStyles.wallpaper, "badge");
+  check("the saved flip resolves the slot", workbench.variantFor("bluetooth", "bluetooth-on", "wallpaper"), "bluetooth-on-badge");
+  check(
+    "the saved style is now a no-op",
+    (workbench.applyStyle("bluetooth", "badge", "wallpaper"), workbench.stagedCount()),
+    0,
+  );
 }
 check("the snapshot path is absolute", SNAPSHOT_MANIFEST.startsWith("/"), true);
 

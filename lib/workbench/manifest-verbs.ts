@@ -1,4 +1,5 @@
-// Pure argv builders for the `itr manifest` row verbs (itr v0.4.0).
+// Pure argv builders for the `itr manifest` row verbs (itr v0.4.0; the
+// surface-style selection is itr v0.5.0).
 //
 // Kept free of `ags/process` so the node suites can pin the exact verb, flags
 // and order the GJS executor uses (`ui/workbench/save-gio.ts`). `lib/itr.ts`
@@ -37,6 +38,18 @@ export interface ManifestDeleteArgs {
   iconsYaml: string;
   group: string;
   variant: string;
+}
+
+/**
+ * `surface_styles[surface] = style` (itr v0.5.0). `unset` removes the entry
+ * instead: an absent entry is the server default, `styles[0]`.
+ */
+export interface ManifestSurfaceStyleArgs {
+  iconsYaml: string;
+  group: string;
+  surface: ManifestSurface;
+  style?: string;
+  unset?: boolean;
 }
 
 function mappingFlags(mapping: Record<string, string> | undefined): string[] {
@@ -80,4 +93,19 @@ export function manifestAddVariantArgv(args: ManifestVariantArgs): string[] {
 
 export function manifestDeleteVariantArgv(args: ManifestDeleteArgs): string[] {
   return ["manifest", "delete-variant", args.iconsYaml, "--group", args.group, "--variant", args.variant];
+}
+
+export function manifestSetSurfaceStyleArgv(args: ManifestSurfaceStyleArgs): string[] {
+  const argv = [
+    "manifest",
+    "set-surface-style",
+    args.iconsYaml,
+    "--group",
+    args.group,
+    "--surface",
+    args.surface,
+  ];
+  if (args.unset === true) argv.push("--unset");
+  else if (args.style !== undefined) argv.push("--style", args.style);
+  return argv;
 }

@@ -11,9 +11,11 @@ import {
   manifestAddStyleArgv,
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
+  manifestSetSurfaceStyleArgv,
   type ManifestDeleteArgs,
   type ManifestGroupArgs,
   type ManifestStyleArgs,
+  type ManifestSurfaceStyleArgs,
   type ManifestVariantArgs,
 } from "./workbench/manifest-verbs.ts";
 
@@ -215,7 +217,8 @@ export function manifestRegister(args: RegisterArgs): Promise<RegisterResult> {
 }
 
 // ---------------------------------------------------------------------------
-// `itr manifest` row verbs (itr v0.4.0, schema_major 2 writer)
+// `itr manifest` row verbs (itr v0.4.0, schema_major 2 writer; the surface
+// style selection is itr v0.5.0)
 //
 // D5: Python owns YAML. Every staged workbench row is one of these verbs; a
 // refusal is a non-zero exit with the guard message on stderr and the file
@@ -229,12 +232,14 @@ export {
   manifestAddStyleArgv,
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
+  manifestSetSurfaceStyleArgv,
 } from "./workbench/manifest-verbs.ts";
 export type {
   ManifestDeleteArgs,
   ManifestGroupArgs,
   ManifestStyleArgs,
   ManifestSurface,
+  ManifestSurfaceStyleArgs,
   ManifestVariantArgs,
 } from "./workbench/manifest-verbs.ts";
 
@@ -261,4 +266,9 @@ export function manifestAddVariant(args: ManifestVariantArgs): Promise<void> {
 
 export function manifestDeleteVariant(args: ManifestDeleteArgs): Promise<void> {
   return runVerb(manifestDeleteVariantArgv(args));
+}
+
+/** Select (or `unset`) the style a surface renders: `surface_styles[surface]`. */
+export function manifestSetSurfaceStyle(args: ManifestSurfaceStyleArgs): Promise<void> {
+  return runVerb(manifestSetSurfaceStyleArgv(args));
 }

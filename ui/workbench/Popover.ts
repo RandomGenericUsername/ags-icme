@@ -110,17 +110,34 @@ export function Popover(props: PopoverProps): PopoverView {
 
     if (model.surfaceNote) body.append(note(model.surfaceNote));
     if (model.styleAxis) {
-      body.append(section("Style - how it is drawn"));
+      body.append(section("Style - how this surface is drawn"));
       const axis = new Gtk.Box({ spacing: 6, css_classes: ["wb-axis"] });
       for (const item of model.styleAxis.items) {
         const button = flatButton(item.style + (item.staged ? " *" : ""), ["wb-axisbtn"], () => {
-          props.engine.applyStyle(groupOf(model), item.style);
+          if (!props.engine.applyStyle(groupOf(model), item.style, model.surface)) {
+            props.onToast(`${item.style} cannot render on ${model.surface}`);
+            return;
+          }
           props.onChanged();
           rerender();
         });
         if (item.selected) button.add_css_class("wb-sel");
         if (item.staged) button.add_css_class("wb-staged-new");
         axis.append(button);
+      }
+      if (model.styleAxis.canUseDefault) {
+        const useDefault = flatButton("use default", ["wb-axisbtn", "wb-ghost"], () => {
+          if (!props.engine.useDefaultStyle(groupOf(model), model.surface)) {
+            props.onToast("this surface is already on the default style");
+            return;
+          }
+          props.onChanged();
+          rerender();
+        });
+        useDefault.set_tooltip_text(
+          `remove surface_styles[${model.surface}] - falls back to ${model.styleAxis.defaultStyle}`,
+        );
+        axis.append(useDefault);
       }
       if (model.styleAxis.canAddStyle) {
         const add = flatButton("+ style", ["wb-axisbtn", "wb-dashed"], () => {
