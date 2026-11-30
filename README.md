@@ -146,7 +146,10 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   SVG per state; unloaded states show a dashed placeholder; there are no
   parameter knobs), the per-variant placeholder editor (`COLOR_*` pins a
   palette role, `OPACITY_*` takes 0..1, preview is the save-truth bytes),
-  guarded delete, and the import tile.
+  guarded delete, and the import tile. Picking a style stages
+  `surface_styles[<slot surface>] = style`; picking the style the surface
+  already renders is a no-op, and `use default` stages `--unset` (absent entry
+  = `styles[0]`).
 - **Import** - reuse-or-create corpus search first (a hit means bind it in
   code), then drop/paste SVG. Art is parsed for real (shapes, literal colors,
   existing tokens), tokens are proposed family-typed, geometry-identical files
@@ -158,15 +161,18 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   regenerate; Discard reverts. Corpus promotion (commit + tag + pin bump)
   stays a manual git step: the tool never writes a pin or a tag. Browsing
   never mutates the live desktop.
-- **Save verbs** (D5: Python owns YAML, itr v0.4.0) - every staged row is one
-  pinned CLI verb: a new style or a newly selected style axis entry
-  -> `itr manifest add-style`; a style-art or imported row -> the template file
-  plus `itr manifest add-variant` (`--state`, `--style`, `--mapping`); a new
+- **Save verbs** (D5: Python owns YAML, itr v0.4.0; surface styles itr v0.5.0) -
+  every staged row is one pinned CLI verb: a new style or a newly selected style
+  axis entry -> `itr manifest add-style`; a surface style pick ->
+  `itr manifest set-surface-style` (`--style`, or `--unset` for the default);
+  a style-art or imported row -> the template file plus
+  `itr manifest add-variant` (`--state`, `--style`, `--mapping`); a new
   category -> `itr manifest add-group` followed by `add-variant` per loaded
   state; a delete -> `itr manifest delete-variant`; a placeholder pin stays
-  `itr mapping set`. The plan is ordered groups -> styles -> template files ->
-  variant rows -> pins -> deletes, so every intermediate file is a valid
-  manifest (a bare category is the documented step before its first row). A
+  `itr mapping set`. The plan is ordered groups -> styles -> surface styles ->
+  template files -> variant rows -> pins -> deletes, so every intermediate file
+  is a valid manifest (a bare category is the documented step before its first
+  row, and a surface never selects a style before `add-style` declares it). A
   refused verb leaves the file byte-identical, keeps staging intact and its
   guard text (for example the mapped-variant delete refusal) reaches the
   drawer verbatim.

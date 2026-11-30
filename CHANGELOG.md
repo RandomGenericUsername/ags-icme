@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.10.0 — 2026-11-29
+
+- A style pick on the style axis is now a manifest write, not a preview: selecting
+  a declared style for the slot's surface stages
+  `surface_styles[<surface>] = <style>` and saves through itr v0.5.0
+  `manifest set-surface-style`. Selecting the style the surface already renders
+  is a no-op; `use default` stages `--unset`, so the surface returns to
+  `styles[0]` (an absent entry is the server default). The panel and the bar
+  keep independent picks - the bluetooth flip moves only the surface it names.
+- The typed plan gains `surfaceStyle` / `surfaceStyleUnset`, ordered after
+  `add-style` and before the template/variant rows, so a style created in the
+  same save can be picked on a surface immediately (create + pick + save is a
+  valid manifest). A refused `set-surface-style` leaves the file byte-identical
+  and staging intact, with the CLI's guard text on the drawer.
+- Tests and fixtures pin the flip: the engine suite asserts the exact sentence,
+  the exact `icons.yaml` row, the no-op, the unset replacement, the saved
+  corpus state and the refusal; `surface` asserts a bluetooth bar flip is
+  exactly one `set-surface-style` write with the exact argv, that `use default`
+  is exactly one `--unset`, and that the bar's bytes return. Byte identity is
+  unchanged.
+
 ## v0.9.0 — 2026-11-29
 
 - Save routes every staged row through the itr v0.4.0 manifest verbs (D5:
