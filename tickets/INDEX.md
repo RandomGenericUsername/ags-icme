@@ -21,6 +21,7 @@
 - [REQ-011-live-corpus-save/ticket.md](./REQ-011-live-corpus-save/ticket.md) — Close the workbench save gap: manifest-row verbs and the live corpus | `done` | links: worktree .worktrees/REQ-011/, branch ticket/REQ-011-live-corpus-save
 - [REQ-012-surface-style-flip/ticket.md](./REQ-012-surface-style-flip/ticket.md) — Stage surface style flips through itr v0.5.0 set-surface-style | `done` | links: worktree .worktrees/REQ-012/, branch ticket/REQ-012-surface-style-flip
 - [REQ-013-workbench-regression-placeholder-add/ticket.md](./REQ-013-workbench-regression-placeholder-add/ticket.md) — Fix the empty workbench corpus, panel/chevron chrome, open latency and add placeholder insertion | `done` | links: worktree .worktrees/REQ-013/, branch ticket/REQ-013-workbench-regression-placeholder-add
+- [REQ-014-descriptor-driven-canvas/ticket.md](./REQ-014-descriptor-driven-canvas/ticket.md) — Render the real bar on the canvas from the bar's emitted descriptor via the platform desktop kit | `in-progress` | links: worktree .worktrees/REQ-014/, branch ticket/REQ-014-descriptor-driven-canvas
 
 ## Bugs
 
