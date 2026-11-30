@@ -20,6 +20,7 @@
 - [REQ-010-icon-workbench/ticket.md](./REQ-010-icon-workbench/ticket.md) — Build the Icon Workbench: the desktop mirror, slot popover, import, staging drawer | `done` | links: worktree .worktrees/REQ-010/, branch ticket/REQ-010-icon-workbench
 - [REQ-011-live-corpus-save/ticket.md](./REQ-011-live-corpus-save/ticket.md) — Close the workbench save gap: manifest-row verbs and the live corpus | `done` | links: worktree .worktrees/REQ-011/, branch ticket/REQ-011-live-corpus-save
 - [REQ-012-surface-style-flip/ticket.md](./REQ-012-surface-style-flip/ticket.md) — Stage surface style flips through itr v0.5.0 set-surface-style | `done` | links: worktree .worktrees/REQ-012/, branch ticket/REQ-012-surface-style-flip
+- [REQ-013-workbench-regression-placeholder-add/ticket.md](./REQ-013-workbench-regression-placeholder-add/ticket.md) — Fix the empty workbench corpus, panel/chevron chrome, open latency and add placeholder insertion | `proposed` | links: worktree .worktrees/REQ-013/, branch ticket/REQ-013-workbench-regression-placeholder-add
 
 ## Bugs
 
