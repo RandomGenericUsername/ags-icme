@@ -161,7 +161,7 @@
       "class": "settings-surface",
       "width": 312,
       "trigger": {
-        "nodeId": "settings",
+        "nodeId": "bar-settings",
         "openStateKey": "settingsOpen"
       },
       "sections": [
@@ -399,7 +399,7 @@
       "keyboard": true,
       "scroll": true,
       "trigger": {
-        "nodeId": "network",
+        "nodeId": "bar-network",
         "openStateKey": "wifiOpen"
       },
       "header": {
@@ -506,7 +506,7 @@
       "width": 352,
       "scroll": true,
       "trigger": {
-        "nodeId": "bluetooth",
+        "nodeId": "bar-bluetooth",
         "openStateKey": "bluetoothOpen"
       },
       "header": {
@@ -593,7 +593,7 @@
       "role": "popover",
       "width": 312,
       "trigger": {
-        "nodeId": "battery",
+        "nodeId": "bar-battery",
         "openStateKey": "batteryOpen"
       },
       "visibleWhen": {
@@ -703,7 +703,7 @@
       "width": 352,
       "scroll": true,
       "trigger": {
-        "nodeId": "audio-output",
+        "nodeId": "bar-audio",
         "openStateKey": "audioOpen"
       },
       "sections": [
@@ -808,7 +808,7 @@
       "class": "audio-tray",
       "width": 300,
       "trigger": {
-        "nodeId": "media-strip",
+        "nodeId": "bar-media",
         "openStateKey": "trayOpen"
       },
       "sections": [

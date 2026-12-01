@@ -363,7 +363,7 @@ check("a normal icon is well-formed", isWellFormedSvg(SVG), true);
   let inventory;
   let threw = null;
   try {
-    inventory = buildInventory(emitted, { resolve: () => "" });
+    inventory = buildInventory({ descriptor: emitted, declarations: [], corpus: {}, resolve: () => "" });
   } catch (error) {
     threw = error;
   }

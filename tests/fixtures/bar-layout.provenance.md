@@ -66,13 +66,18 @@ plus the `batteryPresent`/`powerVariantCount` conditions). The workbench starts
 with its OWN empty open stack; the snapshot describes the live desktop, not the
 mirror.
 
-Every `panels[].trigger.nodeId` is the bar's layout-table id (`settings`,
-`network`, `bluetooth`, `battery`, `audio-output`, `media-strip`) or an id inside
+Every `panels[].trigger.nodeId` is the bar's layout-table id or an id inside
 another panel (`panel-wifi`, `panel-bluetooth`, `panel-audio-gear`,
-`panel-wifi-popup-gear`). The bar's `bar[]` entries identify rows by their stable
-`slot` (`bar-network`), so the adapter's `BAR_TRIGGER_SLOT_ALIASES` bridges the
-six bar-level ids; `lib/workbench/inventory.ts` reports any trigger that resolves
-to no rendered control.
+`panel-wifi-popup-gear`). Since `ags-bar` v0.7.0 the six bar-level trigger ids
+are identical to the emitted `bar[].slot` ids (`bar-settings`, `bar-network`,
+`bar-bluetooth`, `bar-battery`, `bar-audio`, `bar-media`); this fixture carries
+those v0.7.0 ids (Evidence: `ags-bar` v0.7.0 `bar/layout-table.ts` PANEL_TABLE
+`trigger.nodeId`). There is no alias table; `lib/workbench/inventory.ts` resolves
+a trigger directly and reports any trigger that resolves to no rendered control.
+
+The fixture's panel shape/state is still the recorded v0.6.43 emitter output;
+only the six bar-level trigger ids were normalized to the v0.7.0 identity so the
+fixture matches the descriptor the current bar emits.
 
 The missing corpus templates the fixture's canvas exercises were copied from
 `dotfiles-assets` v1.2.0 (`git show v1.2.0:icons/templates/...`), the same tag

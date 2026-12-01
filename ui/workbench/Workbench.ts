@@ -12,6 +12,7 @@ import Gio from "gi://Gio?version=2.0";
 import GLib from "gi://GLib?version=2.0";
 import Pango from "gi://Pango?version=1.0";
 import { createEffect, type Accessor } from "ags";
+import type { IconConsumerDeclaration } from "ags-platform/ports/icon-consumers";
 import type { RoleMap } from "../../lib/palette.ts";
 import { isSpinePath, mtimeOf, resolveTargets, type EditorInputs } from "../../lib/inputs.ts";
 import type { MappingShow } from "../../lib/itr.ts";
@@ -25,6 +26,12 @@ import {
   slotsFromBarLayout,
   type BarLayoutDescriptor,
 } from "../../lib/workbench/descriptor.ts";
+import {
+  collectConsumerDeclarations,
+  consumerIdForGroup,
+  wiringHint,
+  type ConsumerDocument,
+} from "../../lib/workbench/consumers.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import { Inventory } from "./Inventory.ts";
 import { Manager } from "./Manager.ts";
@@ -58,6 +65,66 @@ function manifestText(path: string): string | null {
 /** The bar's artifact path: `$XDG_STATE_HOME/ags/bar-layout.json` (REQ-014). */
 function layoutDescriptorPath(): string {
   return barLayoutPath(GLib.get_user_state_dir());
+}
+
+/** The provisioned declaration directory: `<spine>/icon-consumers` (REQ-018). */
+function iconConsumersDir(): string {
+  return `${GLib.get_user_data_dir().replace(/\/+$/, "")}/dotfiles/icon-consumers`;
+}
+
+export const MISSING_CONSUMERS_NOTICE =
+  "icon consumer declarations not found - provision the icon-consumers links " +
+  "(showing the live bar and Unassigned groups)";
+
+interface WorkbenchConsumers {
+  declarations: IconConsumerDeclaration[];
+  notices: string[];
+}
+
+/**
+ * Read every declaration file under `<spine>/icon-consumers`. A missing
+ * directory is a notice, not a failure: the tree still shows the bar's live
+ * descriptor and the Unassigned corpus groups. Malformed files and duplicate
+ * ids are named by `collectConsumerDeclarations` and skipped there.
+ */
+function readWorkbenchConsumers(): WorkbenchConsumers {
+  const dir = iconConsumersDir();
+  if (!GLib.file_test(dir, GLib.FileTest.IS_DIR)) {
+    return { declarations: [], notices: [MISSING_CONSUMERS_NOTICE] };
+  }
+  const entries: ConsumerDocument[] = [];
+  let enumerator: Gio.FileEnumerator | null = null;
+  try {
+    enumerator = Gio.File.new_for_path(dir).enumerate_children(
+      "standard::name,standard::type",
+      Gio.FileQueryInfoFlags.NONE,
+      null,
+    );
+    for (;;) {
+      const info = enumerator.next_file(null);
+      if (info === null) break;
+      if (info.get_file_type() === Gio.FileType.DIRECTORY) continue;
+      const name = info.get_name();
+      if (!/\.ya?ml$/i.test(name)) continue;
+      const child = enumerator.get_child(info);
+      const path = child.get_path();
+      if (path === null) continue;
+      const [ok, bytes] = GLib.file_get_contents(path);
+      entries.push({ file: name, text: ok ? new TextDecoder().decode(bytes) : "" });
+    }
+  } catch (error) {
+    return {
+      declarations: [],
+      notices: [`icon consumer declarations unreadable: ${String(error)}`],
+    };
+  } finally {
+    try {
+      enumerator?.close(null);
+    } catch {
+      // Closing a finished enumerator is best effort.
+    }
+  }
+  return collectConsumerDeclarations(entries);
 }
 
 /**
@@ -126,6 +193,7 @@ function readWorkbenchDescriptor(): WorkbenchDescriptor {
 
 export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   let source = readWorkbenchDescriptor();
+  let consumers = readWorkbenchConsumers();
   const engine = new Workbench({
     palette: props.palette(),
     onBusy: props.onBusy,
@@ -136,6 +204,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   let corpusError: string | null = null;
   let corpusTarget: string | null = null;
   let selectedSlot: string | null = null;
+  let wiringSelection: { group: string; surface: "wallpaper" | "dark-glass" | "solid" } | null = null;
 
   if (source.notice !== null) {
     // The notice is the tree's content; nothing pretends to be a consumer.
@@ -147,21 +216,28 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     onChanged: () => refreshAll(),
     onToast: (message) => showToast(message),
     pickSvgFiles,
+    consumerOf: (group) => consumerIdForGroup(consumers.declarations, group),
   });
+
+  const inventoryNotices = (): string[] =>
+    source.notice === null ? [...consumers.notices] : [...consumers.notices, source.notice];
 
   const inventory = Inventory({
     engine,
     descriptor: source.emitted,
-    notice: source.notice,
+    declarations: consumers.declarations,
+    notices: inventoryNotices(),
     onSelect: (slotId) => selectSlot(slotId),
+    onSelectGroup: (group, surface) => selectUnassigned(group, surface),
     onToast: (message) => showToast(message),
   });
 
-  /** Re-read `bar-layout.json` and repoint the tree without losing staging. */
+  /** Re-read `bar-layout.json` and the declarations without losing staging. */
   function applyDescriptor(): void {
     source = readWorkbenchDescriptor();
+    consumers = readWorkbenchConsumers();
     engine.setLayout(source.layout);
-    inventory.setDescriptor(source.emitted, source.notice);
+    inventory.setModel(source.emitted, consumers.declarations, inventoryNotices());
     if (source.notice !== null) {
       console.warn(`ags-icme: ${source.notice} (${layoutDescriptorPath()})`);
     }
@@ -201,19 +277,42 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
 
   function selectSlot(slotId: string): void {
     if (engine.slot(slotId) === undefined) return;
+    wiringSelection = null;
     selectedSlot = slotId;
     inventory.setSelected(slotId);
     manager.show(slotId);
   }
 
+  /** Open the read-only wiring hint for an Unassigned corpus group. */
+  function selectUnassigned(group: string, surface: "wallpaper" | "dark-glass" | "solid"): void {
+    selectedSlot = null;
+    wiringSelection = { group, surface };
+    inventory.setSelected(null);
+    const variants = engine.groups[group] ? Object.keys(engine.groups[group].variants) : [];
+    manager.showWiring(wiringHint(group, surface, variants));
+  }
+
   function clearSelection(): void {
     selectedSlot = null;
+    wiringSelection = null;
     inventory.setSelected(null);
     manager.clear();
   }
 
   /** Keep a valid selection after a rebuild; pick the first icon initially. */
   function ensureSelection(): void {
+    if (wiringSelection !== null) {
+      if (engine.groups[wiringSelection.group] === undefined) {
+        wiringSelection = null;
+      } else {
+        const variants = Object.keys(engine.groups[wiringSelection.group].variants);
+        inventory.setSelected(null);
+        manager.showWiring(
+          wiringHint(wiringSelection.group, wiringSelection.surface, variants),
+        );
+        return;
+      }
+    }
     if (selectedSlot !== null && engine.slot(selectedSlot) !== undefined) {
       inventory.setSelected(selectedSlot);
       return;
@@ -363,6 +462,10 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       corpusError = `corpus failed to load: ${String(error)}`;
       showToast(corpusError);
     }
+    // The declarations are read with the corpus so a group that appears or
+    // disappears changes the Unassigned/error rows in the same refresh.
+    consumers = readWorkbenchConsumers();
+    inventory.setModel(source.emitted, consumers.declarations, inventoryNotices());
     notice.set_label(corpusError ?? props.notice() ?? "");
     notice.set_visible(corpusError !== null || props.notice() !== null);
     refreshAll();

@@ -2,7 +2,7 @@
 id: REQ-018
 title: "Build the icon tree from consumer declarations and drop the bar-trigger alias seam"
 kind: requirement
-status: in-progress
+status: done
 lane: direct
 links:
   openspec: none
@@ -39,22 +39,23 @@ descriptor. The platform v1.8.1 consumer contract is the ownership source:
 
 ## Acceptance
 
-- [ ] `AGS_PLATFORM_VERSION` and the CI checkout ref pin `v1.8.1`.
-- [ ] `lib/workbench/consumers.ts` reads single/list declarations, names a
+- [x] `AGS_PLATFORM_VERSION` and the CI checkout ref pin `v1.8.1`.
+- [x] `lib/workbench/consumers.ts` reads single/list declarations, names a
   malformed file and skips it, refuses a duplicate id with a notice, and
   tolerates an absent directory.
-- [ ] `buildInventory` returns a consumers root: sorted consumers, categories in
+- [x] `buildInventory` returns a consumers root: sorted consumers, categories in
   declaration order, corpus-resolved group rows, the live bar subtree with
   identity trigger nesting, declared-but-not-modeled rows, and `Unassigned`.
-- [ ] A declaration naming a missing group renders an error node without hiding
+- [x] A declaration naming a missing group renders an error node without hiding
   the consumer.
-- [ ] The wiring hint names the exact declaration entry and call-site pattern;
+- [x] The wiring hint names the exact declaration entry and call-site pattern;
   the manager shows it for a group with no consumer and for Unassigned rows.
-- [ ] `BAR_TRIGGER_SLOT_ALIASES` is gone; fixtures prove the six bar triggers
+- [x] `BAR_TRIGGER_SLOT_ALIASES` is gone; fixtures prove the six bar triggers
   nest natively and an unmatched trigger is `unsupported`.
-- [ ] Fixtures cover bar generated shape, notifications, clipboard solid
+- [x] Fixtures cover bar generated shape, notifications, clipboard solid
   override, wlogout, absent dir, malformed file and missing group; the tree test
   has every consumer and unassigned corpus group exactly once.
-- [ ] `make test` (14+ fixture cases), `make conformance`, `make drift`,
-  `make typecheck`, `make bundle` and `make ci` are green.
-- [ ] Tag `v0.16.0`; composition pin value is `icme: v0.16.0`.
+- [x] `make test` (16 fixture cases + the `consumers` suite),
+  `make conformance`, `make drift`, `make typecheck`, `make bundle` and
+  `make ci` are green.
+- [x] Tag `v0.16.0`; composition pin value is `icme: v0.16.0`.

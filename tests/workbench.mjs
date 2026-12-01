@@ -190,7 +190,7 @@ check(
   check(
     "a trigger-named bar control is marked by the trigger id",
     SLOTS_PANELS.find((slot) => slot.id === "bar-network")?.marker,
-    "network",
+    "bar-network",
   );
   check(
     "the legacy panel rows take the bar's connectivity ids once the inventory exists",
@@ -205,7 +205,12 @@ check(
 
   // The inventory (REQ-016) is the consumer tree: every panel nests under the
   // control its trigger names; the tray's media strip is honestly unsupported.
-  const tree = buildInventory(BAR_LAYOUT_PANELS, { resolve: () => "" });
+  const tree = buildInventory({
+    descriptor: BAR_LAYOUT_PANELS,
+    declarations: [],
+    corpus: CORPUS,
+    resolve: () => "",
+  });
   const panelsInTree = [];
   walkInventory(tree, (node) => {
     if (node.kind === "panel") panelsInTree.push(node);

@@ -608,13 +608,42 @@ window#icon-color-mapping-editor-window {
 .wb-inv-sel .wb-inv-name { color: @primary; }
 .wb-inv-unsupported .wb-inv-name { color: @tertiary; }
 .wb-inv-unsupported .wb-inv-where { color: @tertiary; }
+.wb-inv-root .wb-inv-name,
+.wb-inv-category .wb-inv-name { color: @on_surface; font-weight: 600; }
+.wb-inv-group .wb-inv-name { color: @on_surface; font-weight: 500; }
+.wb-inv-variant .wb-inv-name { color: @on_surface_variant; font-size: 11px; }
+.wb-inv-unassigned .wb-inv-name { color: @tertiary; font-weight: 700; }
 .wb-inv-expander { border: none; }
 .wb-inv-kids { margin-left: 8px; }
+.wb-inv-notice {
+  color: @tertiary;
+  font-size: 10px;
+  padding: 2px 4px;
+}
 .wb-inv-missing {
   color: @error;
   font-size: 13px;
   font-weight: 600;
   padding: 18px 12px;
+}
+.wb-wire {
+  background-color: alpha(@surface_container, 0.34);
+  border: 1px solid alpha(@tertiary, 0.35);
+  border-radius: 10px;
+  padding: 11px 12px;
+  margin-bottom: 10px;
+}
+.wb-wire-title { color: @tertiary; font-size: 13px; font-weight: 700; }
+.wb-wire-step { color: @on_surface; font-size: 11px; margin-top: 4px; }
+.wb-wire-meta { color: @on_surface_variant; font-size: 10px; margin-top: 8px; }
+.wb-wire-code {
+  color: @on_surface;
+  font-family: monospace;
+  font-size: 10px;
+  background-color: alpha(#000000, 0.32);
+  border-radius: 7px;
+  padding: 7px 8px;
+  margin-top: 3px;
 }
 .wb-staged { outline: 2px solid @tertiary; outline-offset: -2px; }
 

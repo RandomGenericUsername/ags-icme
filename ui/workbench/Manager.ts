@@ -11,6 +11,7 @@ import { Gtk } from "ags/gtk4";
 import type { ManagerModel, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
 import { PIN_ROLES } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
+import { wiringHint, type WiringHint } from "../../lib/workbench/consumers.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 export interface ManagerProps {
@@ -20,12 +21,16 @@ export interface ManagerProps {
   pickSvgFiles(): Promise<string[]>;
   /** Clear the selection (the manager's close glyph). */
   onClear?(): void;
+  /** The consumer that declares a group, or null when it is unassigned. */
+  consumerOf?(group: string): string | null;
 }
 
 export interface ManagerView {
   widget: Gtk.Widget;
   /** Select a slot and render its group-scoped manager. */
   show(slotId: string): void;
+  /** Show the read-only wiring hint for a group with no consumer. */
+  showWiring(hint: WiringHint): void;
   rerender(): void;
   /** Show the "pick an icon" notice. */
   clear(): void;
@@ -42,6 +47,17 @@ function section(text: string): Gtk.Label {
 
 function note(text: string): Gtk.Label {
   return label(text, "wb-note", true);
+}
+
+/** A copyable monospace snippet in the read-only wiring panel. */
+function code(text: string): Gtk.Label {
+  return new Gtk.Label({
+    label: text,
+    xalign: 0,
+    wrap: true,
+    selectable: true,
+    css_classes: ["wb-wire-code"],
+  });
 }
 
 function flatButton(text: string, css: string[], onClick: () => void): Gtk.Button {
@@ -85,6 +101,7 @@ export function Manager(props: ManagerProps): ManagerView {
   });
   host.append(scroll);
   let selectedSlot: string | null = null;
+  let wiring: WiringHint | null = null;
 
   function showEmpty(): void {
     scroll.set_child(
@@ -101,6 +118,10 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   function rerender(): void {
+    if (wiring !== null) {
+      scroll.set_child(wiringWidget(wiring));
+      return;
+    }
     if (selectedSlot === null) {
       showEmpty();
       return;
@@ -110,14 +131,58 @@ export function Manager(props: ManagerProps): ManagerView {
 
   function show(slotId: string): void {
     if (props.engine.slot(slotId) === undefined) return;
+    wiring = null;
     selectedSlot = slotId;
     props.engine.open(slotId);
     rerender();
   }
 
+  function showWiring(hint: WiringHint): void {
+    selectedSlot = null;
+    wiring = hint;
+    rerender();
+  }
+
   function clear(): void {
     selectedSlot = null;
+    wiring = null;
     showEmpty();
+  }
+
+  function hintFor(group: string, surface: Surface): WiringHint {
+    const names = props.engine.groups[group]
+      ? Object.keys(props.engine.groups[group].variants)
+      : [];
+    return wiringHint(group, surface, names);
+  }
+
+  /** The read-only "wire a consumer" block (Unassigned groups and undeclared slots). */
+  function wiringWidget(hint: WiringHint): Gtk.Widget {
+    const card = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-wire"] });
+    card.append(label(`Wire a consumer - ${hint.group}`, "wb-wire-title"));
+    card.append(
+      note(
+        `group "${hint.group}" is not declared by any consumer. The snippets are ` +
+          `informational: this bench never writes into an app repo - a save touches only the corpus.`,
+      ),
+    );
+    card.append(section("Next steps"));
+    for (const step of hint.steps) card.append(label(step, "wb-wire-step", true));
+    card.append(section("Declaration entry"));
+    card.append(
+      label(
+        `${hint.consumerId} icon-consumers.yaml (surface ${hint.surface}, context ${hint.context})`,
+        "wb-wire-meta",
+        true,
+      ),
+    );
+    card.append(code(hint.declaration));
+    card.append(section("Call site"));
+    card.append(label("state-key form", "wb-wire-meta", true));
+    card.append(code(hint.stateCall));
+    card.append(label("variant form", "wb-wire-meta", true));
+    card.append(code(hint.variantCall));
+    return card;
   }
 
   function build(model: ManagerModel): Gtk.Widget {
@@ -154,6 +219,11 @@ export function Manager(props: ManagerProps): ManagerView {
     const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 0, css_classes: ["wb-manager-body"] });
     body.set_hexpand(true);
     root.append(body);
+
+    const activeGroup = groupOf(model);
+    if (props.consumerOf !== undefined && props.consumerOf(activeGroup) === null) {
+      body.append(wiringWidget(hintFor(activeGroup, model.surface)));
+    }
 
     if (model.surfaceNote) body.append(note(model.surfaceNote));
     if (model.styleAxis) {
@@ -612,6 +682,7 @@ export function Manager(props: ManagerProps): ManagerView {
   return {
     widget: host,
     show,
+    showWiring,
     rerender,
     clear,
     selected: () => selectedSlot,

@@ -123,22 +123,31 @@ inventory, one manager pane, one footer. REQ-016 replaced the WYSIWYG desktop
 mirror with an inventory/hierarchy - re-drawing the desktop was more effort
 than the tool is worth.
 
-- **Inventory** - the left pane is a tree of CONSUMERS -> their icons ->
-  nested panels -> their icons. `ags-bar` v0.6.44 emits
-  `$XDG_STATE_HOME/ags/bar-layout.json` (the bar order, the full `panels`
-  inventory and the `state` snapshot); `lib/workbench/inventory.ts` builds the
-  tree from that artifact and the warm corpus. **Bar** is the first consumer;
-  every panel nests under the control its `trigger.nodeId` names (the
-  Bluetooth bar icon -> Bluetooth popup -> that popup's icons; the settings
-  gear -> Settings -> its tiles/pages -> their icons; a popup gear -> its
-  popover). Panel/section rows expand and show how many icons they nest; icon
-  rows show the resolved art, the group name, where it lives (bar / panel) and
-  the group's deployed count. The media/tray/recording bar widgets the
-  descriptor cannot place are listed as `not modeled` with their reason, and
-  the tray panel is nested under the media strip it really opens from. A
-  missing/unreadable descriptor shows "bar layout descriptor not found - start
-  the bar" - never a fake consumer. Only groups the descriptor deploys appear;
-  a corpus category with no call site is never listed.
+- **Inventory** - the left pane is a tree of CONSUMERS -> declaration
+  categories -> resolved corpus groups -> live icon slots -> nested panels ->
+  their icons, plus an `Unassigned` root. Provisioning writes one
+  `<spine>/icon-consumers/<consumer>.yaml` per consumer; `lib/workbench/
+  consumers.ts` parses single declarations and list documents through the
+  platform's `readIconConsumerDeclaration`/`readIconConsumerList`, names a
+  malformed file or duplicate id in a notice, and skips it. `lib/workbench/
+  inventory.ts` builds the tree from those declarations and the warm corpus,
+  then refines the bar subtree with `ags-bar` v0.7.0's
+  `$XDG_STATE_HOME/ags/bar-layout.json`: every panel nests directly under the
+  emitted slot id its `trigger.nodeId` names (the trigger ids are the slot ids
+  now; there is no alias table), and each live row shows its current
+  state/selected art. A declared group the descriptor does not model (the
+  media/tray/app-icons/power-mode/brightness rows) stays visible as a
+  `declared by bar, not modeled by the live descriptor` row with its corpus
+  variants. A declaration that names a group the corpus lacks is a named error
+  node; the consumer is never hidden. A missing/unreadable descriptor still
+  leaves the declared consumers, the missing notice and `Unassigned`.
+- **Unassigned + wiring** - every corpus group no declaration and no descriptor
+  slot references is listed once under `Unassigned`, with the count visible.
+  Selecting one (or opening a live slot whose group has no consumer) shows the
+  read-only "Wire a consumer" panel: the exact declaration YAML entry and the
+  `iconByStateKey`/`iconByVariant` call-site pattern. The snippet is copyable
+  information; the bench never writes into an app repo and saves only the
+  corpus.
 - **Slots** - every icon call site is `(group, surface, state-key)`, derived
   from the bar's emitted descriptor (`slotsFromBarLayout`); there is no
   per-slot registry and no declared demo layout.
@@ -228,15 +237,17 @@ cache) and `engine.ts` (staging, manager models, the typed save plan).
 `lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
 view plus the GJS write executor and the XDG disk cache.
 
-The executable acceptance contract is the fourteen-fixture suite adapted from
+The executable acceptance contract is the sixteen-fixture suite adapted from
 the validated mockup:
 
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity, corpus,
                                     # placeholder, inventory, inventory-manager,
-                                    # inventory-panels, inventory-honest - 14/14
+                                    # inventory-panels, inventory-honest,
+                                    # consumers, triggers - 16/16
 node tests/workbench.mjs            # engine + corpus-reader unit suite
+node tests/consumers.mjs            # declaration loader/lint/wiring-hint suite
 ```
 
 Both run inside `make test`. The suite runs against byte snapshots of the
@@ -247,14 +258,23 @@ files for the exercised groups), so it is hermetic and still the real corpus;
 live checkout and asserts it agrees with the v1.2.0 snapshot. The `corpus`
 fixture is the regression: `network` must survive the v1.2.0 reader and a
 missing art table, and the slot must paint once the show lands. The `inventory`
-fixture builds `tests/fixtures/bar-layout-panels.json` (the real v0.6.44
-output): Bar first, every panel once under the control its trigger names (the
-Bluetooth bar icon -> Bluetooth popup -> its icons, Settings -> Wi-Fi page),
-counts per consumer/panel/group, and only descriptor-deployed groups.
-`inventory-manager` proves a tree icon opens the same group-scoped manager,
-`inventory-panels` pins expander order/counts, and `inventory-honest` pins the
-unsupported media/tray/recording rows, the unresolved-trigger reason, the
-missing/invalid notice and the v1 legacy panel. The fixture file's header
+fixture builds `tests/fixtures/bar-layout-panels.json` (the recorded
+v0.6.43 panel shape with the v0.7.0 identity trigger ids): Bar first, every
+panel once under the control its trigger names (the Bluetooth bar icon ->
+Bluetooth popup -> its icons, Settings -> Wi-Fi page), counts per
+consumer/panel/group, and only descriptor-deployed groups. `inventory-manager`
+proves a tree icon opens the same group-scoped manager, `inventory-panels` pins
+expander order/counts, and `inventory-honest` pins the unsupported
+media/tray/recording rows, the unresolved-trigger reason, the missing/invalid
+notice and the v1 legacy panel. The `consumers` fixture uses
+`tests/fixtures/icon-consumers/` (bar generated shape, notifications, capture,
+clipboard solid override, wallpaper-selector, wlogout): six consumers once,
+declaration-ordered categories, 17 resolved bar groups, the declared-but-not-
+modeled rows, two Unassigned groups (email-client, wallpaper-selector), and a
+missing-group error node. `triggers` proves the six bar triggers nest natively
+and an unmatched trigger is an honest unsupported node.
+`tests/consumers.mjs` pins the loader's absent-directory, malformed-file,
+duplicate-id and list-document edges plus the wiring-hint content. The fixture file's header
 records the two honest adaptations: the mockup was a browser page (so `syntax`
 is module-load + ASCII-chrome audit and compile is `make typecheck`/`make
 bundle`), and GTK widget pixels are not measurable from node (so `paint` pins
@@ -312,17 +332,19 @@ substitution change lands in both repos plus the fixture.
 
 ## Local development
 
-The program tuple is `ags-platform` `v1.6.0` (Generations v3 Appearance
+The program tuple is `ags-platform` `v1.8.1` (Generations v3 Appearance
 consumer with the required `surface.window` role, the desktop descriptor types
-with the full panel inventory, and the media-controls/settings icon-registry
-release) / `contracts`
+with the full panel inventory, the media-controls/settings icon-registry
+release, and the consumer icon-usage contract:
+`readIconConsumerDeclaration`, `readIconConsumerList`, `lintIconConsumers`,
+`iconConsumerCategorySurface`) / `contracts`
 `v0.14.0` (generation + appearance token vocabulary plus the host-defaults,
 format-aware-consumer and window-role vocabulary) / `dotfiles-assets`. Those
 tags are local-only in this run; the local gates use a gitignored symlink under
 `.dev/`.
 
 ```sh
-ln -s ../../../ags-platform .dev/ags-platform/v1.6.0   # or use AGS_PLATFORM_DEV
+ln -s ../../../ags-platform .dev/ags-platform/v1.8.1   # or use AGS_PLATFORM_DEV
 make test          # pure unit tests (Node only)
 make conformance   # manifest + handler + template gate
 make drift         # shared event client <-> contracts drift gate
@@ -360,7 +382,8 @@ lib/substitute.ts           family-typed {{PLACEHOLDER}} substitution (pure)
 lib/targets.ts              pure installed/repo target paths (node-tested)
 lib/workbench/layout.ts     slot address/types + icon sizes
 lib/workbench/descriptor.ts bar-layout.json reader + slot derivation
-lib/workbench/inventory.ts  consumer -> icon -> panel tree + counts
+lib/workbench/consumers.ts  declaration reader/lint + wiring hint (pure)
+lib/workbench/inventory.ts  consumers -> categories -> groups -> live tree
 lib/workbench/manifest-read.ts  icons.yaml row reader (surface/styles/states)
 lib/workbench/corpus.ts     corpus model: rows + art -> resolved groups
 lib/workbench/manifest-verbs.ts pure `itr manifest ...` argv builders

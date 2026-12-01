@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.16.0 - 2026-12-01
+
+- **The inventory is rooted in the consumer declarations (REQ-018).** Every
+  `<spine>/icon-consumers/*.yaml` is read on mount and whenever the corpus/
+  layout refreshes. Single declarations and `{version: 1, consumers: [...]}`
+  list documents are parsed through the platform v1.8.1
+  `readIconConsumerDeclaration`/`readIconConsumerList`. A malformed file and a
+  duplicate consumer id are named notices and skipped; an absent directory
+  leaves the live bar and `Unassigned` visible. A declaration that names a group
+  the corpus lacks renders a named error node without hiding the consumer.
+- **Consumer -> category -> group -> live slot -> panel.** The tree is
+  `Icon consumers` (consumers sorted by id) -> the declaration categories in
+  order -> the declared groups resolved against the corpus (surface, styles,
+  variant count) -> the bar's live descriptor slots -> the panels they open.
+  Each group row shows the corpus rows or the live call sites; an icon row keeps
+  the `(group, surface, state-key)` address and opens the same manager.
+- **Live bar refinement without the alias seam.** The bar subtree nests its
+  panels under the emitted slot ids directly; `ags-bar` v0.7.0 made
+  `trigger.nodeId` equal the slot id, so `BAR_TRIGGER_SLOT_ALIASES` is deleted.
+  A trigger with no matching slot stays an honest `unsupported` node. Declared
+  groups the descriptor does not model (media/tray/app-icons/power-mode/
+  brightness) keep their corpus rows and are labeled
+  `declared by bar, not modeled by the live descriptor`.
+- **Unassigned + wiring hints.** A corpus group no declaration or descriptor
+  slot references is listed once under `Unassigned`, count visible. Selecting
+  one (or opening a live slot whose group has no consumer) shows the read-only
+  `Wire a consumer` panel: the exact declaration YAML entry and the
+  `iconByStateKey`/`iconByVariant` call-site pattern. The hint is informational;
+  no app repo is written and the save path still writes only the corpus.
+- **Platform pin.** `AGS_PLATFORM_VERSION` and the CI checkout ref move to
+  `v1.8.1` (consumer declaration + category-surface override contract).
+  `contracts` stays `v0.14.0`.
+- **Tests:** new `tests/consumers.mjs` covers single/list documents, the absent
+  directory, a malformed file, a duplicate id, a missing corpus group, the
+  platform lint and the wiring hint. `tests/workbench-fixtures.mjs` grows
+  `consumers` and `triggers` fixtures (16/16). The declaration fixtures live in
+  `tests/fixtures/icon-consumers*/`.
+
 ## v0.15.0 - 2026-12-01
 
 - **The save path is now preflighted, ordered and atomic (REQ-017).** The whole

@@ -1,0 +1,12 @@
+version: 1
+id: duplicate
+surfaces:
+  - solid
+groups:
+  - ui
+categories:
+  - label: First window
+    context: window
+    surface: solid
+    groups:
+      - ui
