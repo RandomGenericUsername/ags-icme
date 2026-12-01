@@ -118,33 +118,27 @@ process.
 
 ## The Icon Workbench screen
 
-The window body is the workbench (REQ-149, `dotfiles-v3` slice 4b): one screen,
-two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
+The window body is the workbench (REQ-149, `dotfiles-v3` slice 4b): one icon
+inventory, one manager pane, one footer. REQ-016 replaced the WYSIWYG desktop
+mirror with an inventory/hierarchy - re-drawing the desktop was more effort
+than the tool is worth.
 
-- **Canvas** - the REAL bar and its panels, not a demo table. `ags-bar`
-  v0.6.43 emits `$XDG_STATE_HOME/ags/bar-layout.json` (order, live
-  conditionals, the legacy settings rows, the full `panels` inventory and the
-  `state` snapshot); `lib/workbench/descriptor.ts` adapts it to the platform
-  `DesktopBarDescriptor`, and the canvas mounts the ONE shared kernel renderer
-  (`renderDesktopBar` + `renderDesktopPanels` + `DesktopNodeView` from
-  `ags-platform/kit/desktop`). The 48/28/340/44/20/10 metrics, widget classes
-  and panel chrome are the kit's, not a workbench copy. Ink is the surface
-  contract's result (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`).
-  Every panel is rendered inert; the descriptor's `trigger.nodeId`/`parent`/
-  `role` fields open it (bar control -> panel, settings tile -> page, popup
-  gear -> popover), and `lib/workbench/panels.ts` owns the open stack, the
-  page/popover visibility rule and the click-away/Esc close. The v1 artifact
-  without `panels` keeps the panel-opener/connectivity-panel path. Every icon
-  slot (bar or panel) gets a slot controller by node id, so it opens its
-  category manager; a primary click that opens a panel leaves the manager on
-  the secondary click. A missing/unreadable descriptor shows "bar layout
-  descriptor not found - start the bar" - never a fake layout. Zoom is
-  explicit: fit / 1:1 / 2x inspection, rendered as a metric-scaled descriptor.
-  The canvas mounts only after the window has a real allocation and scales
-  the scene to FIT it (never at 1:1 before the map): a pre-map full-scene
-  request used to grow the layer-shell window to 1920x1125 and push the
-  footer off-screen (BUG-004, v0.12.1). The mount runs inside a gnim root, so
-  the kit's per-node effects are disposed on every remount.
+- **Inventory** - the left pane is a tree of CONSUMERS -> their icons ->
+  nested panels -> their icons. `ags-bar` v0.6.44 emits
+  `$XDG_STATE_HOME/ags/bar-layout.json` (the bar order, the full `panels`
+  inventory and the `state` snapshot); `lib/workbench/inventory.ts` builds the
+  tree from that artifact and the warm corpus. **Bar** is the first consumer;
+  every panel nests under the control its `trigger.nodeId` names (the
+  Bluetooth bar icon -> Bluetooth popup -> that popup's icons; the settings
+  gear -> Settings -> its tiles/pages -> their icons; a popup gear -> its
+  popover). Panel/section rows expand and show how many icons they nest; icon
+  rows show the resolved art, the group name, where it lives (bar / panel) and
+  the group's deployed count. The media/tray/recording bar widgets the
+  descriptor cannot place are listed as `not modeled` with their reason, and
+  the tray panel is nested under the media strip it really opens from. A
+  missing/unreadable descriptor shows "bar layout descriptor not found - start
+  the bar" - never a fake consumer. Only groups the descriptor deploys appear;
+  a corpus category with no call site is never listed.
 - **Slots** - every icon call site is `(group, surface, state-key)`, derived
   from the bar's emitted descriptor (`slotsFromBarLayout`); there is no
   per-slot registry and no declared demo layout.
@@ -161,8 +155,8 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   `itr mapping show`. A style resolves per surface (`surface_styles`, else the
   first declared style), and a call site whose group is missing - or whose
   surface the group does not serve - says so instead of painting a blank.
-- **Slot popover** (300px anchored) - title, ink line (swatch + sentence, role
-  name secondary), group-scoped variant tiles (inspection only: the live
+- **Manager pane** (the selected icon, 300px content) - title, ink line
+  (swatch + sentence, role name secondary), group-scoped variant tiles (inspection only: the live
   state's variant is ringed and a tile click never re-points a state; the grid
   is filtered to the SELECTED style's state rows, so the style axis selects the
   set and never mixes `default`/`bold`/`rounded`), the fixed read-only state
@@ -207,54 +201,52 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
   file byte-identical, keeps staging intact and its guard text (for example
   the mapped-variant delete refusal) reaches the drawer verbatim.
 
-`lib/workbench/` is pure (node-testable): `layout.ts` (geometry + the slot
-types), `descriptor.ts` (the emitted artifact -> platform descriptor + slots),
-`panels.ts` (the panel inventory index + open/close stack),
-`manifest-read.ts` (the schema_major 2 row reader: surface, serves,
+`lib/workbench/` is pure (node-testable): `layout.ts` (the slot address/types),
+`descriptor.ts` (the emitted artifact reader + slot derivation),
+`inventory.ts` (the consumer -> icon -> panel tree, counts and honest
+unsupported reasons), `manifest-read.ts` (the schema_major 2 row reader: surface, serves,
 styles, surface_styles, state table, per-row state/style), `corpus.ts` (the
 corpus model built from those rows plus the CLI's art table),
 `manifest-verbs.ts` (pure argv builders for `itr manifest ...`), `art.ts`
 (surface contract, token-role fallbacks, the dashed empty placeholder),
 `serialize.ts` (import normalisation/parsing), `import.ts` (the token/ladder
 proposal), `show-cache.ts` (the mtime-keyed show cache key + in-memory TTL
-cache) and `engine.ts` (staging, popover models, the typed save plan).
+cache) and `engine.ts` (staging, manager models, the typed save plan).
 `lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
 view plus the GJS write executor and the XDG disk cache.
 
-The executable acceptance contract is the fifteen-fixture suite adapted from
+The executable acceptance contract is the fourteen-fixture suite adapted from
 the validated mockup:
 
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity, corpus,
-                                    # placeholder, canvas, panels,
-                                    # panels-trigger, panels-slot,
-                                    # panels-inert - 15/15
+                                    # placeholder, inventory, inventory-manager,
+                                    # inventory-panels, inventory-honest - 14/14
 node tests/workbench.mjs            # engine + corpus-reader unit suite
 ```
 
 Both run inside `make test`. The suite runs against byte snapshots of the
 authoring checkout (`tests/fixtures/corpus/`: the v1.1.0 row-set plus the
 v1.2.0 live corpus `icons-v1.2.0.yaml`, 23 groups / 132 rows, and the template
-files for the canvas groups), so it is hermetic and still the real corpus;
+files for the exercised groups), so it is hermetic and still the real corpus;
 `ICME_CORPUS_MANIFEST=<live icons.yaml> node tests/workbench.mjs` parses the
 live checkout and asserts it agrees with the v1.2.0 snapshot. The `corpus`
 fixture is the regression: `network` must survive the v1.2.0 reader and a
-missing art table, and the slot must paint once the show lands. The `canvas`
-fixture renders `tests/fixtures/bar-layout.json` - a byte copy of the real
-`ags-bar` v0.6.41 emitter output (provenance beside it) - through the platform
-kit and pins every declared node exactly once, every slot address, the closed
-panel/opener, the reported unsupported chrome and the missing notice. The
-`panels` family renders `tests/fixtures/bar-layout-panels.json` (the real
-v0.6.43 output): every declared panel once by id with its icon slots in
-declared order, every panel slot mapped to an engine slot, trigger
-open/close/sub-panel/back/click-away, the slot manager from a panel icon, and
-zero handlers on the inert tree. The fixture
-file's header records the two honest adaptations: the mockup was a browser page (so
-`syntax` is module-load + ASCII-chrome audit and compile is
-`make typecheck`/`make bundle`), and GTK widget pixels are not measurable from
-node (so `paint` pins the true-size contract and every slot's save-truth bytes,
-while the GTK view renders them).
+missing art table, and the slot must paint once the show lands. The `inventory`
+fixture builds `tests/fixtures/bar-layout-panels.json` (the real v0.6.44
+output): Bar first, every panel once under the control its trigger names (the
+Bluetooth bar icon -> Bluetooth popup -> its icons, Settings -> Wi-Fi page),
+counts per consumer/panel/group, and only descriptor-deployed groups.
+`inventory-manager` proves a tree icon opens the same group-scoped manager,
+`inventory-panels` pins expander order/counts, and `inventory-honest` pins the
+unsupported media/tray/recording rows, the unresolved-trigger reason, the
+missing/invalid notice and the v1 legacy panel. The fixture file's header
+records the two honest adaptations: the mockup was a browser page (so `syntax`
+is module-load + ASCII-chrome audit and compile is `make typecheck`/`make
+bundle`), and GTK widget pixels are not measurable from node (so `paint` pins
+the icon sizes and every slot's save-truth bytes, while the GTK view renders
+them).
 
 ## Legacy editing flow (shell library)
 
@@ -308,8 +300,9 @@ substitution change lands in both repos plus the fixture.
 ## Local development
 
 The program tuple is `ags-platform` `v1.6.0` (Generations v3 Appearance
-consumer with the required `surface.window` role, the desktop kit with the
-full panel inventory, and the media-controls/settings icon-registry release) / `contracts`
+consumer with the required `surface.window` role, the desktop descriptor types
+with the full panel inventory, and the media-controls/settings icon-registry
+release) / `contracts`
 `v0.14.0` (generation + appearance token vocabulary plus the host-defaults,
 format-aware-consumer and window-role vocabulary) / `dotfiles-assets`. Those
 tags are local-only in this run; the local gates use a gitignored symlink under
@@ -352,22 +345,23 @@ lib/templates.ts            template edit model (pure)
 lib/diff.ts                 YAML diff rendering (pure)
 lib/substitute.ts           family-typed {{PLACEHOLDER}} substitution (pure)
 lib/targets.ts              pure installed/repo target paths (node-tested)
-lib/workbench/layout.ts     scene/chrome metrics + slot types
-lib/workbench/descriptor.ts bar-layout.json -> platform descriptor + slots
+lib/workbench/layout.ts     slot address/types + icon sizes
+lib/workbench/descriptor.ts bar-layout.json reader + slot derivation
+lib/workbench/inventory.ts  consumer -> icon -> panel tree + counts
 lib/workbench/manifest-read.ts  icons.yaml row reader (surface/styles/states)
 lib/workbench/corpus.ts     corpus model: rows + art -> resolved groups
 lib/workbench/manifest-verbs.ts pure `itr manifest ...` argv builders
 lib/workbench/art.ts        surface contract, token roles, empty placeholder
 lib/workbench/serialize.ts  import SVG normalisation/parsing + signatures
 lib/workbench/import.ts     family-typed token proposal + ladder detection
-lib/workbench/engine.ts     staging, popover models, typed save plan (pure)
+lib/workbench/engine.ts     staging, manager models, typed save plan (pure)
 lib/inputs.ts               target detection + input resolution (GJS)
 lib/itr.ts                  typed `itr mapping`/`manifest` CLI wrapper (GJS)
 lib/icme-saved.ts           pure `icme.saved` emit shape (generated binding)
 lib/icme-saved-gio.ts       hub `Emit` transport (GJS)
 lib/generated/contract.ts   VENDORED generated event contract (pinned)
 ui/                         EditorWindow + the workbench view
-ui/workbench/               canvas (kit-mounted), popover, drawer, save executor
+ui/workbench/               inventory, manager, drawer, save executor
 tests/                      pure library suites, publisher smoke, drift,
                             manifest/handler/template conformance
 tickets/                    LIFECYCLE, INDEX, _template, this repo's tickets

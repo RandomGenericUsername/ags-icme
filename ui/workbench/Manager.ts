@@ -1,9 +1,11 @@
-// Overlay A: the slot popover (300px, anchored to the slot).
+// The selected icon's manager (the right inventory pane, REQ-016).
 //
-// It renders the engine's `PopoverModel` - title, ink line, style axis,
+// The content is the existing manager unchanged: title, ink line, style axis,
 // group-scoped inspection tiles, the fixed read-only state map, the import
-// flows and the per-variant placeholder editor. Tiles never re-point a state:
-// their click is inert by construction (the engine exposes no assignment).
+// flows and the per-variant placeholder editor. It is a PANE now, not a
+// popover, so a tree click re-renders it in place. Tiles never re-point a
+// state: their click is inert by construction (the engine exposes no
+// assignment).
 
 import { Gtk } from "ags/gtk4";
 import type { PopoverModel, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
@@ -11,18 +13,23 @@ import { PIN_ROLES } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
-export interface PopoverProps {
+export interface ManagerProps {
   engine: Workbench;
   onChanged(): void;
   onToast(message: string): void;
   pickSvgFiles(): Promise<string[]>;
+  /** Clear the selection (the manager's close glyph). */
+  onClear?(): void;
 }
 
-export interface PopoverView {
-  widget: Gtk.Popover;
-  open(slotId: string, anchor: Gtk.Widget): void;
+export interface ManagerView {
+  widget: Gtk.Widget;
+  /** Select a slot and render its group-scoped manager. */
+  show(slotId: string): void;
   rerender(): void;
-  close(): void;
+  /** Show the "pick an icon" notice. */
+  clear(): void;
+  selected(): string | null;
 }
 
 function label(text: string, css: string, wrap = false): Gtk.Label {
@@ -61,17 +68,56 @@ function bandClass(surface: Surface): string {
   return surface === "wallpaper" ? "wb-band-wallpaper" : "wb-band-glass";
 }
 
-export function Popover(props: PopoverProps): PopoverView {
-  const popover = new Gtk.Popover({ has_arrow: false, autohide: true });
-  popover.set_size_request(300, -1);
-  popover.add_css_class("wb-popover");
+export function Manager(props: ManagerProps): ManagerView {
+  const host = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    css_classes: ["wb-manager"],
+    hexpand: true,
+    vexpand: true,
+  });
+  const scroll = new Gtk.ScrolledWindow({
+    hscrollbar_policy: Gtk.PolicyType.NEVER,
+    vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+    propagate_natural_width: false,
+    propagate_natural_height: false,
+    hexpand: true,
+    vexpand: true,
+  });
+  host.append(scroll);
+  let selectedSlot: string | null = null;
 
-  function rerender(): void {
-    popover.set_child(build(props.engine.popover()));
+  function showEmpty(): void {
+    scroll.set_child(
+      new Gtk.Label({
+        label: "select an icon in the inventory to manage its group",
+        css_classes: ["wb-manager-empty"],
+        wrap: true,
+        xalign: 0.5,
+        halign: Gtk.Align.CENTER,
+        valign: Gtk.Align.CENTER,
+        vexpand: true,
+      }),
+    );
   }
 
-  function close(): void {
-    popover.popdown();
+  function rerender(): void {
+    if (selectedSlot === null) {
+      showEmpty();
+      return;
+    }
+    scroll.set_child(build(props.engine.popover()));
+  }
+
+  function show(slotId: string): void {
+    if (props.engine.slot(slotId) === undefined) return;
+    selectedSlot = slotId;
+    props.engine.open(slotId);
+    rerender();
+  }
+
+  function clear(): void {
+    selectedSlot = null;
+    showEmpty();
   }
 
   function build(model: PopoverModel): Gtk.Widget {
@@ -84,7 +130,13 @@ export function Popover(props: PopoverProps): PopoverView {
     const title = label(model.title, "wb-po-title");
     title.set_hexpand(true);
     titleRow.append(title);
-    titleRow.append(glyphButton(GLYPHS.close(), ["wb-iconbtn"], "Close", close));
+    titleRow.append(
+      glyphButton(GLYPHS.close(), ["wb-iconbtn"], "Clear selection", () => {
+        selectedSlot = null;
+        if (props.onClear) props.onClear();
+        else showEmpty();
+      }),
+    );
     head.append(titleRow);
     head.append(label(`the desktop says: ${model.stateKey}`, "wb-po-live"));
     root.append(head);
@@ -100,14 +152,8 @@ export function Popover(props: PopoverProps): PopoverView {
 
     // ---- body
     const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 0, css_classes: ["wb-po-body"] });
-    const scroll = new Gtk.ScrolledWindow({
-      hscrollbar_policy: Gtk.PolicyType.NEVER,
-      vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-      propagate_natural_height: true,
-      max_content_height: 470,
-    });
-    scroll.set_child(body);
-    root.append(scroll);
+    body.set_hexpand(true);
+    root.append(body);
 
     if (model.surfaceNote) body.append(note(model.surfaceNote));
     if (model.styleAxis) {
@@ -564,15 +610,10 @@ export function Popover(props: PopoverProps): PopoverView {
   }
 
   return {
-    widget: popover,
-    open(slotId: string, nextAnchor: Gtk.Widget) {
-      props.engine.open(slotId);
-      if (popover.get_parent() !== null) popover.unparent();
-      popover.set_parent(nextAnchor);
-      rerender();
-      popover.popup();
-    },
+    widget: host,
+    show,
     rerender,
-    close,
+    clear,
+    selected: () => selectedSlot,
   };
 }

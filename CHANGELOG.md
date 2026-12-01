@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.14.0 - 2026-11-30
+
+- **The desktop-mirror canvas is replaced by an icon inventory (REQ-016).**
+  Owner decision: re-drawing the desktop was more effort than the tool is
+  worth. The workbench is now a two-pane screen: LEFT a tree of consumers ->
+  their icons -> nested panels -> their icons, RIGHT the selected icon's
+  existing manager. `lib/workbench/inventory.ts` builds the tree purely from
+  `$XDG_STATE_HOME/ags/bar-layout.json` + the warm corpus. Bar is first; every
+  panel nests under the control its `trigger.nodeId` names (Bluetooth bar icon
+  -> Bluetooth popup -> its icons; settings gear -> Settings -> Wi-Fi tile ->
+  Wi-Fi page -> its icons; popup gear -> its popover). Rows show resolved art,
+  group, location (bar/panel) and counts; panels/sections expand. Clicking an
+  icon opens the same group-scoped, style-filtered, placeholder-capable
+  manager (now a pane, not a popover). Media/tray/recording bar widgets and the
+  tray panel's `media-strip` trigger are listed honestly as `not modeled`.
+  Corpus groups with no descriptor call site are not listed; a missing
+  descriptor keeps the honest notice.
+- **Desktop rendering code is deleted, not left dead.** `ui/workbench/Canvas.ts`,
+  `ui/workbench/Popover.ts`, `ui/workbench/icon-source.ts` and
+  `lib/workbench/panels.ts` are gone; `renderDesktopBar`/`renderDesktopPanels`/
+  `DesktopNodeView`, node markers, the panel open stack, the scene/wallpaper,
+  tick callback and zoom (fit/1:1/2x) are removed. `descriptor.ts` is now the
+  artifact reader + slot derivation, `layout.ts` keeps only the slot address
+  and icon sizes, and `app.tsx` no longer imports the kit stylesheet. The
+  corpus reader, engine, managers, staging/drawer/save, request surface,
+  appearance refresh and the 1280x800 default window size stay.
+- **Fixtures:** the five canvas/panels fixtures are replaced by four inventory
+  fixtures: `inventory` (Bar-first order, the Bluetooth/Settings/page nesting,
+  panel-once, descriptor-only groups, counts), `inventory-manager` (a tree
+  click opens the same manager, missing media group is honest),
+  `inventory-panels` (expander order/counts), and `inventory-honest`
+  (media/tray/recording + tray panel, unresolved trigger, missing/invalid
+  descriptor, v1 legacy panel). The manager/staging fixtures stay green
+  (`14 / 14 PASS`).
+- Live proof: the inventory + manager launched on the real desktop; the tree
+  and a selected manager were captured under `/tmp/opencode/`; the log is free
+  of CRITICAL/rejections.
+
 ## v0.13.0 — 2026-11-30
 
 - **The canvas opens the bar's real panels (REQ-015).** `ags-bar` v0.6.43

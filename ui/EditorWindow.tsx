@@ -483,10 +483,9 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
   });
 
 
-  // One screen, two overlays, one footer: the workbench IS the window body.
-  // The legacy per-panel assembly above is retired with it; its modules stay
-  // as the shell library for the follow-up template-surgery slice.
-  let workbenchEscape: (() => boolean) | null = null;
+  // One inventory screen, one manager and one footer: the workbench IS the
+  // window body. The legacy per-panel assembly above is retired with it; its
+  // modules stay as the shell library for the follow-up template-surgery slice.
   const workbenchRoot = WorkbenchView({
     palette,
     inputs,
@@ -497,11 +496,6 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
       // The runtime regenerates on icme.saved; the editor reloads the show so
       // the next open reads the written checkout.
       void refreshShow();
-    },
-    // Esc closes the canvas's open panel stack first (REQ-015); only an empty
-    // canvas lets the window hide, so dismissing a popup never hides the tool.
-    registerEscape: (handler: () => boolean) => {
-      workbenchEscape = handler;
     },
   });
 
@@ -523,7 +517,6 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
         const keys = new Gtk.EventControllerKey();
         keys.connect("key-pressed", (_c, keyval) => {
           if (keyval === Gdk.KEY_Escape) {
-            if (workbenchEscape?.() === true) return true;
             self.hide();
             return true;
           }

@@ -71,7 +71,7 @@ Every `panels[].trigger.nodeId` is the bar's layout-table id (`settings`,
 another panel (`panel-wifi`, `panel-bluetooth`, `panel-audio-gear`,
 `panel-wifi-popup-gear`). The bar's `bar[]` entries identify rows by their stable
 `slot` (`bar-network`), so the adapter's `BAR_TRIGGER_SLOT_ALIASES` bridges the
-six bar-level ids; `lib/workbench/panels.ts` reports any trigger that resolves
+six bar-level ids; `lib/workbench/inventory.ts` reports any trigger that resolves
 to no rendered control.
 
 The missing corpus templates the fixture's canvas exercises were copied from

@@ -1,9 +1,9 @@
-// The workbench engine: canvas truth, slot popovers, import, staging and the
+// The workbench engine: slot truth, the selected-icon manager, import, staging and the
 // save pipeline. Pure and framework-free so plain node runs it; the GTK view
 // (`ui/workbench/`) only renders the models this file returns and calls these
 // methods for user actions.
 //
-// Invariants (REQ-149 design §4-§5, canvas/import/staging specs):
+// Invariants (REQ-149 design §4-§5, inventory/import/staging specs):
 //   - one substitution implementation: `render()` calls `lib/substitute.ts`;
 //   - browsing never mutates: readings are pure, staging is the only mutation;
 //   - the state->variant map is fixed data: tiles inspect, never assign;
@@ -43,12 +43,10 @@ import {
 import { analyzeFiles, EMPTY_PROPOSAL, type ArtProposal } from "./import.ts";
 import {
   CHROME,
-  ZOOM_MODES,
   deriveSlots,
   type CallSite,
   type Slot,
   type Surface,
-  type ZoomMode,
 } from "./layout.ts";
 import { hasUnresolvedToken, tokenizeForeground } from "./serialize.ts";
 
@@ -211,7 +209,7 @@ export function rowMappings(env: Record<string, string>): Record<string, string>
 }
 
 // ---------------------------------------------------------------------------
-// Popover models
+// Manager models (the selected icon pane)
 // ---------------------------------------------------------------------------
 
 export type PopoverMode = "tiles" | "import0" | "drop" | "name" | "newgroup" | "newstyle" | "tokens";
@@ -353,8 +351,6 @@ export interface FooterModel {
   text: string;
   saveEnabled: boolean;
   discardEnabled: boolean;
-  zoom: ZoomMode;
-  zoomModes: ReadonlyArray<{ mode: ZoomMode; label: string }>;
 }
 
 export interface DrawerModel {
@@ -427,9 +423,6 @@ export class Workbench {
     Record<string, { token: string; shapeIds: number[]; templateRel: string; tpl: string }>
   > = {};
   private stagedOps: StagedOp[] = [];
-  /** The connectivity panel starts CLOSED; the bar icon opens it. */
-  private panelOpen = false;
-
   private activeSlotId: string = DEFAULT_SLOT;
   private mode: PopoverMode = "tiles";
   private importTarget: { group: string; surface: Surface; style?: string } | null = null;
@@ -467,25 +460,6 @@ export class Workbench {
   /** True when the corpus has no such group (call sites stay loud). */
   missing(groupName: string): boolean {
     return this.groups[groupName] === undefined;
-  }
-
-  // -- canvas chrome -------------------------------------------------------
-
-  /** The connectivity panel is closed until the opener bar icon is clicked. */
-  panelVisible(): boolean {
-    return this.panelOpen;
-  }
-
-  /** Open/close the panel; returns the new visibility (idempotent set). */
-  setPanelOpen(open: boolean): boolean {
-    this.panelOpen = Boolean(open);
-    return this.panelOpen;
-  }
-
-  /** The bar icon's action: show when closed, hide when already open. */
-  togglePanel(): boolean {
-    this.panelOpen = !this.panelOpen;
-    return this.panelOpen;
   }
 
   // -- palette -------------------------------------------------------------
@@ -651,7 +625,7 @@ export class Workbench {
   }
 
   /**
-   * The ONE render: canvas, tiles and import preview all call this, so the
+   * The ONE render: inventory rows, tiles and import preview all call this, so the
    * bytes are the renderer's bytes (preview mode, never raises).
    */
   render(groupName: string, variant: string, surface: Surface, styleOverride?: string): string {
@@ -710,7 +684,7 @@ export class Workbench {
     return entries;
   }
 
-  /** The slot's canvas bytes: the live state's row at the slot's surface. */
+  /** The slot's preview bytes: the live state's row at the slot's surface. */
   slotBytes(slotId: string): string {
     const slot = this.slot(slotId);
     if (!slot) return "";
@@ -726,7 +700,7 @@ export class Workbench {
     return variant === undefined ? null : { slot, variant };
   }
 
-  // -- popover -------------------------------------------------------------
+  // -- manager --------------------------------------------------------------
 
   open(slotId: string, mode: PopoverMode = "tiles"): PopoverModel {
     if (this.slot(slotId)) this.activeSlotId = slotId;
@@ -1005,11 +979,9 @@ export class Workbench {
     const count = this.stagedOps.length;
     return {
       staged: count,
-      text: count > 0 ? `${count} staged - review, then save` : "nothing staged - click any icon on the bar or panel",
+      text: count > 0 ? `${count} staged - review, then save` : "nothing staged - click any icon in the inventory",
       saveEnabled: count > 0 && !this.busy,
       discardEnabled: count > 0 && !this.busy,
-      zoom: this.zoom,
-      zoomModes: ZOOM_MODES,
     };
   }
 
@@ -1778,16 +1750,6 @@ export class Workbench {
     this.importTarget = null;
     this.tokenTarget = null;
     this.mode = "tiles";
-  }
-
-  private zoom: ZoomMode = "fit";
-
-  setZoom(mode: ZoomMode): void {
-    this.zoom = mode;
-  }
-
-  zoomMode(): ZoomMode {
-    return this.zoom;
   }
 }
 

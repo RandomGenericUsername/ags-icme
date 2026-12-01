@@ -4,11 +4,11 @@
 # v1.6.0 is the Generations v3 Appearance consumer (one composed palette + skin
 # + mode sheet read from `current/manifest.json` + `current/appearance/<app>.css`,
 # with an `appearance-refresh <genHash>` handler), the `surface.window` role and
-# the shared desktop kit (`DesktopBarDescriptor`, `renderDesktopBar`,
-# `DesktopNodeView`, `DesktopPanelDefinition`, `renderDesktopPanels`,
-# `kit/desktop/style.css`) the workbench canvas renders;
-# contracts v0.14.0 is the generation/appearance token/manifest vocabulary plus
-# the host-defaults, format-aware-consumer and window-role vocabulary. Both are
+# the descriptor TYPES (`DesktopPanelDefinition`, `DesktopPanelElement`) the
+# icon inventory reads from the bar's emitted JSON. The desktop-kit renderer is
+# no longer imported (REQ-016 replaced the mirror with the inventory); contracts
+# v0.14.0 is the generation/appearance token/manifest vocabulary plus the
+# host-defaults, format-aware-consumer and window-role vocabulary. Both are
 # LOCAL-ONLY in this run: local gates symlink them from .dev/ (gitignored), CI
 # checks out the tags explicitly once published.
 AGS_PLATFORM_VERSION := v1.6.0

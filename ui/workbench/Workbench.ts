@@ -1,9 +1,11 @@
-// The workbench screen: canvas + footer + changes drawer + the slot popover.
+// The workbench screen: icon inventory + the selected icon's manager + footer
+// + the changes drawer.
 //
-// One screen, two overlays, one footer (DESIGN §3). The engine owns every
-// state transition; this file only renders and routes user actions. Save is
-// the only write: it calls the GJS executor, then the existing
-// `icme.saved` -> regenerate -> refresh loop.
+// REQ-016 replaced the WYSIWYG desktop mirror with an inventory/hierarchy. The
+// pure builder (`lib/workbench/inventory.ts`) turns the bar's emitted
+// descriptor into consumers -> icons -> nested panels -> icons; this file
+// renders that tree, routes a tree click to the existing group-scoped manager
+// and keeps the one save pipeline. Save is the only write.
 
 import { Gtk } from "ags/gtk4";
 import Gio from "gi://Gio?version=2.0";
@@ -15,21 +17,17 @@ import type { EditorInputs } from "../../lib/inputs.ts";
 import type { MappingShow } from "../../lib/itr.ts";
 import { Workbench, artFromShow, buildCorpus } from "../../lib/workbench/engine.ts";
 import type { CallSite } from "../../lib/workbench/layout.ts";
-import type { DesktopBarDescriptor } from "ags-platform/kit/desktop/descriptor";
 import {
   MISSING_DESCRIPTOR_NOTICE,
-  assertDesktopDescriptor,
   barLayoutPath,
   descriptorNotice,
-  desktopFromBarLayout,
   parseBarLayout,
   slotsFromBarLayout,
   type BarLayoutDescriptor,
 } from "../../lib/workbench/descriptor.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
-import type { ZoomMode } from "../../lib/workbench/layout.ts";
-import { Canvas } from "./Canvas.ts";
-import { Popover } from "./Popover.ts";
+import { Inventory } from "./Inventory.ts";
+import { Manager } from "./Manager.ts";
 import { createWorkbenchWriter } from "./save-gio.ts";
 
 export interface WorkbenchProps {
@@ -43,11 +41,6 @@ export interface WorkbenchProps {
   onBusy(busy: boolean): void;
   /** Save succeeded: run the existing regenerate/refresh loop. */
   onSaved(): void;
-  /**
-   * The window owns the one Esc controller: it asks the canvas first, so Esc
-   * closes an open panel stack before it hides the window.
-   */
-  registerEscape?(handler: () => boolean): void;
 }
 
 /** Read the manifest text (structure only; YAML writing stays in itr). */
@@ -60,118 +53,118 @@ function manifestText(path: string): string | null {
   }
 }
 
-function wallpaperPath(): string | null {
-  const path = GLib.build_filenamev([
-    GLib.get_user_state_dir(),
-    "dotfiles",
-    "current",
-    "wallpaper.png",
-  ]);
-  return GLib.file_test(path, GLib.FileTest.EXISTS) ? path : null;
-}
-
 /** The bar's artifact path: `$XDG_STATE_HOME/ags/bar-layout.json` (REQ-014). */
 function layoutDescriptorPath(): string {
   return barLayoutPath(GLib.get_user_state_dir());
 }
 
-interface WorkbenchDesktop {
-  /** The adapted platform descriptor; null when the artifact is unusable. */
-  desktop: DesktopBarDescriptor | null;
-  /** The descriptor's call sites, or none when there is no usable artifact. */
-  layout: readonly CallSite[];
-  /** The honest notice shown instead of a layout; null on success. */
-  notice: string | null;
-  /** The emitted artifact, kept for node-kind queries and evidence. */
+interface WorkbenchDescriptor {
+  /** The emitted artifact; null when it is absent or unusable. */
   emitted: BarLayoutDescriptor | null;
+  /** The descriptor's icon call sites, or none without an artifact. */
+  layout: readonly CallSite[];
+  /** The honest notice shown instead of a tree; null on success. */
+  notice: string | null;
 }
 
 /**
- * Read and adapt the bar's emitted descriptor. There is NO fallback table: a
- * missing, unreadable or invalid artifact yields the honest notice and an empty
- * layout, so the canvas can never show a fake bar.
+ * Read the bar's emitted descriptor. There is NO fallback table: a missing,
+ * unreadable or invalid artifact yields the honest notice and an empty layout,
+ * so the inventory can never show a fake consumer.
  */
-function readWorkbenchDesktop(): WorkbenchDesktop {
+function readWorkbenchDescriptor(): WorkbenchDescriptor {
   const path = layoutDescriptorPath();
   if (!GLib.file_test(path, GLib.FileTest.EXISTS)) {
-    return { desktop: null, layout: [], notice: MISSING_DESCRIPTOR_NOTICE, emitted: null };
+    return { emitted: null, layout: [], notice: MISSING_DESCRIPTOR_NOTICE };
   }
   let text: string;
   try {
     const [ok, bytes] = GLib.file_get_contents(path);
-    if (!ok) {
-      return { desktop: null, layout: [], notice: descriptorNotice("unreadable"), emitted: null };
-    }
+    if (!ok) return { emitted: null, layout: [], notice: descriptorNotice("unreadable") };
     text = new TextDecoder().decode(bytes);
   } catch {
-    return { desktop: null, layout: [], notice: descriptorNotice("unreadable"), emitted: null };
+    return { emitted: null, layout: [], notice: descriptorNotice("unreadable") };
   }
   const parsed = parseBarLayout(text);
   if (!parsed.ok) {
     return {
-      desktop: null,
+      emitted: null,
       layout: [],
       notice: descriptorNotice("invalid", parsed.issues[0]),
-      emitted: null,
     };
   }
-  try {
-    const adapted = desktopFromBarLayout(parsed.value);
-    return {
-      desktop: assertDesktopDescriptor(adapted.descriptor),
-      layout: slotsFromBarLayout(parsed.value),
-      notice: null,
-      emitted: parsed.value,
-    };
-  } catch (error) {
-    return {
-      desktop: null,
-      layout: [],
-      notice: descriptorNotice("invalid", error instanceof Error ? error.message : String(error)),
-      emitted: null,
-    };
-  }
+  return {
+    emitted: parsed.value,
+    layout: slotsFromBarLayout(parsed.value),
+    notice: null,
+  };
 }
 
 export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
-  const barDesktop = readWorkbenchDesktop();
+  const source = readWorkbenchDescriptor();
   const engine = new Workbench({
     palette: props.palette(),
     onBusy: props.onBusy,
-    layout: barDesktop.layout,
+    layout: source.layout,
   });
   const notice = new Gtk.Label({ css_classes: ["wb-notice"], xalign: 0, wrap: true, visible: false });
   let corpusError: string | null = null;
   let corpusTarget: string | null = null;
+  let selectedSlot: string | null = null;
 
-  const canvas = Canvas({
-    engine,
-    wallpaperPath: wallpaperPath(),
-    desktop: barDesktop.desktop,
-    notice: barDesktop.notice,
-    onSlot: (slotId, anchor) => popover.open(slotId, anchor),
-  });
-  props.registerEscape?.(() => canvas.escape());
-
-  if (barDesktop.notice !== null) {
-    // The notice is the canvas's content; the footer still reports state, but
-    // nothing on the canvas pretends to be a bar.
-    console.warn(`ags-icme: ${barDesktop.notice} (${layoutDescriptorPath()})`);
+  if (source.notice !== null) {
+    // The notice is the tree's content; nothing pretends to be a consumer.
+    console.warn(`ags-icme: ${source.notice} (${layoutDescriptorPath()})`);
   }
 
-  const popover = Popover({
+  const manager = Manager({
     engine,
     onChanged: () => refreshAll(),
     onToast: (message) => showToast(message),
     pickSvgFiles,
   });
 
+  const inventory = Inventory({
+    engine,
+    descriptor: source.emitted,
+    notice: source.notice,
+    onSelect: (slotId) => selectSlot(slotId),
+    onToast: (message) => showToast(message),
+  });
+
+  function selectSlot(slotId: string): void {
+    if (engine.slot(slotId) === undefined) return;
+    selectedSlot = slotId;
+    inventory.setSelected(slotId);
+    manager.show(slotId);
+  }
+
+  function clearSelection(): void {
+    selectedSlot = null;
+    inventory.setSelected(null);
+    manager.clear();
+  }
+
+  /** Keep a valid selection after a rebuild; pick the first icon initially. */
+  function ensureSelection(): void {
+    if (selectedSlot !== null && engine.slot(selectedSlot) !== undefined) {
+      inventory.setSelected(selectedSlot);
+      return;
+    }
+    const first = inventory.firstSlot();
+    if (first === null) {
+      if (selectedSlot !== null) clearSelection();
+      return;
+    }
+    selectSlot(first);
+  }
+
   // ---- footer -------------------------------------------------------------
   const footer = new Gtk.Box({ spacing: 13, css_classes: ["wb-foot"] });
   footer.append(new Gtk.Label({ label: "Icon Workbench", css_classes: ["wb-brand"] }));
   footer.append(
     new Gtk.Label({
-      label: "schema_major 2 - live palette",
+      label: "icon inventory - live palette",
       css_classes: ["wb-meta"],
       // The footer stays within the 1280 dashboard default: the long status
       // text must ellipsize rather than widen the layer-shell window beyond
@@ -192,24 +185,9 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   const spacer = new Gtk.Box({ hexpand: true });
   footer.append(spacer);
 
-  const zoomBox = new Gtk.Box({ css_classes: ["wb-zseg"] });
-  const zoomButtons = new Map<ZoomMode, Gtk.Button>();
-  for (const entry of engine.footer().zoomModes) {
-    const button = new Gtk.Button({ label: entry.label, css_classes: ["wb-zbtn"] });
-    button.connect("clicked", () => {
-      engine.setZoom(entry.mode);
-      canvas.setZoom(entry.mode);
-      syncFooter();
-    });
-    zoomBox.append(button);
-    zoomButtons.set(entry.mode, button);
-  }
-  footer.append(zoomBox);
-
   const discardButton = new Gtk.Button({ label: "Discard", css_classes: ["wb-ghost"] });
   discardButton.connect("clicked", () => {
     engine.discard();
-    popover.close();
     refreshAll();
     showToast("staging discarded - the desktop never changed");
   });
@@ -277,8 +255,8 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   // ---- corpus -------------------------------------------------------------
   // Structure comes from the authoring checkout's icons.yaml (surface, serves,
   // the styles axis and the fixed state table); art, merged pins and the
-  // palette come from the pinned itr `mapping show`. A reload keeps the
-  // declared call-site layout and replaces every group the canvas resolves.
+  // palette come from the pinned itr `mapping show`. The inventory tree is
+  // rebuilt from the descriptor + this warm corpus; no subprocess per node.
   function loadCorpus(): void {
     const loaded = props.show();
     const current = props.inputs();
@@ -293,7 +271,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       const text = manifestText(current.iconsYaml);
       if (text === null) throw new Error(`cannot read ${current.iconsYaml}`);
       // Structure is the manifest, art is the CLI's payload: load the groups
-      // now (even while the show is still in flight) so a call site never
+      // now (even while the show is still in flight) so a tree icon never
       // reports "no group" just because the subprocess has not answered yet.
       const rows = readManifestRows(text);
       const art = loaded ? artFromShow(loaded) : {};
@@ -314,10 +292,6 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     stagedLabel.set_label(model.text);
     saveButton.set_sensitive(model.saveEnabled);
     discardButton.set_sensitive(model.discardEnabled);
-    for (const [mode, button] of zoomButtons) {
-      if (mode === engine.zoomMode()) button.add_css_class("wb-sel");
-      else button.remove_css_class("wb-sel");
-    }
   }
 
   function refreshDrawer(): void {
@@ -345,10 +319,11 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function refreshAll(): void {
-    canvas.repaint();
+    inventory.rebuild();
+    ensureSelection();
+    manager.rerender();
     syncFooter();
     refreshDrawer();
-    if (popover.widget.get_visible()) popover.rerender();
   }
 
   // ---- save ---------------------------------------------------------------
@@ -358,11 +333,10 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       createWorkbenchWriter({ iconsYaml: current.iconsYaml, templateDir: current.templateRoot }),
     );
     drawer.set_visible(true);
-    refreshDrawer();
     refreshAll();
     if (result.ok) {
       status.set_label(`done - ${result.pipeline.join(" -> ")} - the desktop now runs your icons`);
-      showToast("saved -> runtime regenerated -> apps refreshed (the canvas was already the render)");
+      showToast("saved -> runtime regenerated -> apps refreshed (the inventory shows the new rows)");
       props.onSaved();
     } else {
       status.set_label(`save failed: ${result.error ?? "unknown error"}`);
@@ -385,10 +359,9 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     return texts;
   }
 
-  // a palette change (the appearance plane) repaints without losing staging
-  // The corpus effect is registered FIRST: canvas paint must never run before
-  // the structural corpus exists (a paint-time throw used to abort the mount
-  // queue and leave the workbench with an empty corpus forever).
+  // a palette change (the appearance plane) repaints without losing staging.
+  // The corpus effect is registered FIRST: the tree must never build before the
+  // structural corpus exists.
   createEffect(() => {
     props.show();
     props.inputs().iconsYaml;
@@ -396,8 +369,9 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   });
   createEffect(() => {
     engine.setPalette(props.palette());
-    canvas.repaint();
-    if (popover.widget.get_visible()) popover.rerender();
+    inventory.rebuild();
+    ensureSelection();
+    manager.rerender();
   });
   createEffect(() => {
     const message = props.notice();
@@ -406,11 +380,33 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   });
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"] });
-  const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, vexpand: true });
-  body.append(canvas.widget);
-  body.append(notice);
+  const body = new Gtk.Box({
+    orientation: Gtk.Orientation.HORIZONTAL,
+    spacing: 0,
+    vexpand: true,
+    css_classes: ["wb-inv-body"],
+  });
+  const left = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    css_classes: ["wb-inv-left"],
+    width_request: 400,
+  });
+  left.append(new Gtk.Label({ label: "INVENTORY - CONSUMERS, ICONS, PANELS", css_classes: ["wb-inv-title"], xalign: 0 }));
+  left.append(inventory.widget);
+  const right = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    css_classes: ["wb-manager-pane"],
+    hexpand: true,
+    vexpand: true,
+  });
+  right.append(manager.widget);
+  body.append(left);
+  body.append(right);
   const overlay = new Gtk.Overlay({ vexpand: true });
-  overlay.set_child(body);
+  const stack = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, vexpand: true });
+  stack.append(body);
+  stack.append(notice);
+  overlay.set_child(stack);
   overlay.add_overlay(toast);
   root.append(overlay);
   root.append(drawer);

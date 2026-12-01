@@ -18,11 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { artFromShow, buildCorpus } from "../lib/workbench/corpus.ts";
-import {
-  desktopFromBarLayout,
-  parseBarLayout,
-  slotsFromBarLayout,
-} from "../lib/workbench/descriptor.ts";
+import { parseBarLayout, slotsFromBarLayout } from "../lib/workbench/descriptor.ts";
 import { readManifestRows } from "../lib/workbench/manifest-read.ts";
 
 export const FIXTURE_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "corpus");
@@ -91,7 +87,6 @@ if (!PARSED_BAR_LAYOUT.ok) {
   throw new Error(`the bar-layout fixture is invalid: ${PARSED_BAR_LAYOUT.issues.join("; ")}`);
 }
 export const BAR_LAYOUT = PARSED_BAR_LAYOUT.value;
-export const DESKTOP_DESCRIPTOR = desktopFromBarLayout(BAR_LAYOUT).descriptor;
 export const SLOTS = slotsFromBarLayout(BAR_LAYOUT);
 
 /**
@@ -109,5 +104,4 @@ if (!PARSED_BAR_LAYOUT_PANELS.ok) {
   );
 }
 export const BAR_LAYOUT_PANELS = PARSED_BAR_LAYOUT_PANELS.value;
-export const DESKTOP_DESCRIPTOR_PANELS = desktopFromBarLayout(BAR_LAYOUT_PANELS).descriptor;
 export const SLOTS_PANELS = slotsFromBarLayout(BAR_LAYOUT_PANELS);

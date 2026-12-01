@@ -2,10 +2,6 @@ import app from "ags/gtk4/app";
 import GLib from "gi://GLib?version=2.0";
 import Gtk from "gi://Gtk?version=4.0";
 import style from "./style.css";
-// The shared platform desktop kit's presentational sheet (REQ-014). The canvas
-// renders the real bar/panel through the kit; this is the kit's own styling,
-// not a workbench copy.
-import kitStyle from "ags-platform/kit/desktop/style.css";
 // Appearance through the platform Generations v3 consumer (contracts v0.12.0):
 // one composed provider for palette + skin + mode and one monitor on the single
 // repointed `$XDG_STATE_HOME/dotfiles/current` hop. This replaces the split
@@ -78,7 +74,7 @@ function hideEditorWindow(): void {
 }
 
 app.start({
-  css: `${kitStyle}\n${style}`,
+  css: style,
   instanceName: "icon-color-mapping-editor",
   // One requestHandler slot: dispatch the fixed appearance-refresh command to
   // the platform helper; toggle/show present the window (never hide it), so a

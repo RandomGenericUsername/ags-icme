@@ -8,8 +8,8 @@ import fs from "node:fs";
 import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, deriveSlots } from "../lib/workbench/layout.ts";
-import { nodeKinds, panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
-import { canOpenPanel, closeAll, indexPanels, openPanel, visiblePanels } from "../lib/workbench/panels.ts";
+import { panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
+import { buildInventory, findInventory, inventoryIcons, walkInventory } from "../lib/workbench/inventory.ts";
 import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
@@ -25,7 +25,6 @@ import {
   BAR_LAYOUT,
   BAR_LAYOUT_PANELS,
   CORPUS,
-  DESKTOP_DESCRIPTOR_PANELS,
   ROWS,
   SLOTS,
   SLOTS_PANELS,
@@ -156,8 +155,8 @@ check(
 );
 check(
   "the panel opener is a call site, not a special slot id",
-  nodeKinds(BAR_LAYOUT).get("bar-settings"),
-  "panel-opener",
+  [BAR_LAYOUT.bar.find((entry) => entry.slot === "bar-settings")?.kind, slots.find((slot) => slot.id === "bar-settings")?.group],
+  ["panel-opener", "settings"],
 );
 
 // ---- panel inventory (the bar's v0.6.43 descriptor, REQ-015) -------------
@@ -204,15 +203,32 @@ check(
     5,
   );
 
-  const index = indexPanels(DESKTOP_DESCRIPTOR_PANELS);
-  check("nine panel triggers resolve to a rendered control", index.byTrigger.size, 9);
-  check("the tray trigger is the media strip (not rendered)", index.unresolved, [
-    { panelId: "panel-tray", triggerNodeId: "media-strip" },
-  ]);
-  let stack = openPanel(index, closeAll(), index.byTrigger.get("settings"));
-  check("trigger -> panel", stack, ["panel-settings"]);
-  check("a page replaces its owner", visiblePanels(index, openPanel(index, stack, "panel-settings-wifi")), ["panel-settings-wifi"]);
-  check("a hidden panel cannot open", canOpenPanel(index, { ...DESKTOP_DESCRIPTOR_PANELS, state: { ...DESKTOP_DESCRIPTOR_PANELS.state, batteryPresent: false } }, "panel-battery-popup"), false);
+  // The inventory (REQ-016) is the consumer tree: every panel nests under the
+  // control its trigger names; the tray's media strip is honestly unsupported.
+  const tree = buildInventory(BAR_LAYOUT_PANELS, { resolve: () => "" });
+  const panelsInTree = [];
+  walkInventory(tree, (node) => {
+    if (node.kind === "panel") panelsInTree.push(node);
+  });
+  check("every panel is in the tree once", panelsInTree.length, 10);
+  check("the tree excludes the retired connectivity rows", inventoryIcons(tree).some((icon) => icon.address.slotId.startsWith("connectivity-")), false);
+  check("tree icons are descriptor slots", inventoryIcons(tree).length, 33);
+  check(
+    "the Bluetooth popup nests under the bar Bluetooth icon",
+    findInventory(tree, "panel:panel-bluetooth-popup") !== null,
+    true,
+  );
+  check(
+    "the settings Wi-Fi page nests under the Wi-Fi tile",
+    findInventory(tree, "panel:panel-settings-wifi") !== null,
+    true,
+  );
+  check("the tray panel is unsupported", findInventory(tree, "panel:panel-tray")?.supported, false);
+  check(
+    "the tray panel names its media-strip trigger",
+    findInventory(tree, "panel:panel-tray")?.reason.includes("media"),
+    true,
+  );
 
   const panelBench = new Workbench({ corpus: CORPUS, layout: SLOTS_PANELS });
   check("a panel icon opens its category manager", panelBench.open("panel-wifi-power").title, "settings-panel - panel row");
@@ -659,16 +675,12 @@ check(
 check("the snapshot path is absolute", SNAPSHOT_MANIFEST.startsWith("/"), true);
 check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000, true);
 
-// ---- canvas chrome (REQ-013) ---------------------------------------------
+// ---- inventory/manager chrome (REQ-016) ----------------------------------
 {
   const workbench = bench();
-  check("the connectivity panel starts closed", workbench.panelVisible(), false);
-  check("the gear control opens it", workbench.togglePanel(), true);
-  check("a second click closes it", workbench.togglePanel(), false);
-  check("setPanelOpen is idempotent", [workbench.setPanelOpen(true), workbench.setPanelOpen(true)], [true, true]);
-  check("one chevron size for every row", CHROME.rowChevron, 10);
+  check("the manager width is the shared 300", CHROME.popoverWidth, 300);
   check("the network slot is a normal slot", workbench.slot("bar-network")?.group, "network");
-  check("the descriptor declares the spoken panel opener", nodeKinds(BAR_LAYOUT).get("bar-settings"), "panel-opener");
+  check("the descriptor declares the spoken panel opener", BAR_LAYOUT.bar.find((entry) => entry.slot === "bar-settings")?.kind, "panel-opener");
   check("the panel opener paints from the settings group", workbench.slot("bar-settings")?.group, "settings");
   check("the descriptor's slot table is stable", SLOTS.length, 13);
 }

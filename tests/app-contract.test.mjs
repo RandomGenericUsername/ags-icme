@@ -296,8 +296,9 @@ test("appearance consumption adds no request command and keeps the bundled fallb
     "no new request command is defined in the app",
   );
   assert.match(app, /handleEditorRequest\(\s*argv,/, "toggle/show route to the one window");
-  assert.match(app, /css:\s*`\$\{kitStyle\}/, "the kit sheet is included in app.start css");
+  assert.match(app, /css:\s*style,/, "app.start uses the one style.css sheet");
   assert.match(app, /import style from "\.\/style\.css"/, "style.css stays the AGS fallback sheet");
+  assert.doesNotMatch(app, /ags-platform\/kit\/desktop/, "the retired desktop kit sheet is not imported");
 
   const cssPath = join(ROOT, "style.css");
   assert.ok(existsSync(cssPath), "style.css must stay bundled");
@@ -319,86 +320,72 @@ test("the request reply keeps its one-idle-turn flush", () => {
   assert.match(handler, /argv\[0\] === APPEARANCE_REFRESH_COMMAND/, "appearance-refresh keeps its branch");
 });
 
-test("the workbench cancels its tick callback with Gtk's tick API", () => {
-  // Strip the explanatory comment: it names the forbidden call on purpose.
-  const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
-  assert.match(canvas, /overlay\.add_tick_callback\(/, "the canvas arms a Gtk tick callback");
-  assert.match(
-    canvas,
-    /overlay\.remove_tick_callback\(tickId\)/,
-    "unmap must cancel the Gtk tick callback with Gtk's remover",
-  );
-  // A tick id is a Gtk callback id, not a GLib source id. Passing it to
-  // `GLib.source_remove` can remove a recycled, unrelated source (REQ-013's
-  // idle reply flush) and hang the `ags request` call.
-  assert.doesNotMatch(
-    canvas,
-    /GLib\.source_remove\(\s*tickId\s*\)/,
-    "a Gtk tick callback id must never go to GLib.source_remove",
-  );
-});
-
-test("the canvas is the platform kit driven by the bar's emitted descriptor", () => {
-  const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
-  const layout = stripComments(readText("lib", "workbench", "layout.ts"));
+test("the workbench is an icon inventory built from the emitted descriptor", () => {
+  const inventory = stripComments(readText("lib", "workbench", "inventory.ts"));
+  const view = stripComments(readText("ui", "workbench", "Inventory.ts"));
   const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
+  const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
+  const manager = stripComments(readText("ui", "workbench", "Manager.ts"));
   const app = stripComments(readText("app.tsx"));
   const css = stripComments(readText("style.css"));
-  const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
 
-  // No demo layout and no re-implemented bar/panel markup.
-  assert.doesNotMatch(layout, /APP_LAYOUT|PANEL_ROWS|PANEL_CONTROL_ID/, "the demo tables are gone");
-  assert.doesNotMatch(canvas, /wb-bar|wb-prow|wb-panel\b|wb-spot/, "the canvas owns no bar/panel markup");
-  assert.match(canvas, /renderDesktopBar\(/, "the canvas renders through the shared kit");
-  assert.match(canvas, /DesktopNodeView\b/, "the kit's one host adapter mounts the nodes");
-  assert.match(canvas, /markNodeIds\(/, "node ids become stable widget markers");
-  assert.match(canvas, /collectMarked\(/, "slot controllers attach by node id");
-  assert.match(
-    canvas,
-    /secondary\.connect\("pressed", \(\) => props\.onSlot\(slot\.id, widget\)\)/,
-    "every icon slot keeps a manager gesture (secondary when a trigger owns the primary)",
+  // The pure builder is the one hierarchy source.
+  assert.match(inventory, /export function buildInventory\(/, "the inventory builder is exported");
+  assert.match(inventory, /kind: "consumer"/, "the tree root is a consumer");
+  assert.match(inventory, /panelInventory\(emitted\)/, "panels come from the emitted inventory");
+  assert.match(inventory, /panel\.trigger\?\.nodeId/, "a panel nests under its trigger");
+  assert.match(inventory, /BAR_TRIGGER_SLOT_ALIASES/, "the one bar-control/trigger seam is reused");
+  assert.match(inventory, /supported = false/, "an unsupported trigger is marked");
+  assert.match(inventory, /reason =/, "an unsupported/absent consumer carries a reason");
+  assert.doesNotMatch(inventory, /renderDesktop|DesktopNodeView/, "the builder does not render the desktop");
+  assert.doesNotMatch(
+    inventory,
+    /panel-settings|panel-wifi-popup|panel-battery-popup|panel-tray/,
+    "no panel id is invented in code",
   );
-  assert.match(canvas, /marker === openerId/, "only the v1 descriptor's panel-opener node toggles the legacy panel");
-  assert.doesNotMatch(canvas, /slot\.id\s*===/, "no slot id is special-cased");
-  assert.match(app, /ags-platform\/kit\/desktop\/style\.css/, "the app includes the kit stylesheet");
+
+  // The view renders the builder, selects icon rows, and never re-draws chrome.
+  assert.match(view, /buildInventory\(/, "the left pane renders the pure tree");
+  assert.match(view, /props\.onSelect\(/, "an icon row selects its manager");
+  assert.match(view, /iconPicture\(art,/, "an icon row shows its resolved art");
+  assert.match(view, /node\.groupCount/, "an icon row shows its group count");
+  assert.match(view, /node\.count/, "a panel/section row shows its nested icon count");
+  assert.doesNotMatch(view, /renderDesktopBar|renderDesktopPanels|DesktopNodeView/, "the inventory owns no desktop renderer");
+
+  // The screen wires the inventory + the existing manager; no canvas remains.
   assert.match(workbench, /barLayoutPath\(GLib\.get_user_state_dir\(\)\)/, "the descriptor is read from the XDG state home");
-  assert.match(workbench, /desktopFromBarLayout\(/, "the emitted artifact is adapted, not re-declared");
+  assert.match(workbench, /slotsFromBarLayout\(/, "the descriptor derives the engine slot addresses");
+  assert.match(workbench, /Inventory\(\{/, "the left pane is the inventory");
+  assert.match(workbench, /Manager\(\{/, "the right pane is the existing manager");
+  assert.match(workbench, /inventory\.rebuild\(\)/, "a corpus/palette/staging refresh rebuilds the tree");
+  assert.doesNotMatch(workbench, /renderDesktop|desktopFromBarLayout|Canvas|ZoomMode|setZoom/, "no canvas render path is left");
+  assert.match(manager, /export function Manager\(/, "the manager is a pane, not a popover");
+  assert.match(manager, /props\.engine\.popover\(\)/, "the manager content is the existing model");
+  assert.doesNotMatch(manager, /Gtk\.Popover|popdown\(|popup\(\)/, "the manager does not pop up");
   assert.match(descriptor, /bar layout descriptor not found - start the bar/, "the honest missing notice is pinned");
-  assert.match(descriptor, /media.*tray.*recording|unsupported/, "unsupported chrome is reported, not faked");
-  assert.doesNotMatch(css, /\.wb-bar\b|\.wb-prow\b|\.wb-panelctl\b|\.wb-spot\b/, "the workbench no longer copies the kit styling");
-  assert.match(css, /\.wb-missing\b/, "the missing-descriptor notice has a visible style");
+  assert.match(css, /\.wb-inv-missing\b/, "the missing-descriptor notice has a visible style");
+  assert.match(css, /\.wb-inv-row\b/, "the inventory has its own row style");
+  assert.match(app, /css:\s*style,/, "the workbench uses the one app sheet");
 });
 
-test("the panel inventory is descriptor data rendered through the kit", () => {
-  const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
-  const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
-  const panels = stripComments(readText("lib", "workbench", "panels.ts"));
-  const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
+test("the desktop mirror, its panel stack and zoom are deleted", () => {
+  for (const gone of [
+    ["ui", "workbench", "Canvas.ts"],
+    ["ui", "workbench", "Popover.ts"],
+    ["ui", "workbench", "icon-source.ts"],
+    ["lib", "workbench", "panels.ts"],
+  ]) {
+    assert.equal(existsSync(join(ROOT, ...gone)), false, `${gone.join("/")} is dead canvas code`);
+  }
+  const layout = stripComments(readText("lib", "workbench", "layout.ts"));
+  const engine = stripComments(readText("lib", "workbench", "engine.ts"));
+  const css = stripComments(readText("style.css"));
   const window = stripComments(readText("ui", "EditorWindow.tsx"));
-
-  // The adapter reads the emitted inventory + state and carries them through.
-  assert.match(descriptor, /readonly panels\?: readonly DesktopPanelDefinition\[\]/, "the artifact type carries the inventory");
-  assert.match(descriptor, /readonly state\?: DesktopState/, "the artifact type carries the state snapshot");
-  assert.match(descriptor, /panels: emitted\.panels/, "the inventory is passed through, not re-declared");
-  assert.match(descriptor, /state: emitted\.state/, "the state snapshot is passed through");
-  assert.match(descriptor, /BAR_TRIGGER_SLOT_ALIASES/, "the one bar-control/trigger seam is declared");
-  assert.match(descriptor, /panelSlotSites\(/, "panel icon slots become engine call sites");
-
-  // The canvas renders every panel through the kit's ONE entry point, inert.
-  assert.match(canvas, /renderDesktopPanels\(/, "the canvas renders the inventory through the kit");
-  assert.match(canvas, /inert: true/, "the panel tree is inert (the workbench attaches the only controllers)");
-  assert.match(canvas, /indexPanels\(/, "triggers come from the descriptor's trigger/parent/role fields");
-  assert.match(canvas, /openTrigger\(/, "trigger clicks open the named panel");
-  assert.match(canvas, /closeAll\(/, "click-away/Esc close the stack");
-  assert.match(canvas, /escape\(\): boolean/, "the canvas exposes the Esc close");
-  assert.match(window, /workbenchEscape\?\.\(\) === true/, "the window routes Esc to the open panels before hiding");
-  assert.match(canvas, /visiblePanels\(/, "the open state drives visibility");
-  assert.match(panels, /panel\?\.role === "page"/, "the page/popover stacking rule is the descriptor's role");
-  assert.doesNotMatch(workbench + canvas + panels, /panel-settings|panel-wifi-popup|panel-battery-popup/, "no panel id is invented in code");
-
-  // The kit's inert mode is what drops handlers; the workbench never passes
-  // panel handlers of its own.
-  assert.doesNotMatch(canvas, /handlers:\s*\{/, "the canvas passes no kit panel handlers");
+  assert.doesNotMatch(layout, /SCENE|ZOOM_MODES|zoomScale|ZoomMode/, "the scene/zoom geometry is gone");
+  assert.doesNotMatch(engine, /setZoom|zoomMode|panelVisible|togglePanel|setPanelOpen/, "the canvas chrome state is gone");
+  assert.doesNotMatch(css, /\.wb-stage\b|\.wb-wallpaper\b|\.wb-viewport\b|\.wb-host-surface\b|\.wb-zbtn\b/, "the canvas-only styles are gone");
+  assert.doesNotMatch(window, /workbenchEscape|registerEscape/, "the window no longer routes Esc to a canvas");
+  assert.match(window, /Gdk\.KEY_Escape[\s\S]*?self\.hide\(\)/, "Esc still hides the window");
 });
 
 test("the window size comes from the ags-icme layout tokens", () => {
@@ -436,34 +423,6 @@ test("main registers the window before appearance work and fails closed", () => 
   );
   assert.match(main, /catch\s*\(error\)[\s\S]*?app\.quit\(\)/, "a failed construction quits the instance");
 });
-
-test("the canvas mounts after a real allocation, inside a reactive root", () => {
-  // BUG-004 regression: a pre-map mount at scale 1 requested the full
-  // 1920x1080 scene and grew the layer-shell window to 1920x1125, pushing the
-  // footer off-screen. The canvas must defer the mount to the map tick, never
-  // mount at a zero/unknown scale, and own the node effects in a root so a
-  // remount disposes the previous tree.
-  const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
-  assert.match(canvas, /let currentScale = 0;/, "the scale starts unknown, not 1");
-  assert.match(canvas, /let dirty = true;/, "a pre-map repaint is deferred");
-  assert.match(canvas, /createRoot\(/, "the kit subtree mounts inside a reactive root");
-
-  const repaint = functionBody(canvas, "function repaint()");
-  assert.doesNotMatch(repaint, /mount\(currentScale\)/, "repaint never mounts at the unknown scale");
-  assert.match(repaint, /dirty = true;/, "repaint marks the canvas dirty");
-  assert.match(
-    repaint,
-    /if \(overlay\.get_width\(\) > 0 && overlay\.get_height\(\) > 0\) applyLayout\(\);/,
-    "repaint only applies once the overlay has an allocation",
-  );
-
-  const layout = functionBody(canvas, "function applyLayout()");
-  assert.match(layout, /if \(width <= 0 \|\| height <= 0\) return;/, "no allocation, no mount");
-  assert.match(layout, /if \(!dirty && mounted !== null && nextScale === currentScale\) return;/);
-  assert.match(canvas, /overflow: Gtk\.Overflow\.HIDDEN/, "the stage clips the scaled scene");
-  assert.match(canvas, /hexpand: true,\s*\n\s*vexpand: true,/, "the stage fills its window slot");
-});
-
 
 // ── 4. The live handler is the v3 pending-preserving one ───────────────────
 
