@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.13.0 — 2026-11-30
+
+- **The canvas opens the bar's real panels (REQ-015).** `ags-bar` v0.6.43
+  emits the full panel inventory (`panels`, the ten `DesktopPanelDefinition`s:
+  settings, the Wi-Fi and Bluetooth pages, the Wi-Fi/Bluetooth/battery popups,
+  the sound panel, the tray, the sound-settings popover and the speed-test
+  popover) and the declarative `state` snapshot alongside the bar. The adapter
+  passes both through unchanged; `ui/workbench/Canvas.ts` renders every panel
+  through `renderDesktopPanels` (inert) and mounts them in the scene.
+- Trigger wiring comes from the descriptor (`trigger.nodeId`, `parent`,
+  `role`): clicking the bar control a panel names opens that panel
+  (open/close toggle, replacing a different root), settings tiles open their
+  pages, popup gears open their in-panel popovers, a page's header back closes
+  one step, and click-away/Esc close the stack. `lib/workbench/panels.ts` is
+  the pure state machine that proves the behaviour headless. Primary click on
+  a control that opens a panel opens the panel; secondary click always opens
+  the icon's slot manager, so every icon slot inside a panel stays editable.
+- Every panel icon slot is an engine call site: its `(group, surface,
+  stateKey)` maps to `engine.slotBytes` and the group-scoped popover, by the
+  same `wb-node-<id>` controller path the bar slots use.
+- The v1 artifact without `panels` keeps the current single-panel behaviour;
+  when the inventory is present the legacy connectivity rows take the bar's
+  own `connectivity-*` ids and the inventory renders instead.
+- The scene is now inside a no-natural-size viewport: a fit-scale panel keeps
+  CSS font sizes, so its natural width can exceed its scaled descriptor width.
+  The viewport keeps the layer-shell window at its 1280x800 default (the
+  BUG-004 class) and the panel host box supplies the `.${family}-surface` glass
+  the kit expects.
+- Tuple: `ags-platform` v1.6.0 (the panel kit) / `contracts` v0.14.0.
+- Fixtures: the eleven existing fixtures stay green; `panels` renders the ten
+  declared panels once by id with their slots in declared order, `panels-
+  trigger` covers open/toggle/sub-panel/back/click-away/state refusal,
+  `panels-slot` opens the manager from panel icons, and `panels-inert` proves
+  zero handlers. `tests/fixtures/bar-layout-panels.json` is the real v0.6.43
+  emitter output (provenance beside it).
+- Live proof: the settings panel and the Wi-Fi popup were opened through their
+  bar triggers on the running app; the Wi-Fi page opened from the settings
+  tile; click-away and Esc closed the stack without hiding the window.
+
 ## v0.12.1 — 2026-11-30
 
 - **Live window sizing fixed (BUG-004).** The workbench canvas used to mount

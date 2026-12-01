@@ -121,18 +121,24 @@ process.
 The window body is the workbench (REQ-149, `dotfiles-v3` slice 4b): one screen,
 two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
 
-- **Canvas** - the REAL bar, not a demo table. `ags-bar` v0.6.41 emits
-  `$XDG_STATE_HOME/ags/bar-layout.json` (order, live conditionals, real
-  settings-panel rows); `lib/workbench/descriptor.ts` adapts it to the platform
+- **Canvas** - the REAL bar and its panels, not a demo table. `ags-bar`
+  v0.6.43 emits `$XDG_STATE_HOME/ags/bar-layout.json` (order, live
+  conditionals, the legacy settings rows, the full `panels` inventory and the
+  `state` snapshot); `lib/workbench/descriptor.ts` adapts it to the platform
   `DesktopBarDescriptor`, and the canvas mounts the ONE shared kernel renderer
-  (`renderDesktopBar` + `DesktopNodeView` from `ags-platform/kit/desktop`).
-  The 48/28/340/44/20/10 metrics, widget classes and panel chrome are the
-  kit's, not a workbench copy. Ink is the surface contract's result
-  (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`). The panel starts
-  CLOSED and the descriptor's own `panel-opener` node toggles it. Every node
-  renders inert; a slot controller is attached by node id, so every icon slot
-  opens its category manager. A missing/unreadable descriptor shows "bar
-  layout descriptor not found - start the bar" - never a fake layout. Zoom is
+  (`renderDesktopBar` + `renderDesktopPanels` + `DesktopNodeView` from
+  `ags-platform/kit/desktop`). The 48/28/340/44/20/10 metrics, widget classes
+  and panel chrome are the kit's, not a workbench copy. Ink is the surface
+  contract's result (`wallpaper -> on_backdrop`, `dark-glass -> on_surface`).
+  Every panel is rendered inert; the descriptor's `trigger.nodeId`/`parent`/
+  `role` fields open it (bar control -> panel, settings tile -> page, popup
+  gear -> popover), and `lib/workbench/panels.ts` owns the open stack, the
+  page/popover visibility rule and the click-away/Esc close. The v1 artifact
+  without `panels` keeps the panel-opener/connectivity-panel path. Every icon
+  slot (bar or panel) gets a slot controller by node id, so it opens its
+  category manager; a primary click that opens a panel leaves the manager on
+  the secondary click. A missing/unreadable descriptor shows "bar layout
+  descriptor not found - start the bar" - never a fake layout. Zoom is
   explicit: fit / 1:1 / 2x inspection, rendered as a metric-scaled descriptor.
   The canvas mounts only after the window has a real allocation and scales
   the scene to FIT it (never at 1:1 before the map): a pre-map full-scene
@@ -203,6 +209,7 @@ two overlays, one footer, per `dotfiles-v3/docs/icon-workbench/DESIGN.md`.
 
 `lib/workbench/` is pure (node-testable): `layout.ts` (geometry + the slot
 types), `descriptor.ts` (the emitted artifact -> platform descriptor + slots),
+`panels.ts` (the panel inventory index + open/close stack),
 `manifest-read.ts` (the schema_major 2 row reader: surface, serves,
 styles, surface_styles, state table, per-row state/style), `corpus.ts` (the
 corpus model built from those rows plus the CLI's art table),
@@ -214,13 +221,15 @@ cache) and `engine.ts` (staging, popover models, the typed save plan).
 `lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
 view plus the GJS write executor and the XDG disk cache.
 
-The executable acceptance contract is the eleven-fixture suite adapted from the
-validated mockup:
+The executable acceptance contract is the fifteen-fixture suite adapted from
+the validated mockup:
 
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity, corpus,
-                                    # placeholder, canvas - 11/11
+                                    # placeholder, canvas, panels,
+                                    # panels-trigger, panels-slot,
+                                    # panels-inert - 15/15
 node tests/workbench.mjs            # engine + corpus-reader unit suite
 ```
 
@@ -235,7 +244,12 @@ missing art table, and the slot must paint once the show lands. The `canvas`
 fixture renders `tests/fixtures/bar-layout.json` - a byte copy of the real
 `ags-bar` v0.6.41 emitter output (provenance beside it) - through the platform
 kit and pins every declared node exactly once, every slot address, the closed
-panel/opener, the reported unsupported chrome and the missing notice. The fixture
+panel/opener, the reported unsupported chrome and the missing notice. The
+`panels` family renders `tests/fixtures/bar-layout-panels.json` (the real
+v0.6.43 output): every declared panel once by id with its icon slots in
+declared order, every panel slot mapped to an engine slot, trigger
+open/close/sub-panel/back/click-away, the slot manager from a panel icon, and
+zero handlers on the inert tree. The fixture
 file's header records the two honest adaptations: the mockup was a browser page (so
 `syntax` is module-load + ASCII-chrome audit and compile is
 `make typecheck`/`make bundle`), and GTK widget pixels are not measurable from
@@ -293,16 +307,16 @@ substitution change lands in both repos plus the fixture.
 
 ## Local development
 
-The program tuple is `ags-platform` `v1.5.0` (Generations v3 Appearance
-consumer with the required `surface.window` role, the desktop kit and the
-media-controls/settings icon-registry release) / `contracts`
+The program tuple is `ags-platform` `v1.6.0` (Generations v3 Appearance
+consumer with the required `surface.window` role, the desktop kit with the
+full panel inventory, and the media-controls/settings icon-registry release) / `contracts`
 `v0.14.0` (generation + appearance token vocabulary plus the host-defaults,
 format-aware-consumer and window-role vocabulary) / `dotfiles-assets`. Those
 tags are local-only in this run; the local gates use a gitignored symlink under
 `.dev/`.
 
 ```sh
-ln -s ../../../ags-platform .dev/ags-platform/v1.5.0   # or use AGS_PLATFORM_DEV
+ln -s ../../../ags-platform .dev/ags-platform/v1.6.0   # or use AGS_PLATFORM_DEV
 make test          # pure unit tests (Node only)
 make conformance   # manifest + handler + template gate
 make drift         # shared event client <-> contracts drift gate

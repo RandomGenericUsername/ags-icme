@@ -22,7 +22,7 @@
 - [REQ-012-surface-style-flip/ticket.md](./REQ-012-surface-style-flip/ticket.md) — Stage surface style flips through itr v0.5.0 set-surface-style | `done` | links: worktree .worktrees/REQ-012/, branch ticket/REQ-012-surface-style-flip
 - [REQ-013-workbench-regression-placeholder-add/ticket.md](./REQ-013-workbench-regression-placeholder-add/ticket.md) — Fix the empty workbench corpus, panel/chevron chrome, open latency and add placeholder insertion | `done` | links: worktree .worktrees/REQ-013/, branch ticket/REQ-013-workbench-regression-placeholder-add
 - [REQ-014-descriptor-driven-canvas/ticket.md](./REQ-014-descriptor-driven-canvas/ticket.md) — Render the real bar on the canvas from the bar's emitted descriptor via the platform desktop kit | `done` | tag: v0.12.0 | links: worktree .worktrees/REQ-014/, branch ticket/REQ-014-descriptor-driven-canvas
-- [REQ-015-desktop-panels-canvas/ticket.md](./REQ-015-desktop-panels-canvas/ticket.md) — Open the bar's real desktop panels on the canvas from the emitted descriptor | `in-progress` | links: worktree .worktrees/REQ-015/, branch ticket/REQ-015-desktop-panels-canvas
+- [REQ-015-desktop-panels-canvas/ticket.md](./REQ-015-desktop-panels-canvas/ticket.md) — Open the bar's real desktop panels on the canvas from the emitted descriptor | `done` | tag: v0.13.0 | links: worktree .worktrees/REQ-015/, branch ticket/REQ-015-desktop-panels-canvas
 
 ## Bugs
 
