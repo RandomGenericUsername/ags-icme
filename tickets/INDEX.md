@@ -24,6 +24,7 @@
 - [REQ-014-descriptor-driven-canvas/ticket.md](./REQ-014-descriptor-driven-canvas/ticket.md) — Render the real bar on the canvas from the bar's emitted descriptor via the platform desktop kit | `done` | tag: v0.12.0 | links: worktree .worktrees/REQ-014/, branch ticket/REQ-014-descriptor-driven-canvas
 - [REQ-015-desktop-panels-canvas/ticket.md](./REQ-015-desktop-panels-canvas/ticket.md) — Open the bar's real desktop panels on the canvas from the emitted descriptor | `done` | tag: v0.13.0 | links: worktree .worktrees/REQ-015/, branch ticket/REQ-015-desktop-panels-canvas
 - [REQ-016-icon-inventory-hierarchy/ticket.md](./REQ-016-icon-inventory-hierarchy/ticket.md) — Replace the desktop-mirror canvas with a descriptor-driven icon inventory | `done` | tag: v0.14.0 | links: worktree .worktrees/REQ-016/, branch ticket/REQ-016-icon-inventory-hierarchy
+- [REQ-017-save-safety-correctness/ticket.md](./REQ-017-save-safety-correctness/ticket.md) — Make the existing workbench save path safe and correct | `done` | tag: v0.15.0 | links: worktree .worktrees/REQ-017/, branch ticket/REQ-017-save-safety-correctness
 
 ## Bugs
 
