@@ -1,0 +1,988 @@
+{
+  "version": 1,
+  "bar": [
+    {
+      "kind": "workspaces",
+      "inert": true
+    },
+    {
+      "kind": "clock",
+      "text": "20:14",
+      "inert": true
+    },
+    {
+      "kind": "media",
+      "slot": "bar-media",
+      "inert": true
+    },
+    {
+      "kind": "tray",
+      "slot": "bar-tray",
+      "inert": true
+    },
+    {
+      "kind": "recording",
+      "slot": "bar-recording",
+      "inert": true
+    },
+    {
+      "kind": "audio",
+      "slot": "bar-audio",
+      "group": "volume",
+      "surface": "wallpaper",
+      "stateKey": "volume-medium"
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-mic",
+      "group": "microphone",
+      "surface": "wallpaper",
+      "stateKey": "microphone-mic-on",
+      "iconSize": 28
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-battery",
+      "group": "battery",
+      "surface": "wallpaper",
+      "stateKey": "discharging-75",
+      "iconSize": 36
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-bluetooth",
+      "group": "bluetooth",
+      "surface": "wallpaper",
+      "stateKey": "bluetooth-on",
+      "iconSize": 28
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-network",
+      "group": "network",
+      "surface": "wallpaper",
+      "stateKey": "wifi-full",
+      "iconSize": 28
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-btop",
+      "group": "btop",
+      "surface": "wallpaper",
+      "stateKey": "btop",
+      "iconSize": 28
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-thunderbird",
+      "group": "thunderbird",
+      "surface": "wallpaper",
+      "stateKey": "thunderbird",
+      "iconSize": 28
+    },
+    {
+      "kind": "panel-opener",
+      "slot": "bar-settings",
+      "target": "settings-panel",
+      "group": "settings",
+      "surface": "wallpaper",
+      "stateKey": "default"
+    },
+    {
+      "kind": "icon",
+      "slot": "bar-power",
+      "group": "power-menu",
+      "surface": "wallpaper",
+      "stateKey": "default",
+      "iconSize": 28
+    }
+  ],
+  "panel": {
+    "id": "settings-panel",
+    "rows": [
+      {
+        "kind": "row",
+        "slot": "panel-wifi",
+        "group": "settings-panel",
+        "surface": "dark-glass",
+        "stateKey": "wifi-signal-full",
+        "iconSize": 20,
+        "label": "Wi-Fi",
+        "sub": "garuda-5G · 82%"
+      },
+      {
+        "kind": "row",
+        "slot": "panel-bluetooth",
+        "group": "settings-panel",
+        "surface": "dark-glass",
+        "stateKey": "bluetooth",
+        "iconSize": 20,
+        "label": "Bluetooth",
+        "sub": "Garuda Buds · 76%"
+      },
+      {
+        "kind": "row",
+        "slot": "panel-hyprmod",
+        "group": "settings-panel",
+        "surface": "dark-glass",
+        "stateKey": "hyprmod",
+        "iconSize": 20,
+        "label": "Hyprmod",
+        "sub": ""
+      },
+      {
+        "kind": "row",
+        "slot": "panel-display",
+        "group": "brightness",
+        "surface": "dark-glass",
+        "stateKey": "default",
+        "iconSize": 20,
+        "label": "Display",
+        "sub": "Brightness"
+      },
+      {
+        "kind": "row",
+        "slot": "panel-audio",
+        "group": "volume",
+        "surface": "dark-glass",
+        "stateKey": "volume-medium",
+        "iconSize": 20,
+        "label": "Sound",
+        "sub": "60%"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": "panel-settings",
+      "title": "Settings",
+      "family": "settings",
+      "role": "main",
+      "class": "settings-surface",
+      "width": 312,
+      "trigger": {
+        "nodeId": "settings",
+        "openStateKey": "settingsOpen"
+      },
+      "sections": [
+        {
+          "id": "panel-wifi",
+          "kind": "tile",
+          "title": "Wi-Fi",
+          "subtitle": "garuda-5G · 82%",
+          "elements": [
+            {
+              "kind": "icon-toggle",
+              "id": "panel-wifi-power",
+              "group": "settings-panel",
+              "surface": "dark-glass",
+              "stateKey": "wifi-signal-full",
+              "offStateKey": "wifi-off",
+              "value": true,
+              "tooltip": "Toggle Wi-Fi"
+            }
+          ]
+        },
+        {
+          "id": "panel-bluetooth",
+          "kind": "tile",
+          "title": "Bluetooth",
+          "subtitle": "Garuda Buds · 76%",
+          "elements": [
+            {
+              "kind": "icon-toggle",
+              "id": "panel-bluetooth-power",
+              "group": "settings-panel",
+              "surface": "dark-glass",
+              "stateKey": "bluetooth",
+              "offStateKey": "bluetooth-off",
+              "value": true,
+              "tooltip": "Toggle Bluetooth"
+            }
+          ]
+        },
+        {
+          "id": "panel-hyprmod-action",
+          "kind": "plain",
+          "elements": [
+            {
+              "kind": "button",
+              "id": "panel-hyprmod",
+              "label": "Hyprmod",
+              "style": "mini",
+              "slot": {
+                "group": "settings-panel",
+                "surface": "dark-glass",
+                "stateKey": "hyprmod"
+              }
+            }
+          ]
+        },
+        {
+          "id": "panel-display-card",
+          "kind": "card",
+          "title": "Display",
+          "elements": [
+            {
+              "kind": "slider",
+              "id": "panel-display-slider",
+              "group": "brightness",
+              "surface": "dark-glass",
+              "stateKey": "default",
+              "value": 64,
+              "min": 1,
+              "max": 100,
+              "step": 1,
+              "iconSize": 16,
+              "tooltip": "Brightness"
+            }
+          ]
+        },
+        {
+          "id": "panel-audio-card",
+          "kind": "card",
+          "title": "Sound",
+          "elements": [
+            {
+              "kind": "slider",
+              "id": "panel-audio-slider",
+              "group": "volume",
+              "surface": "dark-glass",
+              "stateKey": "volume-medium",
+              "value": 60,
+              "min": 0,
+              "max": 100,
+              "step": 1,
+              "iconSize": 17,
+              "tooltip": "60%"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "panel-settings-wifi",
+      "title": "Wi-Fi (settings page)",
+      "family": "settings",
+      "role": "page",
+      "class": "settings-surface",
+      "width": 312,
+      "keyboard": true,
+      "parent": "panel-settings",
+      "trigger": {
+        "nodeId": "panel-wifi",
+        "openStateKey": "settingsOpen"
+      },
+      "header": {
+        "back": true,
+        "title": "Wi-Fi",
+        "controls": [
+          {
+            "kind": "switch",
+            "id": "panel-settings-wifi-header-power",
+            "label": "Wi-Fi",
+            "value": true
+          }
+        ]
+      },
+      "sections": [
+        {
+          "id": "panel-settings-wifi-list",
+          "kind": "list",
+          "title": "Known Networks",
+          "elements": [
+            {
+              "kind": "row",
+              "id": "panel-settings-wifi-known",
+              "group": "settings-panel",
+              "surface": "dark-glass",
+              "stateKey": "wifi-signal-full",
+              "iconSize": 30,
+              "title": "garuda-5G",
+              "subtitle": "Saved",
+              "chevron": true,
+              "active": true
+            },
+            {
+              "kind": "detail",
+              "id": "panel-settings-wifi-ip",
+              "label": "IP / iface",
+              "value": "192.168.1.42"
+            }
+          ]
+        }
+      ],
+      "footer": [
+        {
+          "kind": "footer-row",
+          "id": "panel-settings-wifi-footer",
+          "group": "settings-panel",
+          "surface": "dark-glass",
+          "stateKey": "settings",
+          "title": "Wi-Fi Settings",
+          "note": "opens nm-connection-editor"
+        }
+      ]
+    },
+    {
+      "id": "panel-settings-bluetooth",
+      "title": "Bluetooth (settings page)",
+      "family": "settings",
+      "role": "page",
+      "class": "settings-surface",
+      "width": 312,
+      "parent": "panel-settings",
+      "trigger": {
+        "nodeId": "panel-bluetooth",
+        "openStateKey": "settingsOpen"
+      },
+      "header": {
+        "back": true,
+        "title": "Bluetooth",
+        "controls": [
+          {
+            "kind": "switch",
+            "id": "panel-settings-bluetooth-header-power",
+            "label": "Bluetooth",
+            "value": true
+          }
+        ]
+      },
+      "sections": [
+        {
+          "id": "panel-settings-bluetooth-list",
+          "kind": "list",
+          "title": "Connected",
+          "elements": [
+            {
+              "kind": "row",
+              "id": "panel-settings-bluetooth-connected",
+              "group": "settings-panel",
+              "surface": "dark-glass",
+              "stateKey": "bluetooth-signal-full",
+              "iconSize": 30,
+              "title": "Garuda Buds",
+              "subtitle": "Connected",
+              "chevron": true,
+              "active": true
+            }
+          ]
+        },
+        {
+          "id": "panel-settings-bluetooth-disclosure",
+          "kind": "disclosure",
+          "title": "Nearby",
+          "count": "2",
+          "expanded": false,
+          "elements": []
+        }
+      ],
+      "footer": [
+        {
+          "kind": "footer-row",
+          "id": "panel-settings-bluetooth-footer",
+          "group": "settings-panel",
+          "surface": "dark-glass",
+          "stateKey": "settings",
+          "title": "Bluetooth Settings",
+          "note": "opens blueman-manager"
+        }
+      ]
+    },
+    {
+      "id": "panel-wifi-popup",
+      "title": "Wi-Fi popup",
+      "family": "wifi",
+      "role": "popover",
+      "class": "wifi-panel",
+      "width": 352,
+      "keyboard": true,
+      "scroll": true,
+      "trigger": {
+        "nodeId": "network",
+        "openStateKey": "wifiOpen"
+      },
+      "header": {
+        "title": "Wi-Fi",
+        "subtitle": "Connected to garuda-5G",
+        "slot": {
+          "group": "settings-panel",
+          "surface": "dark-glass",
+          "stateKey": "wifi-signal-full"
+        },
+        "controls": [
+          {
+            "kind": "switch",
+            "id": "panel-wifi-popup-power",
+            "label": "Wi-Fi",
+            "value": true
+          },
+          {
+            "kind": "button",
+            "id": "panel-wifi-popup-gear",
+            "label": "Speed test settings",
+            "style": "ghost",
+            "slot": {
+              "group": "settings-panel",
+              "surface": "dark-glass",
+              "stateKey": "settings"
+            }
+          }
+        ]
+      },
+      "sections": [
+        {
+          "id": "panel-wifi-popup-connected",
+          "kind": "card",
+          "title": "Connected",
+          "elements": [
+            {
+              "kind": "hero",
+              "id": "panel-wifi-popup-ssid",
+              "primary": "garuda-5G",
+              "secondary": "Excellent · Connected"
+            },
+            {
+              "kind": "detail",
+              "id": "panel-wifi-popup-ip",
+              "label": "IP",
+              "value": "192.168.1.42"
+            },
+            {
+              "kind": "detail",
+              "id": "panel-wifi-popup-mac",
+              "label": "MAC",
+              "value": "A4:83:E7:12:9C:04"
+            }
+          ]
+        },
+        {
+          "id": "panel-wifi-popup-known",
+          "kind": "list",
+          "title": "Known",
+          "elements": [
+            {
+              "kind": "row",
+              "id": "panel-wifi-popup-known-row",
+              "group": "settings-panel",
+              "surface": "dark-glass",
+              "stateKey": "wifi-signal-full",
+              "iconSize": 30,
+              "title": "garuda-5G",
+              "subtitle": "Saved",
+              "active": true,
+              "chevron": false
+            },
+            {
+              "kind": "disclosure",
+              "id": "panel-wifi-popup-nearby",
+              "title": "Nearby",
+              "count": "8",
+              "expanded": false,
+              "elements": []
+            }
+          ]
+        }
+      ],
+      "footer": [
+        {
+          "kind": "footer-row",
+          "id": "panel-wifi-popup-footer",
+          "group": "settings-panel",
+          "surface": "dark-glass",
+          "stateKey": "settings",
+          "title": "Network settings",
+          "note": "opens nm-connection-editor",
+          "hint": "Open"
+        }
+      ]
+    },
+    {
+      "id": "panel-bluetooth-popup",
+      "title": "Bluetooth popup",
+      "family": "bluetooth",
+      "role": "popover",
+      "class": "bt-panel",
+      "width": 352,
+      "scroll": true,
+      "trigger": {
+        "nodeId": "bluetooth",
+        "openStateKey": "bluetoothOpen"
+      },
+      "header": {
+        "title": "Bluetooth",
+        "subtitle": "Connected to Garuda Buds",
+        "slot": {
+          "group": "settings-panel",
+          "surface": "dark-glass",
+          "stateKey": "bluetooth"
+        },
+        "controls": [
+          {
+            "kind": "switch",
+            "id": "panel-bluetooth-popup-power",
+            "label": "Bluetooth",
+            "value": true
+          }
+        ]
+      },
+      "sections": [
+        {
+          "id": "panel-bluetooth-popup-connected",
+          "kind": "list",
+          "title": "Connected",
+          "elements": [
+            {
+              "kind": "row",
+              "id": "panel-bluetooth-popup-connected-row",
+              "group": "settings-panel",
+              "surface": "dark-glass",
+              "stateKey": "bluetooth-signal-full",
+              "iconSize": 30,
+              "title": "Garuda Buds",
+              "subtitle": "Connected · 76%",
+              "active": true,
+              "chevron": false
+            },
+            {
+              "kind": "detail",
+              "id": "panel-bluetooth-popup-battery",
+              "label": "Battery",
+              "value": "76%"
+            }
+          ]
+        },
+        {
+          "id": "panel-bluetooth-popup-devices",
+          "kind": "list",
+          "title": "Paired",
+          "elements": [
+            {
+              "kind": "section-header",
+              "id": "panel-bluetooth-popup-paired-count",
+              "title": "Devices",
+              "count": "3"
+            },
+            {
+              "kind": "disclosure",
+              "id": "panel-bluetooth-popup-nearby",
+              "title": "Nearby",
+              "count": "2",
+              "expanded": false,
+              "elements": []
+            }
+          ]
+        }
+      ],
+      "footer": [
+        {
+          "kind": "footer-row",
+          "id": "panel-bluetooth-popup-footer",
+          "group": "settings-panel",
+          "surface": "dark-glass",
+          "stateKey": "settings",
+          "title": "Bluetooth Settings",
+          "note": "opens Blueman (Adapter 00:1A:7D:DA:71:13)"
+        }
+      ]
+    },
+    {
+      "id": "panel-battery-popup",
+      "title": "Battery popup",
+      "family": "battery",
+      "role": "popover",
+      "width": 312,
+      "trigger": {
+        "nodeId": "battery",
+        "openStateKey": "batteryOpen"
+      },
+      "visibleWhen": {
+        "kind": "equals",
+        "key": "batteryPresent",
+        "value": true
+      },
+      "header": {
+        "title": "Battery",
+        "reading": "75%",
+        "slot": {
+          "group": "battery",
+          "surface": "dark-glass",
+          "stateKey": "discharging-75"
+        }
+      },
+      "sections": [
+        {
+          "id": "panel-battery-popup-hero",
+          "kind": "plain",
+          "elements": [
+            {
+              "kind": "hero",
+              "id": "panel-battery-popup-remaining",
+              "variant": "battery",
+              "primary": "3h 10m",
+              "secondary": "remaining"
+            },
+            {
+              "kind": "divider",
+              "id": "panel-battery-popup-divider"
+            },
+            {
+              "kind": "section-header",
+              "id": "panel-battery-popup-mode-header",
+              "title": "POWER MODE"
+            },
+            {
+              "kind": "segmented",
+              "id": "panel-battery-popup-mode",
+              "variant": "variant",
+              "options": [
+                {
+                  "id": "Powersave",
+                  "label": "Powersave",
+                  "active": false
+                },
+                {
+                  "id": "Balanced",
+                  "label": "Balanced",
+                  "active": true
+                },
+                {
+                  "id": "Performance",
+                  "label": "Performance",
+                  "active": false
+                }
+              ]
+            },
+            {
+              "kind": "segmented",
+              "id": "panel-battery-popup-variant",
+              "variant": "variant",
+              "label": "VARIANT",
+              "options": [
+                {
+                  "id": "Balanced",
+                  "label": "Balanced",
+                  "active": true
+                },
+                {
+                  "id": "Balanced++",
+                  "label": "Balanced++",
+                  "active": false
+                }
+              ],
+              "visibleWhen": {
+                "kind": "not",
+                "condition": {
+                  "kind": "equals",
+                  "key": "powerVariantCount",
+                  "value": 1
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "footer": [
+        {
+          "kind": "footer-row",
+          "id": "panel-battery-popup-footer",
+          "group": "settings-panel",
+          "surface": "dark-glass",
+          "stateKey": "settings",
+          "title": "Power Options",
+          "note": "opens power-options-gtk"
+        }
+      ]
+    },
+    {
+      "id": "panel-audio",
+      "title": "Sound panel",
+      "family": "audio",
+      "role": "popover",
+      "class": "audio-panel",
+      "width": 352,
+      "scroll": true,
+      "trigger": {
+        "nodeId": "audio-output",
+        "openStateKey": "audioOpen"
+      },
+      "sections": [
+        {
+          "id": "panel-audio-output",
+          "kind": "plain",
+          "elements": [
+            {
+              "kind": "section-header",
+              "id": "panel-audio-output-header",
+              "title": "Output"
+            },
+            {
+              "kind": "hero",
+              "id": "panel-audio-output-level",
+              "variant": "audio",
+              "primary": "60",
+              "secondary": "%"
+            },
+            {
+              "kind": "slider",
+              "id": "panel-audio-output-slider",
+              "group": "volume",
+              "surface": "dark-glass",
+              "stateKey": "volume-medium",
+              "value": 60,
+              "muted": false,
+              "iconSize": 17,
+              "tooltip": "Toggle mute"
+            },
+            {
+              "kind": "button",
+              "id": "panel-audio-gear",
+              "label": "Settings",
+              "style": "ghost",
+              "slot": {
+                "group": "settings-panel",
+                "surface": "dark-glass",
+                "stateKey": "settings"
+              }
+            }
+          ]
+        },
+        {
+          "id": "panel-audio-deck",
+          "kind": "plain",
+          "elements": [
+            {
+              "kind": "segmented",
+              "id": "panel-audio-deck-tabs",
+              "variant": "chip",
+              "options": [
+                {
+                  "id": "playing",
+                  "label": "Playing",
+                  "active": true
+                },
+                {
+                  "id": "mixer",
+                  "label": "Mixer"
+                }
+              ]
+            },
+            {
+              "kind": "row",
+              "id": "panel-audio-track",
+              "group": "media",
+              "surface": "dark-glass",
+              "stateKey": "playing",
+              "title": "Blind Spot",
+              "subtitle": "Låpsley",
+              "chevron": false
+            }
+          ]
+        },
+        {
+          "id": "panel-audio-input",
+          "kind": "disclosure",
+          "title": "Input",
+          "subtitle": "Microphone",
+          "expanded": false,
+          "elements": [
+            {
+              "kind": "slider",
+              "id": "panel-audio-input-slider",
+              "group": "microphone",
+              "surface": "dark-glass",
+              "stateKey": "microphone-mic-on",
+              "value": 0,
+              "iconSize": 17,
+              "tooltip": "Toggle mute"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "panel-tray",
+      "title": "Now playing",
+      "family": "tray",
+      "role": "popover",
+      "class": "audio-tray",
+      "width": 300,
+      "trigger": {
+        "nodeId": "media-strip",
+        "openStateKey": "trayOpen"
+      },
+      "sections": [
+        {
+          "id": "panel-tray-body",
+          "kind": "plain",
+          "elements": [
+            {
+              "kind": "section-header",
+              "id": "panel-tray-caption",
+              "title": "Now playing"
+            },
+            {
+              "kind": "row",
+              "id": "panel-tray-track",
+              "group": "media",
+              "surface": "dark-glass",
+              "stateKey": "playing",
+              "title": "Blind Spot",
+              "subtitle": "Låpsley",
+              "chevron": false
+            },
+            {
+              "kind": "disclosure",
+              "id": "panel-tray-players",
+              "title": "Players",
+              "count": "1",
+              "expanded": true,
+              "elements": []
+            }
+          ]
+        }
+      ],
+      "footer": [
+        {
+          "kind": "button",
+          "id": "panel-tray-open",
+          "label": "Open sound panel",
+          "style": "primary",
+          "slot": {
+            "group": "volume",
+            "surface": "dark-glass",
+            "stateKey": "volume-medium"
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel-audio-settings",
+      "title": "Sound settings",
+      "family": "audio",
+      "role": "popover",
+      "class": "audio-settings",
+      "width": 280,
+      "parent": "panel-audio",
+      "trigger": {
+        "nodeId": "panel-audio-gear",
+        "openStateKey": "audioSettingsOpen"
+      },
+      "visibleWhen": {
+        "kind": "equals",
+        "key": "audioSettingsOpen",
+        "value": true
+      },
+      "sections": [
+        {
+          "id": "panel-audio-settings-body",
+          "kind": "plain",
+          "elements": [
+            {
+              "kind": "section-header",
+              "id": "panel-audio-settings-header",
+              "title": "Settings"
+            },
+            {
+              "kind": "switch",
+              "id": "panel-audio-settings-media",
+              "label": "Bar media widget",
+              "subtitle": "Show the now-playing strip in the top bar.",
+              "value": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "panel-wifi-speedtest",
+      "title": "Speed test settings",
+      "family": "wifi",
+      "role": "popover",
+      "class": "wifi-panel",
+      "width": 280,
+      "parent": "panel-wifi-popup",
+      "trigger": {
+        "nodeId": "panel-wifi-popup-gear",
+        "openStateKey": "wifiSpeedtestOpen"
+      },
+      "visibleWhen": {
+        "kind": "equals",
+        "key": "wifiSpeedtestOpen",
+        "value": true
+      },
+      "header": {
+        "title": "Speed test"
+      },
+      "sections": [
+        {
+          "id": "panel-wifi-speedtest-body",
+          "kind": "plain",
+          "elements": [
+            {
+              "kind": "switch",
+              "id": "panel-wifi-speedtest-on-connect",
+              "label": "Auto-run on connect",
+              "value": true
+            },
+            {
+              "kind": "switch",
+              "id": "panel-wifi-speedtest-notify",
+              "label": "Notify on each test",
+              "subtitle": "A card per run, in the notification stack",
+              "value": false
+            },
+            {
+              "kind": "segmented",
+              "id": "panel-wifi-speedtest-interval",
+              "variant": "chip",
+              "label": "Interval",
+              "options": [
+                {
+                  "id": "300000",
+                  "label": "5m",
+                  "active": false
+                },
+                {
+                  "id": "900000",
+                  "label": "15m",
+                  "active": true
+                },
+                {
+                  "id": "1800000",
+                  "label": "30m",
+                  "active": false
+                },
+                {
+                  "id": "0",
+                  "label": "Off",
+                  "active": false
+                }
+              ]
+            },
+            {
+              "kind": "button",
+              "id": "panel-wifi-speedtest-run",
+              "label": "Run now",
+              "style": "primary"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "state": {
+    "settingsOpen": true,
+    "wifiOpen": false,
+    "bluetoothOpen": false,
+    "batteryOpen": false,
+    "audioOpen": true,
+    "trayOpen": false,
+    "audioSettingsOpen": true,
+    "wifiSpeedtestOpen": false,
+    "wifiEnabled": true,
+    "bluetoothPowered": true,
+    "batteryPresent": true,
+    "powerVariantCount": 2
+  }
+}

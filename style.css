@@ -600,6 +600,18 @@ window#icon-color-mapping-editor-window {
 }
 .wb-staged { outline: 2px solid @tertiary; outline-offset: 2px; }
 
+/* REQ-015: the kit's panel body sits inside the host's `.${family}-surface`
+   box. ags-bar paints those surfaces in its own sheet (which an app cannot
+   import); the workbench supplies the host glass here from the same palette
+   roles. The clip frame caps a fit-scale panel at its descriptor width. */
+.wb-viewport { background-color: transparent; border: none; }
+.wb-host-surface {
+  background-color: alpha(@surface, 0.96);
+  border: 1px solid alpha(@on_surface, 0.13);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px alpha(#000000, 0.45);
+}
+
 /* Missing/unreadable descriptor: the canvas shows this notice, never a fake
    layout. */
 .wb-missing-host { background-color: alpha(#000000, 1); }

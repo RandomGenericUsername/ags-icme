@@ -237,9 +237,9 @@ test("the contracts v0.14.0 schema keeps restart invalid for this app", () => {
   assert.equal(IDENTITY.holdsUnsavedState, true);
 });
 
-test("the Makefile pins the v1.5.0 desktop-kit provider and v0.14.0 contracts", () => {
+test("the Makefile pins the v1.6.0 desktop-panel kit and v0.14.0 contracts", () => {
   const makefile = readText("Makefile");
-  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.5\.0$/m);
+  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.6\.0$/m);
   assert.match(makefile, /^CONTRACTS_VERSION := v0\.14\.0$/m);
 });
 
@@ -355,10 +355,10 @@ test("the canvas is the platform kit driven by the bar's emitted descriptor", ()
   assert.match(canvas, /collectMarked\(/, "slot controllers attach by node id");
   assert.match(
     canvas,
-    /button\.connect\("clicked", \(\) => props\.onSlot\(id, button\)\)/,
-    "every slot click opens its category manager",
+    /secondary\.connect\("pressed", \(\) => props\.onSlot\(slot\.id, widget\)\)/,
+    "every icon slot keeps a manager gesture (secondary when a trigger owns the primary)",
   );
-  assert.match(canvas, /id === openerId/, "only the descriptor's panel-opener node toggles the panel");
+  assert.match(canvas, /marker === openerId/, "only the v1 descriptor's panel-opener node toggles the legacy panel");
   assert.doesNotMatch(canvas, /slot\.id\s*===/, "no slot id is special-cased");
   assert.match(app, /ags-platform\/kit\/desktop\/style\.css/, "the app includes the kit stylesheet");
   assert.match(workbench, /barLayoutPath\(GLib\.get_user_state_dir\(\)\)/, "the descriptor is read from the XDG state home");
@@ -367,6 +367,38 @@ test("the canvas is the platform kit driven by the bar's emitted descriptor", ()
   assert.match(descriptor, /media.*tray.*recording|unsupported/, "unsupported chrome is reported, not faked");
   assert.doesNotMatch(css, /\.wb-bar\b|\.wb-prow\b|\.wb-panelctl\b|\.wb-spot\b/, "the workbench no longer copies the kit styling");
   assert.match(css, /\.wb-missing\b/, "the missing-descriptor notice has a visible style");
+});
+
+test("the panel inventory is descriptor data rendered through the kit", () => {
+  const canvas = stripComments(readText("ui", "workbench", "Canvas.ts"));
+  const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
+  const panels = stripComments(readText("lib", "workbench", "panels.ts"));
+  const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
+  const window = stripComments(readText("ui", "EditorWindow.tsx"));
+
+  // The adapter reads the emitted inventory + state and carries them through.
+  assert.match(descriptor, /readonly panels\?: readonly DesktopPanelDefinition\[\]/, "the artifact type carries the inventory");
+  assert.match(descriptor, /readonly state\?: DesktopState/, "the artifact type carries the state snapshot");
+  assert.match(descriptor, /panels: emitted\.panels/, "the inventory is passed through, not re-declared");
+  assert.match(descriptor, /state: emitted\.state/, "the state snapshot is passed through");
+  assert.match(descriptor, /BAR_TRIGGER_SLOT_ALIASES/, "the one bar-control/trigger seam is declared");
+  assert.match(descriptor, /panelSlotSites\(/, "panel icon slots become engine call sites");
+
+  // The canvas renders every panel through the kit's ONE entry point, inert.
+  assert.match(canvas, /renderDesktopPanels\(/, "the canvas renders the inventory through the kit");
+  assert.match(canvas, /inert: true/, "the panel tree is inert (the workbench attaches the only controllers)");
+  assert.match(canvas, /indexPanels\(/, "triggers come from the descriptor's trigger/parent/role fields");
+  assert.match(canvas, /openTrigger\(/, "trigger clicks open the named panel");
+  assert.match(canvas, /closeAll\(/, "click-away/Esc close the stack");
+  assert.match(canvas, /escape\(\): boolean/, "the canvas exposes the Esc close");
+  assert.match(window, /workbenchEscape\?\.\(\) === true/, "the window routes Esc to the open panels before hiding");
+  assert.match(canvas, /visiblePanels\(/, "the open state drives visibility");
+  assert.match(panels, /panel\?\.role === "page"/, "the page/popover stacking rule is the descriptor's role");
+  assert.doesNotMatch(workbench + canvas + panels, /panel-settings|panel-wifi-popup|panel-battery-popup/, "no panel id is invented in code");
+
+  // The kit's inert mode is what drops handlers; the workbench never passes
+  // panel handlers of its own.
+  assert.doesNotMatch(canvas, /handlers:\s*\{/, "the canvas passes no kit panel handlers");
 });
 
 test("the window size comes from the ags-icme layout tokens", () => {

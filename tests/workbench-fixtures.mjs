@@ -36,14 +36,37 @@ import {
   desktopFromBarLayout,
   markNodeIds,
   nodeKinds,
+  panelInventory,
+  panelSlotSites,
   parseBarLayout,
   scaleDesktopDescriptor,
+  triggerNodeBySlot,
 } from "../lib/workbench/descriptor.ts";
 import { parseDesktopDescriptor } from "ags-platform/kit/desktop/descriptor";
-import { renderDesktopBar } from "ags-platform/kit/desktop/views";
+import { readDesktopValue, renderDesktopBar } from "ags-platform/kit/desktop/views";
+import { renderDesktopPanels } from "ags-platform/kit/desktop/panels";
+import {
+  back,
+  canOpenPanel,
+  closeAll,
+  indexPanels,
+  openPanel,
+  openTriggerIds,
+  visiblePanels,
+} from "../lib/workbench/panels.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import { manifestSetSurfaceStyleArgv } from "../lib/workbench/manifest-verbs.ts";
-import { BAR_LAYOUT, CORPUS, DESKTOP_DESCRIPTOR, SLOTS, V12_CORPUS, V12_ROWS } from "./corpus-fixture.mjs";
+import {
+  BAR_LAYOUT,
+  BAR_LAYOUT_PANELS,
+  CORPUS,
+  DESKTOP_DESCRIPTOR,
+  DESKTOP_DESCRIPTOR_PANELS,
+  SLOTS,
+  SLOTS_PANELS,
+  V12_CORPUS,
+  V12_ROWS,
+} from "./corpus-fixture.mjs";
 
 const results = [];
 let failures = 0;
@@ -67,6 +90,105 @@ async function fixture(name, fn) {
 
 const bench = (palette) =>
   new Workbench({ corpus: CORPUS, layout: SLOTS, ...(palette ? { palette } : {}) });
+
+/** Every child node of a kit node (centerbox/box/button/scroll). */
+function childrenOf(node) {
+  switch (node.kind) {
+    case "centerbox":
+      return [...node.start, ...node.center, ...node.end];
+    case "box":
+    case "button":
+      return node.children;
+    case "scroll":
+      return [node.child];
+    default:
+      return [];
+  }
+}
+
+function walkNodes(root, visit) {
+  visit(root);
+  for (const child of childrenOf(root)) walkNodes(child, visit);
+}
+
+/** Every icon image source in a rendered tree, in render order. */
+function imageSources(root) {
+  const out = [];
+  walkNodes(root, (node) => {
+    if (node.kind !== "image") return;
+    const source = readDesktopValue(node.props.source);
+    if (source === null) return;
+    out.push(source.kind === "name" ? source.name : source.path);
+  });
+  return out;
+}
+
+/** The handler count of a rendered tree (the inert proof). */
+function handlerCount(root) {
+  let count = 0;
+  walkNodes(root, (node) => {
+    if (node.kind === "button" && node.props.onClicked) count += 1;
+    if (node.kind === "switch" && node.props.onToggled) count += 1;
+    if (node.kind === "slider" && node.props.onChange) count += 1;
+  });
+  return count;
+}
+
+const slotName = (slot) => `${slot.group}/${slot.stateKey}@${slot.surface}`;
+
+function controlSlots(control) {
+  switch (control.kind) {
+    case "slider":
+    case "icon-toggle":
+      return [slotName(control)];
+    case "switch":
+    case "button":
+      return control.slot === undefined ? [] : [slotName(control.slot)];
+    default:
+      return [];
+  }
+}
+
+function elementSlots(element) {
+  switch (element.kind) {
+    case "row":
+    case "audio":
+    case "footer-row":
+    case "slider":
+      return [slotName(element)];
+    case "icon-toggle":
+      return [slotName(element.value ? element : { ...element, stateKey: element.offStateKey })];
+    case "switch":
+    case "button":
+    case "empty":
+      return element.slot === undefined ? [] : [slotName(element.slot)];
+    case "disclosure":
+      return element.elements.flatMap(elementSlots);
+    default:
+      return [];
+  }
+}
+
+/** Every icon slot a panel definition declares, in the renderer's order. */
+function declaredPanelSlots(panel) {
+  const out = [];
+  if (panel.header?.slot !== undefined) out.push(slotName(panel.header.slot));
+  const controls = [
+    ...(panel.header?.control === undefined ? [] : [panel.header.control]),
+    ...(panel.header?.controls ?? []),
+  ];
+  for (const control of controls) out.push(...controlSlots(control));
+  for (const section of panel.sections) {
+    for (const element of section.elements) out.push(...elementSlots(element));
+  }
+  for (const element of panel.footer ?? []) out.push(...elementSlots(element));
+  return out;
+}
+
+const kitIcons = (group, surface, stateKey) => ({
+  kind: "name",
+  name: `${group}/${stateKey}@${surface}`,
+});
 
 // ---- fixture 1: syntax (module load + ASCII-only chrome text) --------------
 await fixture("syntax", () => {
@@ -698,6 +820,215 @@ await fixture("canvas", () => {
   assert(battery?.iconSize === 72, `2x battery icon is ${battery?.iconSize}`);
 
   return "13 descriptor slots paint - 15 declared nodes exactly once - panel closed, opener toggles - media reported, not faked - missing notice pinned";
+});
+
+// ---- fixture 12: panels (the inventory renders once through the kit) -------
+await fixture("panels", () => {
+  // The artifact's inventory is the platform's own data: parse it, round-trip
+  // it, and render every panel through the ONE kit entry point.
+  const descriptor = parseDesktopDescriptor(JSON.parse(JSON.stringify(DESKTOP_DESCRIPTOR_PANELS)));
+  assert(
+    JSON.stringify(descriptor) === JSON.stringify(DESKTOP_DESCRIPTOR_PANELS),
+    "panel descriptor round-trip moved",
+  );
+  const panels = panelInventory(BAR_LAYOUT_PANELS);
+  assert(panels.length === 10, `inventory has ${panels.length} panels`);
+  const expected = [
+    "panel-settings",
+    "panel-settings-wifi",
+    "panel-settings-bluetooth",
+    "panel-wifi-popup",
+    "panel-bluetooth-popup",
+    "panel-battery-popup",
+    "panel-audio",
+    "panel-tray",
+    "panel-audio-settings",
+    "panel-wifi-speedtest",
+  ];
+  assert(
+    JSON.stringify(descriptor.panels?.map((panel) => panel.id)) === JSON.stringify(expected),
+    "the inventory order is not the emitted order",
+  );
+
+  const views = renderDesktopPanels(descriptor, { icons: kitIcons, inert: true });
+  assert(views.length === panels.length, `rendered ${views.length} panels for ${panels.length} definitions`);
+  const seen = new Set();
+  const panelNodeIds = [];
+  for (let index = 0; index < views.length; index += 1) {
+    const view = views[index];
+    const definition = panels[index];
+    assert(view.id === definition.id, `panel ${definition.id} rendered as ${view.id}`);
+    assert(view.node.nodeId === definition.id, `panel ${definition.id} lost its node id`);
+    assert(!seen.has(view.id), `panel ${view.id} rendered twice`);
+    seen.add(view.id);
+    assert(
+      view.triggerNodeId === (definition.trigger?.nodeId ?? null),
+      `panel ${view.id} trigger drifted`,
+    );
+    const rendered = imageSources(view.node);
+    const declared = declaredPanelSlots(definition);
+    assert(
+      JSON.stringify(rendered) === JSON.stringify(declared),
+      `panel ${view.id} slots ${JSON.stringify(rendered)} != declared ${JSON.stringify(declared)}`,
+    );
+    walkNodes(view.node, (node) => {
+      if (node.nodeId !== undefined) panelNodeIds.push(node.nodeId);
+    });
+  }
+  assert(
+    new Set(panelNodeIds).size === panelNodeIds.length,
+    "a panel node id is not unique across the inventory",
+  );
+
+  // Every declared icon slot is one engine slot with the same address, and the
+  // marker is the rendered node the GTK side attaches to.
+  const sites = panelSlotSites(panels);
+  assert(sites.length === 24, `inventory declares ${sites.length} icon slots`);
+  for (const site of sites) {
+    const slot = SLOTS_PANELS.find((entry) => entry.id === site.id);
+    assert(slot !== undefined, `no engine slot for panel icon ${site.id}`);
+    assert(
+      slot.group === site.group && slot.surface === site.surface && slot.stateKey === site.stateKey,
+      `panel slot ${site.id} maps ${slot.group}/${slot.surface}/${slot.stateKey}, definition says ${site.group}/${site.surface}/${site.stateKey}`,
+    );
+    assert(slot.marker === site.marker, `panel slot ${site.id} marker ${slot.marker} != ${site.marker}`);
+  }
+
+  // The bar nodes a panel trigger names are the descriptor's own bar ids.
+  const barIds = new Set(
+    ["start", "center", "end"].flatMap((section) =>
+      descriptor.sections[section].map((item) => item.id),
+    ),
+  );
+  for (const trigger of ["settings", "network", "bluetooth", "battery", "audio-output"]) {
+    assert(barIds.has(trigger), `bar id ${trigger} is missing`);
+  }
+  const bridged = triggerNodeBySlot(BAR_LAYOUT_PANELS);
+  assert(bridged.get("bar-network") === "network", "the network trigger bridge is wrong");
+  assert(bridged.get("bar-settings") === "settings", "the settings trigger bridge is wrong");
+  assert(bridged.get("bar-audio") === "audio-output", "the audio trigger bridge is wrong");
+
+  return "10 inventory panels render once by id, slots in declared order, 24 panel icon slots mapped - bar trigger ids bridged";
+});
+
+// ---- fixture 13: panels-trigger (open / toggle / sub-panel / close) --------
+await fixture("panels-trigger", () => {
+  const descriptor = DESKTOP_DESCRIPTOR_PANELS;
+  const index = indexPanels(descriptor);
+  assert(index.panels.length === 10, "the trigger index lost a panel");
+
+  // Nine triggers name a rendered control; the tray's media strip is app
+  // content the kit does not model, so it is honestly reported.
+  assert(
+    index.unresolved.length === 1 &&
+      index.unresolved[0].panelId === "panel-tray" &&
+      index.unresolved[0].triggerNodeId === "media-strip",
+    `unexpected unresolved triggers: ${JSON.stringify(index.unresolved)}`,
+  );
+  assert(index.byTrigger.get("settings") === "panel-settings", "settings trigger does not open settings");
+  assert(index.byTrigger.get("network") === "panel-wifi-popup", "network trigger does not open Wi-Fi");
+  assert(index.byTrigger.get("audio-output") === "panel-audio", "audio trigger does not open the sound panel");
+
+  // Bar trigger -> panel -> slots, then the same trigger closes it.
+  let stack = openPanel(index, closeAll(), index.byTrigger.get("settings"));
+  assert(JSON.stringify(stack) === JSON.stringify(["panel-settings"]), `settings stack ${stack}`);
+  assert(JSON.stringify(visiblePanels(index, stack)) === JSON.stringify(["panel-settings"]));
+  assert([...openTriggerIds(index, stack)].join() === "settings", "the opener does not report open");
+  stack = openPanel(index, stack, "panel-settings");
+  assert(stack.length === 0, "a second click on the same trigger did not close the panel");
+
+  // Settings tile -> sub-page; the page replaces its owner; back returns.
+  stack = openPanel(index, stack, "panel-settings");
+  stack = openPanel(index, stack, index.byTrigger.get("panel-wifi"));
+  assert(
+    JSON.stringify(stack) === JSON.stringify(["panel-settings", "panel-settings-wifi"]),
+    `sub-page stack ${stack}`,
+  );
+  assert(
+    JSON.stringify(visiblePanels(index, stack)) === JSON.stringify(["panel-settings-wifi"]),
+    "a page did not replace its owner",
+  );
+  stack = back(index, stack);
+  assert(JSON.stringify(stack) === JSON.stringify(["panel-settings"]), "back did not return to the owner");
+
+  // Wi-Fi popup -> gear -> speed-test popover; a popover stacks over its owner.
+  stack = openPanel(index, closeAll(), index.byTrigger.get("network"));
+  stack = openPanel(index, stack, index.byTrigger.get("panel-wifi-popup-gear"));
+  assert(
+    JSON.stringify(stack) === JSON.stringify(["panel-wifi-popup", "panel-wifi-speedtest"]),
+    `popover stack ${stack}`,
+  );
+  assert(
+    JSON.stringify(visiblePanels(index, stack)) ===
+      JSON.stringify(["panel-wifi-popup", "panel-wifi-speedtest"]),
+    "a popover did not stack over its owner",
+  );
+  stack = back(index, stack);
+  assert(JSON.stringify(stack) === JSON.stringify(["panel-wifi-popup"]), "popover back did not close the child");
+
+  // A different root trigger replaces the open root; click-away closes all.
+  stack = openPanel(index, stack, index.byTrigger.get("battery"));
+  assert(JSON.stringify(stack) === JSON.stringify(["panel-battery-popup"]), "a root did not replace the previous root");
+  stack = closeAll();
+  assert(stack.length === 0 && visiblePanels(index, stack).length === 0, "click-away did not close the stack");
+
+  // A panel the descriptor's own condition hides cannot open.
+  const noBattery = { ...descriptor, state: { ...descriptor.state, batteryPresent: false } };
+  assert(!canOpenPanel(indexPanels(noBattery), noBattery, "panel-battery-popup"), "a hidden battery popup opened");
+  assert(canOpenPanel(index, descriptor, "panel-audio-settings"), "the sound-settings popover refused to open");
+
+  return "settings/network/audio triggers open+close - tile -> page, gear -> popover, back, click-away and state refusal pinned";
+});
+
+// ---- fixture 14: panels-slot (the slot manager opens from a panel icon) ---
+await fixture("panels-slot", () => {
+  const workbench = new Workbench({ corpus: CORPUS, layout: SLOTS_PANELS });
+  const samples = [
+    "panel-wifi-power",
+    "panel-display-slider",
+    "panel-wifi-popup-known-row",
+    "panel-audio-gear",
+  ];
+  for (const id of samples) {
+    const slot = workbench.slot(id);
+    assert(slot !== undefined, `no engine slot for panel icon ${id}`);
+    assert(slot.where === "panel row", `panel icon ${id} is not a panel call site`);
+    const bytes = workbench.slotBytes(id);
+    assert(bytes.includes("<svg") && isResolved(bytes), `panel icon ${id} did not paint resolved bytes`);
+    const model = workbench.open(id);
+    assert(model.title.startsWith(slot.group), `slot manager title ${model.title} is not ${slot.group}`);
+    assert(model.mode === "tiles" && model.tiles.length > 0, `panel icon ${id} opened no manager tiles`);
+  }
+  return "panel icons panel-wifi-power/display-slider/known-row/audio-gear each paint and open their own category manager";
+});
+
+// ---- fixture 15: panels-inert (0 handlers; kit only) ----------------------
+await fixture("panels-inert", () => {
+  const descriptor = DESKTOP_DESCRIPTOR_PANELS;
+  const inertViews = renderDesktopPanels(descriptor, { icons: kitIcons, inert: true });
+  let handlers = 0;
+  for (const view of inertViews) handlers += handlerCount(view.node);
+  assert(handlers === 0, `inert panels carry ${handlers} handlers`);
+
+  // Omitting handlers is the same contract: the kit never invents one.
+  const bareViews = renderDesktopPanels(descriptor, { icons: kitIcons });
+  let bareHandlers = 0;
+  for (const view of bareViews) bareHandlers += handlerCount(view.node);
+  assert(bareHandlers === 0, `hander-less panels carry ${bareHandlers} handlers`);
+
+  // Every class the panel tree carries is the kit's (no workbench markup).
+  const classes = [];
+  for (const view of inertViews) {
+    walkNodes(view.node, (node) => {
+      const raw = node.props.class;
+      const value = typeof raw === "function" ? raw() : raw;
+      for (const token of String(value ?? "").split(/\s+/)) if (token !== "") classes.push(token);
+    });
+  }
+  assert(classes.length > 0, "the panel tree carries no chrome classes");
+  assert(!classes.some((token) => token.startsWith("wb-")), "the panel tree carries workbench markup");
+
+  return `${inertViews.length} panels render with 0 handlers (inert and bare), kit classes only`;
 });
 
 const passed = results.filter((entry) => entry.ok).length;

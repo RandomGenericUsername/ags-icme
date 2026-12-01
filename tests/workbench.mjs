@@ -8,7 +8,8 @@ import fs from "node:fs";
 import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, deriveSlots } from "../lib/workbench/layout.ts";
-import { nodeKinds } from "../lib/workbench/descriptor.ts";
+import { nodeKinds, panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
+import { canOpenPanel, closeAll, indexPanels, openPanel, visiblePanels } from "../lib/workbench/panels.ts";
 import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
@@ -20,7 +21,18 @@ import {
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
 } from "../lib/workbench/manifest-verbs.ts";
-import { BAR_LAYOUT, CORPUS, ROWS, SLOTS, SNAPSHOT_MANIFEST, V12_MANIFEST, V12_ROWS } from "./corpus-fixture.mjs";
+import {
+  BAR_LAYOUT,
+  BAR_LAYOUT_PANELS,
+  CORPUS,
+  DESKTOP_DESCRIPTOR_PANELS,
+  ROWS,
+  SLOTS,
+  SLOTS_PANELS,
+  SNAPSHOT_MANIFEST,
+  V12_MANIFEST,
+  V12_ROWS,
+} from "./corpus-fixture.mjs";
 import { loadV12Corpus } from "./corpus-fixture.mjs";
 
 let failures = 0;
@@ -147,6 +159,64 @@ check(
   nodeKinds(BAR_LAYOUT).get("bar-settings"),
   "panel-opener",
 );
+
+// ---- panel inventory (the bar's v0.6.43 descriptor, REQ-015) -------------
+{
+  const panels = panelInventory(BAR_LAYOUT_PANELS);
+  const panelSites = panelSlotSites(panels);
+  check("the emitted inventory has ten panels", panels.length, 10);
+  check("panel icon call sites are distinct", new Set(panelSites.map((site) => site.id)).size, panelSites.length);
+  check("panel icon call sites", panelSites.length, 24);
+  // Two transport rows name the bar's `media` group; the v1.2.0 corpus calls
+  // that group `media-controls`, so they are HONESTLY reported as missing art
+  // rather than remapped by the workbench (the manager shows the missing group).
+  check(
+    "panel icon groups missing from the corpus snapshot are reported",
+    [...new Set(panelSites.filter((site) => CORPUS[site.group] === undefined).map((site) => site.group))],
+    ["media"],
+  );
+  check(
+    "every other panel icon resolves in the real corpus",
+    panelSites
+      .filter((site) => CORPUS[site.group] !== undefined)
+      .every((site) => rowForState(CORPUS[site.group], site.stateKey) !== undefined),
+    true,
+  );
+  check("the inventory adds its icons to the layout", SLOTS_PANELS.length, 38);
+  check(
+    "the inventory keeps the bar's emitted slot ids",
+    SLOTS_PANELS.filter((slot) => slot.where === "bar slot").map((slot) => slot.id),
+    ["bar-audio", "bar-mic", "bar-battery", "bar-bluetooth", "bar-network", "bar-btop", "bar-thunderbird", "bar-settings", "bar-power"],
+  );
+  check(
+    "a trigger-named bar control is marked by the trigger id",
+    SLOTS_PANELS.find((slot) => slot.id === "bar-network")?.marker,
+    "network",
+  );
+  check(
+    "the legacy panel rows take the bar's connectivity ids once the inventory exists",
+    SLOTS_PANELS.some((slot) => slot.id === "panel-wifi"),
+    false,
+  );
+  check(
+    "the legacy panel rows are call sites",
+    SLOTS_PANELS.filter((slot) => slot.id.startsWith("connectivity-")).length,
+    5,
+  );
+
+  const index = indexPanels(DESKTOP_DESCRIPTOR_PANELS);
+  check("nine panel triggers resolve to a rendered control", index.byTrigger.size, 9);
+  check("the tray trigger is the media strip (not rendered)", index.unresolved, [
+    { panelId: "panel-tray", triggerNodeId: "media-strip" },
+  ]);
+  let stack = openPanel(index, closeAll(), index.byTrigger.get("settings"));
+  check("trigger -> panel", stack, ["panel-settings"]);
+  check("a page replaces its owner", visiblePanels(index, openPanel(index, stack, "panel-settings-wifi")), ["panel-settings-wifi"]);
+  check("a hidden panel cannot open", canOpenPanel(index, { ...DESKTOP_DESCRIPTOR_PANELS, state: { ...DESKTOP_DESCRIPTOR_PANELS.state, batteryPresent: false } }, "panel-battery-popup"), false);
+
+  const panelBench = new Workbench({ corpus: CORPUS, layout: SLOTS_PANELS });
+  check("a panel icon opens its category manager", panelBench.open("panel-wifi-power").title, "settings-panel - panel row");
+}
 
 // a derived slot: the engine still accepts one extra call site, no registry
 const extended = deriveSlots([...SLOTS, { id: "bar-extra", group: "volume", surface: "wallpaper", stateKey: "volume-low", where: "bar slot" }]);

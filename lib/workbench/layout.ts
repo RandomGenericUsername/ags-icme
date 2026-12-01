@@ -58,6 +58,12 @@ export type SlotWhere = "bar slot" | "panel row";
 export interface CallSite {
   /** Stable layout id (a DOM/data id in the mirror, never a registry key). */
   id: string;
+  /**
+   * The rendered kit node id the GTK controller attaches to. Defaults to `id`;
+   * a bar control a panel trigger names carries the trigger's id (REQ-015)
+   * while its engine identity stays the emitted slot.
+   */
+  marker?: string;
   group: string;
   surface: Surface;
   /** The app's state key at this call site (`iconByStateKey`'s first argument). */

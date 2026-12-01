@@ -43,6 +43,11 @@ export interface WorkbenchProps {
   onBusy(busy: boolean): void;
   /** Save succeeded: run the existing regenerate/refresh loop. */
   onSaved(): void;
+  /**
+   * The window owns the one Esc controller: it asks the canvas first, so Esc
+   * closes an open panel stack before it hides the window.
+   */
+  registerEscape?(handler: () => boolean): void;
 }
 
 /** Read the manifest text (structure only; YAML writing stays in itr). */
@@ -146,6 +151,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     notice: barDesktop.notice,
     onSlot: (slotId, anchor) => popover.open(slotId, anchor),
   });
+  props.registerEscape?.(() => canvas.escape());
 
   if (barDesktop.notice !== null) {
     // The notice is the canvas's content; the footer still reports state, but

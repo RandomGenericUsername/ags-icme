@@ -1,7 +1,10 @@
-# Bar layout descriptor fixture provenance
+# Bar layout descriptor fixtures provenance
 
-`bar-layout.json` is the byte output of the REAL emitter, not a hand-written
-sample. It was generated from `ags-bar` v0.6.41 (`8d621cc`) with the bar's pure
+Both files are the byte output of the REAL emitter, not hand-written samples.
+
+## `bar-layout.json` — the v1 bar-only artifact (REQ-014)
+
+Generated from `ags-bar` v0.6.41 (`8d621cc`) with the bar's pure
 `buildDescriptor` (the same table that renders the bar):
 
 ```bash
@@ -28,11 +31,48 @@ fs.writeFileSync("bar-layout.json", JSON.stringify(buildDescriptor(state), null,
 '
 ```
 
-The state snapshot is the ordinary running bar: media present but idle, no tray
-items, no recording, audio output present, Wi-Fi + Bluetooth connected. The
-resulting bar is the real render order (`workspaces`, `clock`, then the end
-cluster) with the real settings-panel MainView rows (`Wi-Fi`, `Bluetooth`,
-`Hyprmod`, `Display`, `Sound`).
+This artifact has no `panels`/`state`: it is the descriptor the workbench read
+before the panel inventory existed, and it keeps the v1 single-panel path
+pinned.
+
+## `bar-layout-panels.json` — the v0.6.43 inventory artifact (REQ-015)
+
+Generated from `ags-bar` v0.6.43 (`3026a206c692e17d6d178a66c71c11fc39a45207`)
+with the bar's pure `buildDescriptor` and the bar's own shared fixture state
+(`tests/ts/fixtures/layout-state.ts`), the state the bar's panel-inventory suite
+asserts against:
+
+```bash
+cd ../ags-bar
+git checkout v0.6.43
+node --input-type=module -e '
+import { buildDescriptor } from "./bar/layout-table.ts";
+import { sampleLayoutState } from "./tests/ts/fixtures/layout-state.ts";
+import fs from "node:fs";
+fs.writeFileSync(
+  "/tmp/opencode/bar-layout-panels.json",
+  JSON.stringify(buildDescriptor(sampleLayoutState()), null, 2) + "\n",
+);
+'
+```
+
+The result carries the ten-panel inventory in the bar's declared order
+(`panel-settings`, `panel-settings-wifi`, `panel-settings-bluetooth`,
+`panel-wifi-popup`, `panel-bluetooth-popup`, `panel-battery-popup`,
+`panel-audio`, `panel-tray`, `panel-audio-settings`, `panel-wifi-speedtest`) and
+the `state` snapshot (`settingsOpen`/`audioOpen`/`audioSettingsOpen` true,
+`wifiOpen`/`bluetoothOpen`/`batteryOpen`/`trayOpen`/`wifiSpeedtestOpen` false,
+plus the `batteryPresent`/`powerVariantCount` conditions). The workbench starts
+with its OWN empty open stack; the snapshot describes the live desktop, not the
+mirror.
+
+Every `panels[].trigger.nodeId` is the bar's layout-table id (`settings`,
+`network`, `bluetooth`, `battery`, `audio-output`, `media-strip`) or an id inside
+another panel (`panel-wifi`, `panel-bluetooth`, `panel-audio-gear`,
+`panel-wifi-popup-gear`). The bar's `bar[]` entries identify rows by their stable
+`slot` (`bar-network`), so the adapter's `BAR_TRIGGER_SLOT_ALIASES` bridges the
+six bar-level ids; `lib/workbench/panels.ts` reports any trigger that resolves
+to no rendered control.
 
 The missing corpus templates the fixture's canvas exercises were copied from
 `dotfiles-assets` v1.2.0 (`git show v1.2.0:icons/templates/...`), the same tag

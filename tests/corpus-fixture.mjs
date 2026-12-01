@@ -93,3 +93,21 @@ if (!PARSED_BAR_LAYOUT.ok) {
 export const BAR_LAYOUT = PARSED_BAR_LAYOUT.value;
 export const DESKTOP_DESCRIPTOR = desktopFromBarLayout(BAR_LAYOUT).descriptor;
 export const SLOTS = slotsFromBarLayout(BAR_LAYOUT);
+
+/**
+ * The v0.6.43 descriptor with the full panel inventory (REQ-015), the real
+ * emitter output recorded in `fixtures/bar-layout.provenance.md`.
+ */
+export const BAR_LAYOUT_PANELS_TEXT = fs.readFileSync(
+  path.join(FIXTURE_ROOT, "..", "bar-layout-panels.json"),
+  "utf8",
+);
+const PARSED_BAR_LAYOUT_PANELS = parseBarLayout(BAR_LAYOUT_PANELS_TEXT);
+if (!PARSED_BAR_LAYOUT_PANELS.ok) {
+  throw new Error(
+    `the panel-layout fixture is invalid: ${PARSED_BAR_LAYOUT_PANELS.issues.join("; ")}`,
+  );
+}
+export const BAR_LAYOUT_PANELS = PARSED_BAR_LAYOUT_PANELS.value;
+export const DESKTOP_DESCRIPTOR_PANELS = desktopFromBarLayout(BAR_LAYOUT_PANELS).descriptor;
+export const SLOTS_PANELS = slotsFromBarLayout(BAR_LAYOUT_PANELS);

@@ -1,12 +1,12 @@
-// The bar-layout descriptor bridge (REQ-014).
+// The bar-layout descriptor bridge (REQ-014, extended by REQ-015).
 //
-// `ags-bar` v0.6.41 cannot be imported (no app depends on another app), so it
-// emits its REAL layout as data to `$XDG_STATE_HOME/ags/bar-layout.json`. This
-// module is the workbench side of that seam:
+// `ags-bar` cannot be imported (no app depends on another app), so it emits its
+// REAL layout as data to `$XDG_STATE_HOME/ags/bar-layout.json`. This module is
+// the workbench side of that seam:
 //
-//   emitted JSON (version 1, bar[] + panel.rows[])
-//     -> a platform `DesktopBarDescriptor` (sections + typed items)
-//     -> `renderDesktopBar` (platform kit; `inert: true` for the mirror)
+//   emitted JSON (version 1, bar[] + panel.rows[] + panels[] + state)
+//     -> a platform `DesktopBarDescriptor` (sections, legacy panel, inventory)
+//     -> `renderDesktopBar` + `renderDesktopPanels` (platform kit; inert)
 //     -> `DesktopNodeView` (the one GTK host adapter).
 //
 // The bar's artifact is FLAT (`bar[]` in render order); the platform descriptor
@@ -14,6 +14,21 @@
 // node kind exactly as the bar's table places it: workspaces in `start`, clock
 // in `center`, every icon-level widget in `end`. Order inside a section is the
 // emitted order, never a second table.
+//
+// REQ-015: the artifact also carries the full panel inventory (`panels`, the
+// platform's `DesktopPanelDefinition[]`) and the declarative `state` snapshot.
+// The inventory is passed through unchanged: the kit renders it, the workbench
+// never re-declares a panel. The legacy `panel` (v1's "open now connectivity
+// panel") stays for a descriptor without an inventory; when the inventory is
+// present its rows take the bar's own `connectivity-*` ids so the merged
+// descriptor stays id-unique.
+//
+// The one thing the emitted artifact cannot carry is the bar control id that a
+// panel trigger names. `bar[]` entries identify a row by its stable descriptor
+// `slot` (`bar-network`), while `panels[].trigger.nodeId` names the layout-table
+// id (`network`). `BAR_TRIGGER_SLOT_ALIASES` is that seam, copied from the
+// ags-bar v0.6.43 `BAR_LAYOUT_TABLE` and pinned by the panel fixture. An
+// unresolved trigger is REPORTED, never guessed.
 //
 // What the emitted artifact does NOT carry is stated instead of invented:
 //   - workspaces count/active: the bar emits an inert marker only. The mirror
@@ -34,7 +49,12 @@ import {
   type DesktopBarItem,
   type DesktopBarSections,
   type DesktopMetrics,
+  type DesktopPanelControl,
+  type DesktopPanelDefinition,
+  type DesktopPanelElement,
   type DesktopPanelRow,
+  type DesktopPanelSection,
+  type DesktopState,
 } from "ags-platform/kit/desktop/descriptor";
 import type { DesktopNode, DesktopValue } from "ags-platform/kit/desktop/views";
 import { deriveSlots, type CallSite, type Slot, type Surface } from "./layout.ts";
@@ -103,7 +123,37 @@ export interface BarLayoutDescriptor {
     readonly id: string;
     readonly rows: readonly EmittedPanelRow[];
   };
+  /**
+   * The full panel inventory (ags-bar v0.6.43 / ags-platform v1.6.0). Optional:
+   * a v0.6.41/42 artifact carries only the legacy `panel`.
+   */
+  readonly panels?: readonly DesktopPanelDefinition[];
+  /** The declarative snapshot the panels' conditions resolve against. */
+  readonly state?: DesktopState;
 }
+
+/**
+ * The emitted slot -> bar-control id bridge (REQ-015).
+ *
+ * `bar[]` identifies a row by its stable descriptor `slot`; a panel trigger
+ * names the bar's layout-table id. This is the complete set of rows a panel in
+ * `ags-bar` v0.6.43 triggers, copied from `BAR_LAYOUT_TABLE` (Evidence:
+ * ../ags-bar/bar/layout-table.ts:236-392 and the `trigger.nodeId` values in
+ * ../ags-bar/bar/layout-table.ts PANEL_TABLE). A trigger that is already a bar
+ * slot id resolves without an entry; anything else unresolved is reported by
+ * `ui/workbench/Canvas.ts`, never guessed.
+ */
+export const BAR_TRIGGER_SLOT_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  settings: "bar-settings",
+  network: "bar-network",
+  bluetooth: "bar-bluetooth",
+  battery: "bar-battery",
+  "audio-output": "bar-audio",
+  "media-strip": "bar-media",
+});
+
+/** The legacy (v1) panel row id when the inventory is present. */
+export const LEGACY_PANEL_ROW_PREFIX = "connectivity-";
 
 /** The bar's artifact path, from the runtime state home. */
 export function barLayoutPath(stateHome: string): string {
@@ -151,6 +201,12 @@ export function validateBarLayout(value: unknown): string[] {
       value.panel.rows.forEach((row, index) => validatePanelRow(row, `panel.rows[${index}]`, issues));
     }
   }
+  if (value.panels !== undefined && !Array.isArray(value.panels)) {
+    issues.push("panels must be an array when present");
+  }
+  if (value.state !== undefined && !isRecord(value.state)) {
+    issues.push("state must be an object when present");
+  }
   return issues;
 }
 
@@ -184,7 +240,9 @@ export function sectionForKind(kind: EmittedBarEntry["kind"]): keyof DesktopBarS
 /**
  * Adapt the emitted artifact to the platform descriptor. The mapping is
  * one-to-one for every kit-renderable node: ids are the emitted `slot` (or
- * `workspaces`/`clock`), so the rendered `nodeId` IS the emitted node identity.
+ * `workspaces`/`clock`) unless a panel trigger names that bar control, in
+ * which case the id is the trigger's node id (the bar's layout-table id). The
+ * panel inventory and state are passed through untouched.
  */
 export function desktopFromBarLayout(emitted: BarLayoutDescriptor): {
   descriptor: DesktopBarDescriptor;
@@ -195,13 +253,15 @@ export function desktopFromBarLayout(emitted: BarLayoutDescriptor): {
   const end: DesktopBarItem[] = [];
   const sectionsByKind = { start, center, end };
   const unsupported: string[] = [];
+  const triggerBySlot = triggerNodeBySlot(emitted);
 
   for (const entry of emitted.bar) {
     if (entry.kind === "media" || entry.kind === "tray" || entry.kind === "recording") {
       unsupported.push(entry.slot);
       continue;
     }
-    const item = desktopBarItem(entry);
+    const nodeId = "slot" in entry ? triggerBySlot.get(entry.slot) : undefined;
+    const item = desktopBarItem(entry, nodeId);
     if (item === null) {
       unsupported.push(entry.kind);
       continue;
@@ -210,9 +270,10 @@ export function desktopFromBarLayout(emitted: BarLayoutDescriptor): {
   }
 
   const sections: DesktopBarSections = { start, center, end };
+  const hasInventory = panelInventory(emitted).length > 0;
   const rows: DesktopPanelRow[] = emitted.panel.rows.map((row) => ({
     kind: "row",
-    id: row.slot,
+    id: legacyPanelRowId(row.slot, hasInventory),
     group: row.group,
     surface: row.surface,
     stateKey: row.stateKey,
@@ -229,41 +290,199 @@ export function desktopFromBarLayout(emitted: BarLayoutDescriptor): {
       id: emitted.panel.id,
       rows,
     },
+    ...(hasInventory ? { panels: emitted.panels } : {}),
+    ...(emitted.state === undefined ? {} : { state: emitted.state }),
   };
 
   return { descriptor, unsupported };
 }
 
+/** The declared panel inventory (empty for a pre-v0.6.43 artifact). */
+export function panelInventory(emitted: BarLayoutDescriptor): readonly DesktopPanelDefinition[] {
+  return emitted.panels ?? [];
+}
+
+/** The legacy panel row id: `connectivity-<slot>` once the inventory owns ids. */
+export function legacyPanelRowId(slot: string, hasInventory: boolean): string {
+  return hasInventory ? `${LEGACY_PANEL_ROW_PREFIX}${slot}` : slot;
+}
+
+/**
+ * The bar-control id each emitted slot answers to. A panel trigger names the
+ * bar's layout-table id; the emitted artifact names the stable slot. Resolve a
+ * trigger through the alias table (or directly when it already is a bar slot)
+ * so the rendered bar node carries the id the panel's trigger names.
+ */
+export function triggerNodeBySlot(emitted: BarLayoutDescriptor): Map<string, string> {
+  const slots = new Set<string>();
+  for (const entry of emitted.bar) {
+    if (entry.kind === "workspaces" || entry.kind === "clock") continue;
+    slots.add(entry.slot);
+  }
+  const bySlot = new Map<string, string>();
+  for (const panel of panelInventory(emitted)) {
+    const trigger = panel.trigger?.nodeId;
+    if (trigger === undefined) continue;
+    const slot = slots.has(trigger) ? trigger : BAR_TRIGGER_SLOT_ALIASES[trigger];
+    if (slot === undefined || !slots.has(slot) || bySlot.has(slot)) continue;
+    bySlot.set(slot, trigger);
+  }
+  return bySlot;
+}
+
 /**
  * The descriptor's icon call sites, as the engine's layout. One row per
- * address-bearing node: bar slots, panel rows, and the panel opener (it paints
- * like a slot but its click toggles the panel). Workspaces/clock have no icon
- * address and are not slots.
+ * address-bearing node: bar slots, legacy panel rows, panel-inventory slots,
+ * and the panel opener (it paints like a slot but its click opens its panel).
+ * Workspaces/clock have no icon address and are not slots.
+ *
+ * `marker` is the rendered kit node id the GTK side attaches the controller to;
+ * `id` stays the engine identity (the emitted slot / panel element id).
  */
 export function callSitesFromBarLayout(emitted: BarLayoutDescriptor): CallSite[] {
   const sites: CallSite[] = [];
+  const triggerBySlot = triggerNodeBySlot(emitted);
   for (const entry of emitted.bar) {
     if (entry.kind === "media" || entry.kind === "tray" || entry.kind === "recording") continue;
     if (entry.kind === "workspaces" || entry.kind === "clock") continue;
     sites.push({
       id: entry.slot,
+      ...(triggerBySlot.has(entry.slot) ? { marker: triggerBySlot.get(entry.slot) } : {}),
       group: entry.group,
       surface: entry.surface,
       stateKey: entry.stateKey,
       where: "bar slot",
     });
   }
+  const hasInventory = panelInventory(emitted).length > 0;
   for (const row of emitted.panel.rows) {
+    const id = legacyPanelRowId(row.slot, hasInventory);
     sites.push({
-      id: row.slot,
+      id,
+      marker: id,
       group: row.group,
       surface: row.surface,
       stateKey: row.stateKey,
       where: "panel row",
     });
   }
+  sites.push(...panelSlotSites(panelInventory(emitted)));
   return sites;
 }
+
+/**
+ * Every icon slot a panel inventory declares, in the renderer's order: the
+ * header glyph, its trailing controls, then each section's elements depth-first
+ * and the pinned footer. `marker` is the kit node id that paints the slot (the
+ * element root, except the header glyph which is the header's image node).
+ */
+export function panelSlotSites(
+  panels: readonly DesktopPanelDefinition[],
+): CallSite[] {
+  const sites: CallSite[] = [];
+  for (const panel of panels) {
+    if (panel.header?.slot !== undefined) {
+      sites.push({
+        id: `${panel.id}:header`,
+        marker: `${panel.id}:header:icon`,
+        group: panel.header.slot.group,
+        surface: panel.header.slot.surface,
+        stateKey: panel.header.slot.stateKey,
+        where: "panel row",
+      });
+    }
+    for (const control of headerControls(panel)) {
+      sites.push(...controlSlotSites(panel.id, control));
+    }
+    for (const section of panel.sections) {
+      for (const element of section.elements) {
+        sites.push(...elementSlotSites(panel.id, element));
+      }
+    }
+    for (const element of panel.footer ?? []) {
+      sites.push(...elementSlotSites(panel.id, element));
+    }
+  }
+  return sites;
+}
+
+function headerControls(panel: DesktopPanelDefinition): DesktopPanelControl[] {
+  return [
+    ...(panel.header?.control === undefined ? [] : [panel.header.control]),
+    ...(panel.header?.controls ?? []),
+  ];
+}
+
+function controlSlotSites(panelId: string, control: DesktopPanelControl): CallSite[] {
+  switch (control.kind) {
+    case "slider":
+      return [panelSlotSite(control.id, control, panelId)];
+    case "icon-toggle":
+      return [panelSlotSite(control.id, control, panelId)];
+    case "switch":
+    case "button":
+      return control.slot === undefined
+        ? []
+        : [
+            {
+              id: control.id,
+              marker: control.id,
+              group: control.slot.group,
+              surface: control.slot.surface,
+              stateKey: control.slot.stateKey,
+              where: "panel row",
+            },
+          ];
+    default:
+      return [];
+  }
+}
+
+function elementSlotSites(panelId: string, element: DesktopPanelElement): CallSite[] {
+  switch (element.kind) {
+    case "row":
+    case "audio":
+    case "footer-row":
+    case "slider":
+    case "icon-toggle":
+      return [panelSlotSite(element.id, element, panelId)];
+    case "switch":
+    case "button":
+    case "empty":
+      return element.slot === undefined
+        ? []
+        : [
+            {
+              id: element.id,
+              marker: element.id,
+              group: element.slot.group,
+              surface: element.slot.surface,
+              stateKey: element.slot.stateKey,
+              where: "panel row",
+            },
+          ];
+    case "disclosure":
+      return element.elements.flatMap((child) => elementSlotSites(panelId, child));
+    default:
+      return [];
+  }
+}
+
+function panelSlotSite(
+  id: string,
+  slot: { readonly group: string; readonly surface: Surface; readonly stateKey: string },
+  _panelId: string,
+): CallSite {
+  return {
+    id,
+    marker: id,
+    group: slot.group,
+    surface: slot.surface,
+    stateKey: slot.stateKey,
+    where: "panel row",
+  };
+}
+
 
 /** The descriptor's slots, with their true chrome sizes. */
 export function slotsFromBarLayout(emitted: BarLayoutDescriptor): Slot[] {
@@ -303,6 +522,41 @@ export function scaleDesktopDescriptor(
     if (!("iconSize" in item) || typeof item.iconSize !== "number") return item;
     return { ...item, iconSize: Math.max(1, Math.round(item.iconSize * scale)) } as unknown as T;
   };
+  const scaleElement = (element: DesktopPanelElement): DesktopPanelElement => {
+    const sized =
+      "iconSize" in element && typeof element.iconSize === "number"
+        ? { ...element, iconSize: Math.max(1, Math.round(element.iconSize * scale)) }
+        : element;
+    if (sized.kind === "disclosure") {
+      return { ...sized, elements: sized.elements.map(scaleElement) };
+    }
+    return sized;
+  };
+  const scaleControl = (control: DesktopPanelControl): DesktopPanelControl =>
+    "iconSize" in control && typeof control.iconSize === "number"
+      ? { ...control, iconSize: Math.max(1, Math.round(control.iconSize * scale)) }
+      : control;
+  const scaleSection = (section: DesktopPanelSection): DesktopPanelSection => ({
+    ...section,
+    elements: section.elements.map(scaleElement),
+  });
+  const scalePanel = (panel: DesktopPanelDefinition): DesktopPanelDefinition => ({
+    ...panel,
+    ...(panel.width === undefined ? {} : { width: Math.max(1, Math.round(panel.width * scale)) }),
+    ...(panel.header === undefined
+      ? {}
+      : {
+          header: {
+            ...panel.header,
+            ...(panel.header.control === undefined ? {} : { control: scaleControl(panel.header.control) }),
+            ...(panel.header.controls === undefined
+              ? {}
+              : { controls: panel.header.controls.map(scaleControl) }),
+          },
+        }),
+    sections: panel.sections.map(scaleSection),
+    ...(panel.footer === undefined ? {} : { footer: panel.footer.map(scaleElement) }),
+  });
   return {
     ...descriptor,
     metrics: scaled,
@@ -315,10 +569,12 @@ export function scaleDesktopDescriptor(
       ...descriptor.panel,
       rows: descriptor.panel.rows.map((row) => scaleItem(row)),
     },
+    ...(descriptor.panels === undefined ? {} : { panels: descriptor.panels.map(scalePanel) }),
   };
 }
 
-function desktopBarItem(entry: EmittedBarEntry): DesktopBarItem | null {
+function desktopBarItem(entry: EmittedBarEntry, nodeId?: string): DesktopBarItem | null {
+  const id = nodeId ?? ("slot" in entry ? entry.slot : entry.kind);
   switch (entry.kind) {
     case "workspaces":
       return {
@@ -333,7 +589,7 @@ function desktopBarItem(entry: EmittedBarEntry): DesktopBarItem | null {
     case "icon":
       return {
         kind: "icon",
-        id: entry.slot,
+        id,
         group: entry.group,
         surface: entry.surface,
         stateKey: entry.stateKey,
@@ -345,7 +601,7 @@ function desktopBarItem(entry: EmittedBarEntry): DesktopBarItem | null {
       // level/mute, so no slider value is invented.
       return {
         kind: "audio",
-        id: entry.slot,
+        id,
         group: entry.group,
         surface: entry.surface,
         stateKey: entry.stateKey,
@@ -355,7 +611,7 @@ function desktopBarItem(entry: EmittedBarEntry): DesktopBarItem | null {
     case "panel-opener":
       return {
         kind: PANEL_OPENER_KIND,
-        id: entry.slot,
+        id,
         group: entry.group,
         surface: entry.surface,
         stateKey: entry.stateKey,
@@ -503,5 +759,13 @@ export function markNodeIds(node: DesktopNode): DesktopNode {
       return { ...node, props: { ...node.props, class: withMarker(node.props.class, node.nodeId) } };
     case "slider":
       return { ...node, props: { ...node.props, class: withMarker(node.props.class, node.nodeId) } };
+    case "switch":
+      return { ...node, props: { ...node.props, class: withMarker(node.props.class, node.nodeId) } };
+    case "scroll":
+      return {
+        ...node,
+        props: { ...node.props, class: withMarker(node.props.class, node.nodeId) },
+        child: markNodeIds(node.child),
+      };
   }
 }
