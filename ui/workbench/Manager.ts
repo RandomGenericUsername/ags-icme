@@ -3,12 +3,12 @@
 // The content is the existing manager unchanged: title, ink line, style axis,
 // group-scoped inspection tiles, the fixed read-only state map, the import
 // flows and the per-variant placeholder editor. It is a PANE now, not a
-// popover, so a tree click re-renders it in place. Tiles never re-point a
+// pane, so a tree click re-renders it in place. Tiles never re-point a
 // state: their click is inert by construction (the engine exposes no
 // assignment).
 
 import { Gtk } from "ags/gtk4";
-import type { PopoverModel, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
+import type { ManagerModel, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
 import { PIN_ROLES } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
@@ -105,7 +105,7 @@ export function Manager(props: ManagerProps): ManagerView {
       showEmpty();
       return;
     }
-    scroll.set_child(build(props.engine.popover()));
+    scroll.set_child(build(props.engine.manager()));
   }
 
   function show(slotId: string): void {
@@ -120,14 +120,14 @@ export function Manager(props: ManagerProps): ManagerView {
     showEmpty();
   }
 
-  function build(model: PopoverModel): Gtk.Widget {
+  function build(model: ManagerModel): Gtk.Widget {
     const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
-    root.add_css_class("wb-pop");
+    root.add_css_class("wb-manager-card");
 
     // ---- head
-    const head = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-po-head"] });
+    const head = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-manager-head"] });
     const titleRow = new Gtk.Box({ spacing: 8 });
-    const title = label(model.title, "wb-po-title");
+    const title = label(model.title, "wb-manager-title");
     title.set_hexpand(true);
     titleRow.append(title);
     titleRow.append(
@@ -138,7 +138,7 @@ export function Manager(props: ManagerProps): ManagerView {
       }),
     );
     head.append(titleRow);
-    head.append(label(`the desktop says: ${model.stateKey}`, "wb-po-live"));
+    head.append(label(`the desktop says: ${model.stateKey}`, "wb-manager-live"));
     root.append(head);
 
     // ---- ink line (ink is a result; role name is secondary)
@@ -151,7 +151,7 @@ export function Manager(props: ManagerProps): ManagerView {
     root.append(inkLine);
 
     // ---- body
-    const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 0, css_classes: ["wb-po-body"] });
+    const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 0, css_classes: ["wb-manager-body"] });
     body.set_hexpand(true);
     root.append(body);
 
@@ -208,12 +208,12 @@ export function Manager(props: ManagerProps): ManagerView {
     return root;
   }
 
-  function groupOf(model: PopoverModel): string {
+  function groupOf(model: ManagerModel): string {
     return props.engine.slot(model.slotId)?.group ?? "";
   }
 
   // ---- tiles (inspection only) -------------------------------------------
-  function renderTiles(body: Gtk.Box, model: PopoverModel): void {
+  function renderTiles(body: Gtk.Box, model: ManagerModel): void {
     const style = model.styleAxis?.items.find((item) => item.selected)?.style ?? "default";
     body.append(section(`Variants - ${groupOf(model)} at style ${style}`));
     const grid = new Gtk.Grid({ column_spacing: 8, row_spacing: 8, column_homogeneous: true });
@@ -255,7 +255,7 @@ export function Manager(props: ManagerProps): ManagerView {
     body.append(note(model.note ?? ""));
   }
 
-  function tileWidget(tile: VariantTile, model: PopoverModel): Gtk.Widget {
+  function tileWidget(tile: VariantTile, model: ManagerModel): Gtk.Widget {
     const frame = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-tile"] });
     if (tile.ringed) frame.add_css_class("wb-sel");
     if (tile.staged) frame.add_css_class("wb-staged-new");
@@ -292,7 +292,7 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   // ---- import step 0: reuse or introduce ---------------------------------
-  function renderImport0(body: Gtk.Box, model: PopoverModel): void {
+  function renderImport0(body: Gtk.Box, model: ManagerModel): void {
     const step = model.importStep;
     if (!step) return;
     body.append(section("Import - step 0: reuse or introduce"));
@@ -340,7 +340,7 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   // ---- drop / paste -------------------------------------------------------
-  function renderDrop(body: Gtk.Box, model: PopoverModel): void {
+  function renderDrop(body: Gtk.Box, model: ManagerModel): void {
     const drop = model.drop;
     if (!drop) return;
     body.append(
@@ -379,7 +379,7 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   // ---- name step ----------------------------------------------------------
-  function renderName(body: Gtk.Box, model: PopoverModel): void {
+  function renderName(body: Gtk.Box, model: ManagerModel): void {
     const step = model.nameStep;
     if (!step) return;
     body.append(section("Import - step 2: tokens and name"));
@@ -442,7 +442,7 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   // ---- new category -------------------------------------------------------
-  function renderNewGroup(body: Gtk.Box, model: PopoverModel): void {
+  function renderNewGroup(body: Gtk.Box, model: ManagerModel): void {
     const step = model.newGroup;
     if (!step) return;
     body.append(section("New category - first-class, not expert-only"));
@@ -482,7 +482,7 @@ export function Manager(props: ManagerProps): ManagerView {
 
   // ---- new style (name only) ---------------------------------------------
   function renderNewStyle(body: Gtk.Box): void {
-    const step = props.engine.popover().newStyle;
+    const step = props.engine.manager().newStyle;
     if (!step) return;
     body.append(section("New style - how the art is drawn"));
     body.append(label(step.nameLabel, "wb-field-label"));
@@ -513,7 +513,7 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   // ---- placeholder editor -------------------------------------------------
-  function renderTokens(body: Gtk.Box, model: PopoverModel): void {
+  function renderTokens(body: Gtk.Box, model: ManagerModel): void {
     const tokens = model.tokens;
     if (!tokens) return;
     body.append(section(`Placeholders - ${tokens.group}/${tokens.variant}`));

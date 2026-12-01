@@ -65,14 +65,18 @@ check("Emit is the shared client's method name", EMIT_METHOD, "Emit");
   check("empty path publishes nothing", calls.length, 0);
 }
 
-// EditorWindow.save() must call the helper with the saved manifest path, and
-// the helper must be the Gio seam over the pure publisher.
+// The workbench save executor must call the helper with the saved manifest
+// path, and the helper must be the Gio seam over the pure publisher.
 {
-  const source = readFileSync(join(icmeDir, "ui", "EditorWindow.tsx"), "utf-8");
-  check("EditorWindow.save publishes on save", source.includes("publishIcmeSaved(next.iconsYaml)"), true);
+  const source = readFileSync(join(icmeDir, "ui", "workbench", "save-gio.ts"), "utf-8");
   check(
-    "EditorWindow imports the Gio publisher seam",
-    /from\s+"\.\.\/lib\/icme-saved-gio"/.test(source),
+    "the workbench writer publishes on save",
+    source.includes("publishIcmeSaved(context.iconsYaml)"),
+    true,
+  );
+  check(
+    "the workbench writer imports the Gio publisher seam",
+    /from\s+"\.\.\/\.\.\/lib\/icme-saved-gio(?:\.ts)?"/.test(source),
     true,
   );
 }

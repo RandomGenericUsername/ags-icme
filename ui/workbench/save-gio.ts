@@ -7,22 +7,24 @@
 //   - a style on the axis   -> `itr manifest add-style`
 //   - a surface style pick  -> `itr manifest set-surface-style`
 //                              (`--style`, or `--unset` for the default)
-//   - a style-art / import  -> template file + `itr manifest add-variant`
+//   - a new row             -> `itr manifest add-variant`
 //                              (--state, --style, --mapping)
 //   - a delete              -> `itr manifest delete-variant` (its guard --
 //                              a variant named by bar_mappings.states -- refuses
 //                              and leaves the file byte-identical)
 //   - a placeholder pin     -> `itr mapping set` (unchanged)
 //
-// The plan is ordered by the engine (groups -> styles -> surface styles ->
-// template files -> variant rows -> pins -> deletes), so every intermediate
-// file is a valid manifest: a bare category between add-group and its first
-// add-variant is the documented intermediate, and set-surface-style runs only
-// after the style it selects is declared. The loop runs the plan as written and
-// stops at the first refusal, so a guard error surfaces with the itr text
-// attached.
+// The engine orders the plan so the verbs that can refuse run BEFORE any
+// template file is overwritten (groups -> styles -> surface styles -> variant
+// rows -> deletes -> template files -> placeholders -> pins). This executor
+// applies that order as written and reports each completed step, so a refusal
+// names exactly what landed and staging stays intact for a retry.
+//
+// Template writes are atomic: `<file>.tmp` (Gio replace_contents) with a
+// `<file>.bak` of the previous bytes, never a truncate-in-place.
 
 import GLib from "gi://GLib?version=2.0";
+import Gio from "gi://Gio?version=2.0";
 import {
   manifestAddGroup,
   manifestAddStyle,
@@ -33,21 +35,115 @@ import {
   templateSetPlaceholder,
 } from "../../lib/itr.ts";
 import { publishIcmeSaved } from "../../lib/icme-saved-gio.ts";
-import type { SavePlan, SaveWriter } from "../../lib/workbench/engine.ts";
+import { isWellFormedSvg } from "../../lib/svg.ts";
+import { isContained } from "../../lib/workbench/save-plan.ts";
+import type {
+  SavePlan,
+  SaveReport,
+  SaveStep,
+  SaveWriter,
+  WriteInstruction,
+} from "../../lib/workbench/engine.ts";
+
+export interface WorkbenchMirror {
+  /** The installed spine's `icons.yaml` (runtime watcher reads this). */
+  iconsYaml: string;
+  /** The installed spine's template root. */
+  templateRoot: string;
+}
 
 export interface WorkbenchWriteContext {
   iconsYaml: string;
   templateDir: string;
+  /**
+   * When the edit target is a repo checkout, mirror every changed corpus file
+   * here so the runtime watcher sees the change live. Best-effort: a mirror
+   * failure is reported, never fatal.
+   */
+  mirror?: WorkbenchMirror;
 }
 
 function ensureParent(path: string): void {
   GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o755);
 }
 
+/** One atomic write (Gio replace_contents is write-temp + rename). */
+function atomicWrite(path: string, contents: string): void {
+  ensureParent(path);
+  const file = Gio.File.new_for_path(path);
+  const bytes = new TextEncoder().encode(contents);
+  const [ok] = file.replace_contents(
+    bytes,
+    null,
+    false,
+    Gio.FileCreateFlags.REPLACE_DESTINATION,
+    null,
+  );
+  if (!ok) {
+    throw new Error(
+      `could not write ${path}: the atomic rename failed; the previous file is unchanged`,
+    );
+  }
+}
+
+/** Keep `<file>.bak` of the previous bytes before a template edit. */
+function backupFile(path: string): void {
+  if (!GLib.file_test(path, GLib.FileTest.EXISTS)) return;
+  const [ok, bytes] = GLib.file_get_contents(path);
+  if (!ok) throw new Error(`could not read ${path} for the .bak backup`);
+  const backup = `${path}.bak`;
+  const file = Gio.File.new_for_path(backup);
+  ensureParent(backup);
+  const [written] = file.replace_contents(
+    bytes,
+    null,
+    false,
+    Gio.FileCreateFlags.REPLACE_DESTINATION,
+    null,
+  );
+  if (!written) throw new Error(`could not write the backup ${backup}`);
+}
+
+function templatePath(context: WorkbenchWriteContext, rel: string): string {
+  if (!isContained(context.templateDir, rel)) {
+    throw new Error(`refusing template path outside the template root: ${rel}`);
+  }
+  return GLib.build_filenamev([context.templateDir, ...rel.split("/")]);
+}
+
+function stepLabel(write: WriteInstruction): string {
+  switch (write.kind) {
+    case "group":
+      return write.group;
+    case "style":
+      return `${write.group}/${write.style}`;
+    case "surfaceStyle":
+      return `${write.group}[${write.surface}]=${write.style}`;
+    case "surfaceStyleUnset":
+      return `${write.group}[${write.surface}]=<default>`;
+    case "template":
+      return write.templateRel;
+    case "variant":
+      return `${write.group}/${write.variant}`;
+    case "pin":
+      return `${write.group}/${write.variant}/${write.token}`;
+    case "placeholder":
+      return `${write.group}/${write.variant}/${write.token}`;
+    case "delete":
+      return `${write.group}/${write.variant}`;
+    default: {
+      const exhaustive: never = write;
+      return JSON.stringify(exhaustive);
+    }
+  }
+}
+
 /** Build the save executor for the current edit target. */
 export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWriter {
   return {
-    async apply(plan: SavePlan): Promise<void> {
+    async apply(plan: SavePlan, onStep?: (step: SaveStep) => void): Promise<SaveReport> {
+      const touchedTemplates = new Set<string>();
+      let index = 0;
       for (const write of plan.writes) {
         switch (write.kind) {
           case "group":
@@ -82,14 +178,10 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
             });
             break;
           case "template": {
-            const path = GLib.build_filenamev([
-              context.templateDir,
-              ...write.templateRel.split("/"),
-            ]);
-            ensureParent(path);
-            if (!GLib.file_set_contents(path, write.svg)) {
-              throw new Error(`could not write template ${path}`);
-            }
+            const path = templatePath(context, write.templateRel);
+            backupFile(path);
+            atomicWrite(path, write.svg);
+            touchedTemplates.add(write.templateRel);
             break;
           }
           case "variant":
@@ -115,16 +207,23 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
             });
             break;
           case "placeholder": {
-            const path = GLib.build_filenamev([
-              context.templateDir,
-              ...write.templateRel.split("/"),
-            ]);
+            const path = templatePath(context, write.templateRel);
             if (!GLib.file_test(path, GLib.FileTest.EXISTS)) {
               throw new Error(`template does not exist: ${path}`);
             }
+            backupFile(path);
             for (const shapeId of write.shapeIds) {
               await templateSetPlaceholder(path, shapeId, write.token);
             }
+            const [ok, bytes] = GLib.file_get_contents(path);
+            const edited = ok ? new TextDecoder().decode(bytes) : "";
+            if (!isWellFormedSvg(edited)) {
+              throw new Error(
+                `template ${path} is not well-formed after the placeholder edit; ` +
+                  `restore ${path}.bak before retrying`,
+              );
+            }
+            touchedTemplates.add(write.templateRel);
             break;
           }
           case "delete":
@@ -139,11 +238,40 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
             throw new Error(`unknown write instruction: ${JSON.stringify(exhaustive)}`);
           }
         }
+        onStep?.({ index, kind: write.kind, label: stepLabel(write) });
+        index += 1;
+      }
+
+      // Repo first, then the spine mirror: same bytes, so the runtime watcher
+      // sees the live change. A mirror failure is reported, never rolled back.
+      const warnings: string[] = [];
+      if (context.mirror !== undefined) {
+        try {
+          for (const rel of touchedTemplates) {
+            const source = templatePath(context, rel);
+            const [ok, bytes] = GLib.file_get_contents(source);
+            if (!ok) throw new Error(`cannot read ${source} for the spine mirror`);
+            atomicWrite(
+              GLib.build_filenamev([context.mirror.templateRoot, ...rel.split("/")]),
+              new TextDecoder().decode(bytes),
+            );
+          }
+          const [ok, icons] = GLib.file_get_contents(context.iconsYaml);
+          if (!ok) throw new Error(`cannot read ${context.iconsYaml} for the spine mirror`);
+          atomicWrite(context.mirror.iconsYaml, new TextDecoder().decode(icons));
+        } catch (error) {
+          warnings.push(
+            `spine mirror failed (the repo checkout is written): ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
       }
 
       // The existing pipeline: the runtime is listening for icme.saved and
       // regenerates the artifacts, then apps refresh.
       publishIcmeSaved(context.iconsYaml);
+      return { warnings };
     },
   };
 }

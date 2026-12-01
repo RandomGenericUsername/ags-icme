@@ -1,5 +1,61 @@
 # Changelog
 
+## v0.15.0 - 2026-12-01
+
+- **The save path is now preflighted, ordered and atomic (REQ-017).** The whole
+  write plan is validated before the first byte: the corpus name grammar
+  `^[a-z0-9][a-z0-9-]*$`, template-path containment, duplicate variants and
+  `(state, style)` cells, and shared-template ownership. Templates are written
+  only after the manifest verbs that can refuse (`add-variant`,
+  `delete-variant`), so a refusal leaves every existing template byte-identical.
+  The GJS executor writes templates with `Gio.File.replace_contents` (atomic
+  temp+rename) and keeps `<file>.bak` of the previous bytes, never
+  `file_set_contents` truncating in place.
+- **Copy-on-write for shared templates.** `lib/workbench/save-plan.ts` decides
+  in-place vs copy-on-write to `<group>/<variant>/<style>/icon.svg`; a new row
+  whose requested path is shared gets the canonical path, and a canonical path
+  that is also shared is refused with a named error. An existing row whose
+  template is shared cannot be repointed by itr v0.5.0 (no
+  `set-variant-template` verb), so the save refuses with that named reason
+  instead of silently changing sibling rows.
+- **mtime guard + reload.** `Workbench` captures `icons.yaml` and every corpus
+  template mtime at load; a save refuses when any changed and offers a Reload
+  action that re-reads the manifest/show (staging discarded deliberately).
+- **Save durability.** A repo-checkout target is written first, then the
+  changed `icons.yaml`/templates are mirrored to the installed spine (best
+  effort, reported). A spine-only target warns that bootstrap rsyncs
+  `delete: true`. A missing writer, stale target or preflight issue is an
+  explicit failure; a mid-plan refusal reports the steps already applied and
+  keeps staging.
+- **Descriptor robustness.** `bar-layout.json` panels/sections/elements are
+  guarded: malformed contents become an `unsupported` inventory node with a
+  notice instead of throwing. The artifact is watched with a debounced Gio
+  monitor plus a manual "Refresh layout" action; a missing descriptor keeps its
+  honest notice.
+- **Corpus reader.** `bar_mappings` is key-order independent (keys after
+  `states` are not states), duplicate state keys and duplicate `(state, style)`
+  cells are errors, value-line inline comments are a named error, and known
+  non-group top-level keys (`template_dir`/`output_dir`/`unsafe`) are ignored
+  while anything else is a named error. No top-level version is required.
+- **SVG edit safety.** `setAttr`/`removeAttr` are quote-aware (single-quoted
+  attributes no longer duplicate and blank the glyph), shapes under
+  `defs`/`clipPath`/`mask`/`symbol` are excluded from targeting, an inherited
+  ancestor `<g fill|stroke>` is refused with a reason instead of overridden,
+  `tokenizeForeground` only tokenizes `fill`/`stroke`/`stop-color` values (never
+  `url(#...)`), and an edit that stops parsing is refused before staging.
+- **Cleanup.** The dead legacy UI modules (`DiffPane`, `GroupTree`,
+  `InputsPanel`, `Preview`, `ScopeSwitch`, `SelectionPanel`, `TokenPicker`,
+  `TemplatesTab`), the dead EditorWindow save/pick state and the `.canvas`/
+  `.canvas-bar` styles are deleted. The manager vocabulary is now
+  `ManagerMode`/`ManagerModel`/`manager()`/`managerMode()`/`managerWidth`/
+  `.wb-manager-*`. `lib/model.ts`/`lib/templates.ts`/`lib/diff.ts` stay because
+  the pure suites still import them.
+- **Tests:** new `tests/workbench-save.mjs` covers the name grammar, path
+  containment, preflight (unsafe/duplicate/shared), copy-on-write, mtime guard,
+  reader duplicate/order cases, quote-aware edits, `defs` exclusion,
+  `url(#)` preservation and partial-failure bookkeeping. `14 / 14` fixtures and
+  `make ci` stay green.
+
 ## v0.14.0 - 2026-11-30
 
 - **The desktop-mirror canvas is replaced by an icon inventory (REQ-016).**

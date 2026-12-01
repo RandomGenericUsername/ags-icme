@@ -16,7 +16,7 @@ export const CHROME = {
   /** A panel icon's true size. */
   panelIcon: 20,
   /** The manager pane's content width. */
-  popoverWidth: 300,
+  managerWidth: 300,
 } as const;
 
 export type SlotWhere = "bar slot" | "panel row";

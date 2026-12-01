@@ -13,7 +13,7 @@ import GLib from "gi://GLib?version=2.0";
 import Pango from "gi://Pango?version=1.0";
 import { createEffect, type Accessor } from "ags";
 import type { RoleMap } from "../../lib/palette.ts";
-import type { EditorInputs } from "../../lib/inputs.ts";
+import { isSpinePath, mtimeOf, resolveTargets, type EditorInputs } from "../../lib/inputs.ts";
 import type { MappingShow } from "../../lib/itr.ts";
 import { Workbench, artFromShow, buildCorpus } from "../../lib/workbench/engine.ts";
 import type { CallSite } from "../../lib/workbench/layout.ts";
@@ -41,6 +41,8 @@ export interface WorkbenchProps {
   onBusy(busy: boolean): void;
   /** Save succeeded: run the existing regenerate/refresh loop. */
   onSaved(): void;
+  /** Reload the manifest/show from disk after a stale-save refusal. */
+  onReload?(): void;
 }
 
 /** Read the manifest text (structure only; YAML writing stays in itr). */
@@ -56,6 +58,28 @@ function manifestText(path: string): string | null {
 /** The bar's artifact path: `$XDG_STATE_HOME/ags/bar-layout.json` (REQ-014). */
 function layoutDescriptorPath(): string {
   return barLayoutPath(GLib.get_user_state_dir());
+}
+
+/**
+ * The save durability rule: a repo checkout is the primary target; the
+ * installed spine is mirrored so the runtime watcher sees the change. The
+ * spine alone is writable but bootstrap rsyncs `delete: true`, so the UI warns.
+ */
+function saveRouting(inputs: EditorInputs): {
+  mirror?: { iconsYaml: string; templateRoot: string };
+  warning?: string;
+} {
+  if (isSpinePath(inputs.iconsYaml)) {
+    return {
+      warning:
+        "target is the installed spine: bootstrap rsyncs icon-mappings/icon-templates " +
+        "with delete:true, so these edits will be overwritten on the next provision",
+    };
+  }
+  const installed = resolveTargets().installed;
+  return {
+    mirror: { iconsYaml: installed.iconsYaml, templateRoot: installed.templateRoot },
+  };
 }
 
 interface WorkbenchDescriptor {
@@ -101,11 +125,12 @@ function readWorkbenchDescriptor(): WorkbenchDescriptor {
 }
 
 export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
-  const source = readWorkbenchDescriptor();
+  let source = readWorkbenchDescriptor();
   const engine = new Workbench({
     palette: props.palette(),
     onBusy: props.onBusy,
     layout: source.layout,
+    mtimeOf,
   });
   const notice = new Gtk.Label({ css_classes: ["wb-notice"], xalign: 0, wrap: true, visible: false });
   let corpusError: string | null = null;
@@ -131,6 +156,48 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     onSelect: (slotId) => selectSlot(slotId),
     onToast: (message) => showToast(message),
   });
+
+  /** Re-read `bar-layout.json` and repoint the tree without losing staging. */
+  function applyDescriptor(): void {
+    source = readWorkbenchDescriptor();
+    engine.setLayout(source.layout);
+    inventory.setDescriptor(source.emitted, source.notice);
+    if (source.notice !== null) {
+      console.warn(`ags-icme: ${source.notice} (${layoutDescriptorPath()})`);
+    }
+    refreshAll();
+  }
+
+  // Monitor the bar artifact: a bar that starts later or re-emits its panels
+  // must be observed. The directory watch also catches creation; the file
+  // watch is the fallback when the directory is absent.
+  const layoutPath = layoutDescriptorPath();
+  const layoutDir = GLib.path_get_dirname(layoutPath);
+  let monitorTimer = 0;
+  function scheduleDescriptorRead(): void {
+    if (monitorTimer !== 0) GLib.source_remove(monitorTimer);
+    monitorTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
+      monitorTimer = 0;
+      applyDescriptor();
+      return GLib.SOURCE_REMOVE;
+    });
+  }
+  let layoutMonitor: Gio.FileMonitor | null = null;
+  try {
+    const directory = Gio.File.new_for_path(layoutDir);
+    if (GLib.file_test(layoutDir, GLib.FileTest.IS_DIR)) {
+      layoutMonitor = directory.monitor_directory(Gio.FileMonitorFlags.NONE, null);
+    } else {
+      layoutMonitor = Gio.File.new_for_path(layoutPath).monitor_file(
+        Gio.FileMonitorFlags.NONE,
+        null,
+      );
+    }
+    layoutMonitor.connect("changed", () => scheduleDescriptorRead());
+  } catch (error) {
+    // A missing state directory is not fatal: the manual refresh still works.
+    console.warn(`ags-icme: cannot watch ${layoutPath}: ${String(error)}`);
+  }
 
   function selectSlot(slotId: string): void {
     if (engine.slot(slotId) === undefined) return;
@@ -182,6 +249,20 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   footer.append(stagedLabel);
   const reviewButton = new Gtk.Button({ label: "review changes", css_classes: ["wb-link"] });
   footer.append(reviewButton);
+  const reloadButton = new Gtk.Button({ label: "Reload", css_classes: ["wb-ghost"] });
+  reloadButton.connect("clicked", () => {
+    engine.discard();
+    props.onReload?.();
+    loadCorpus();
+    showToast("reloaded from disk - staging discarded");
+  });
+  footer.append(reloadButton);
+  const refreshLayoutButton = new Gtk.Button({ label: "Refresh layout", css_classes: ["wb-link"] });
+  refreshLayoutButton.connect("clicked", () => {
+    applyDescriptor();
+    showToast("bar layout re-read");
+  });
+  footer.append(refreshLayoutButton);
   const spacer = new Gtk.Box({ hexpand: true });
   footer.append(spacer);
 
@@ -276,6 +357,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       const rows = readManifestRows(text);
       const art = loaded ? artFromShow(loaded) : {};
       engine.setCorpus(buildCorpus(rows, art));
+      engine.captureSnapshot(current.iconsYaml, current.templateRoot);
       corpusError = null;
     } catch (error) {
       corpusError = `corpus failed to load: ${String(error)}`;
@@ -329,18 +411,39 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   // ---- save ---------------------------------------------------------------
   async function save(): Promise<void> {
     const current = props.inputs();
+    const route = saveRouting(current);
     const result = await engine.save(
-      createWorkbenchWriter({ iconsYaml: current.iconsYaml, templateDir: current.templateRoot }),
+      createWorkbenchWriter({
+        iconsYaml: current.iconsYaml,
+        templateDir: current.templateRoot,
+        ...(route.mirror === undefined ? {} : { mirror: route.mirror }),
+      }),
+      { iconsYaml: current.iconsYaml, templateRoot: current.templateRoot },
     );
     drawer.set_visible(true);
+    if (result.ok) {
+      engine.captureSnapshot(current.iconsYaml, current.templateRoot);
+    }
     refreshAll();
     if (result.ok) {
-      status.set_label(`done - ${result.pipeline.join(" -> ")} - the desktop now runs your icons`);
-      showToast("saved -> runtime regenerated -> apps refreshed (the inventory shows the new rows)");
+      const warnings = [...(route.warning === undefined ? [] : [route.warning]), ...(result.warnings ?? [])];
+      const suffix = warnings.length > 0 ? ` | warning: ${warnings.join(" | ")}` : "";
+      status.set_label(
+        `done - ${result.pipeline.join(" -> ")} - the desktop now runs your icons${suffix}`,
+      );
+      showToast(
+        warnings.length > 0
+          ? `saved (${warnings.length} warning) - see the drawer`
+          : "saved -> runtime regenerated -> apps refreshed (the inventory shows the new rows)",
+      );
       props.onSaved();
     } else {
-      status.set_label(`save failed: ${result.error ?? "unknown error"}`);
-      showToast("save failed - staging is intact");
+      const landed =
+        result.applied !== undefined && result.applied.length > 0
+          ? ` - already applied: ${result.applied.join(", ")}`
+          : "";
+      status.set_label(`save failed: ${result.error ?? "unknown error"}${landed}`);
+      showToast(`save failed - staging is intact${landed ? " (partial write reported)" : ""}`);
     }
   }
 

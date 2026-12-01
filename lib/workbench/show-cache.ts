@@ -1,10 +1,10 @@
 // The mapping-show cache: one key per (target, manifest mtime, defaults mtime).
 //
 // The open path used to spawn `itr mapping show` on every show refresh and
-// wait ~0.8 s before the canvas could paint. The key makes both caches safe:
+// wait ~0.8 s before the first inventory tree could paint. The key makes both caches safe:
 //   - the in-memory cache serves repeated refreshes (appearance refresh, a
 //     window re-open in the same process) without a subprocess;
-//   - the XDG disk cache serves the NEXT process start, so the canvas paints
+//   - the XDG disk cache serves the NEXT process start, so the inventory paints
 //     from the last good show while the warm refresh runs in the background.
 //
 // Pure: no gi://*, no ags/* imports, so plain node runs it (see tests).

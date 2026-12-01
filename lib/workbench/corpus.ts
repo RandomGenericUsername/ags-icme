@@ -9,7 +9,7 @@
 //     pinned itr CLI through `itr mapping show` (`artFromShow`), so the GUI
 //     never parses or renders a template itself.
 //
-// The canvas keeps its declared call-site layout (`layout.ts`); every group,
+// The inventory keeps the descriptor's declared call-site layout (`layout.ts`); every group,
 // style, state key and row here is the real corpus, not a mockup subset.
 //
 // Pure: no gi://*, no ags/* imports.

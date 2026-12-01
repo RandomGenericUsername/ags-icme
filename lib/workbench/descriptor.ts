@@ -25,6 +25,7 @@ import type {
   DesktopPanelDefinition,
   DesktopPanelElement,
   DesktopPanelRow,
+  DesktopPanelSection,
   DesktopState,
 } from "ags-platform/kit/desktop/descriptor";
 import { deriveSlots, type CallSite, type Slot, type Surface } from "./layout.ts";
@@ -85,6 +86,15 @@ export interface EmittedPanelRow {
   readonly sub: string;
 }
 
+/**
+ * A declared panel that the reader could not fully shape. It is kept in the
+ * inventory (with its id) and rendered as an unsupported node instead of
+ * taking the whole app down.
+ */
+export interface EmittedPanelDefinition extends DesktopPanelDefinition {
+  readonly malformed?: string;
+}
+
 /** The emitted artifact (`$XDG_STATE_HOME/ags/bar-layout.json`). */
 export interface BarLayoutDescriptor {
   readonly version: typeof BAR_LAYOUT_VERSION;
@@ -98,7 +108,7 @@ export interface BarLayoutDescriptor {
    * The full panel inventory (ags-bar v0.6.43 / ags-platform v1.6.0). Optional:
    * a v0.6.41/42 artifact carries only the legacy `panel`.
    */
-  readonly panels?: readonly DesktopPanelDefinition[];
+  readonly panels?: readonly EmittedPanelDefinition[];
   /** The declarative snapshot the panels' conditions resolve against. */
   readonly state?: DesktopState;
 }
@@ -184,7 +194,71 @@ export function parseBarLayout(text: string): { ok: true; value: BarLayoutDescri
   }
   const issues = validateBarLayout(value);
   if (issues.length > 0) return { ok: false, issues };
-  return { ok: true, value: value as BarLayoutDescriptor };
+  return { ok: true, value: sanitizePanels(value as BarLayoutDescriptor) };
+}
+
+/**
+ * Keep every declared panel addressable even when its contents are unusable.
+ * A malformed panel becomes a minimal panel carrying a `malformed` reason; the
+ * inventory renders it as an unsupported node. A malformed section/element is
+ * dropped by the inventory builder, never allowed to throw.
+ */
+export function sanitizePanels(emitted: BarLayoutDescriptor): BarLayoutDescriptor {
+  if (!Array.isArray(emitted.panels)) return emitted;
+  const panels = emitted.panels.map((value, index): EmittedPanelDefinition => {
+    const fallback = `panel[${index}]`;
+    if (!isRecord(value) || typeof value.id !== "string" || value.id === "") {
+      return malformedPanel(fallback, fallback, "panel is not an object with a string id");
+    }
+    const record = value as unknown as Record<string, unknown>;
+    const problems: string[] = [];
+    const sections = Array.isArray(record.sections) ? record.sections : [];
+    if (!Array.isArray(record.sections)) problems.push("sections must be an array");
+    const footer = Array.isArray(record.footer) ? record.footer : [];
+    if (record.footer !== undefined && !Array.isArray(record.footer)) {
+      problems.push("footer must be an array");
+    }
+    const header = isRecord(record.header) ? record.header : {};
+    if (record.header !== undefined && !isRecord(record.header)) {
+      problems.push("header must be an object");
+    }
+    const trigger = isRecord(record.trigger) ? record.trigger : undefined;
+    if (record.trigger !== undefined && !isRecord(record.trigger)) {
+      problems.push("trigger must be an object");
+    }
+    const title = typeof record.title === "string" ? record.title : value.id;
+    const panel = {
+      id: value.id,
+      title,
+      header,
+      sections,
+      footer,
+      ...(trigger === undefined ? {} : { trigger }),
+      ...(problems.length === 0 ? {} : { malformed: problems.join("; ") }),
+    };
+    return panel as unknown as EmittedPanelDefinition;
+  });
+  return { ...emitted, panels };
+}
+
+function malformedPanel(
+  id: string,
+  title: string,
+  reason: string,
+): EmittedPanelDefinition {
+  return {
+    id,
+    title,
+    header: {},
+    sections: [],
+    footer: [],
+    malformed: reason,
+  } as unknown as EmittedPanelDefinition;
+}
+
+/** The reason a declared panel cannot be rendered, or undefined. */
+export function malformedReason(panel: unknown): string | undefined {
+  return isRecord(panel) && typeof panel.malformed === "string" ? panel.malformed : undefined;
 }
 
 /** The user-facing notice for a descriptor that is absent or unusable. */
@@ -195,7 +269,7 @@ export function descriptorNotice(reason: "missing" | "unreadable" | "invalid", d
 }
 
 /** The declared panel inventory (empty for a pre-v0.6.43 artifact). */
-export function panelInventory(emitted: BarLayoutDescriptor): readonly DesktopPanelDefinition[] {
+export function panelInventory(emitted: BarLayoutDescriptor): readonly EmittedPanelDefinition[] {
   return emitted.panels ?? [];
 }
 
@@ -212,12 +286,14 @@ export function legacyPanelRowId(slot: string, hasInventory: boolean): string {
  */
 export function triggerNodeBySlot(emitted: BarLayoutDescriptor): Map<string, string> {
   const slots = new Set<string>();
-  for (const entry of emitted.bar) {
+  for (const entry of safeArray<EmittedBarEntry>(emitted.bar)) {
+    if (!isRecord(entry) || typeof entry.kind !== "string") continue;
     if (entry.kind === "workspaces" || entry.kind === "clock") continue;
-    slots.add(entry.slot);
+    if (typeof entry.slot === "string") slots.add(entry.slot);
   }
   const bySlot = new Map<string, string>();
   for (const panel of panelInventory(emitted)) {
+    if (malformedReason(panel) !== undefined) continue;
     const trigger = panel.trigger?.nodeId;
     if (trigger === undefined) continue;
     const slot = slots.has(trigger) ? trigger : BAR_TRIGGER_SLOT_ALIASES[trigger];
@@ -238,9 +314,11 @@ export function triggerNodeBySlot(emitted: BarLayoutDescriptor): Map<string, str
 export function callSitesFromBarLayout(emitted: BarLayoutDescriptor): CallSite[] {
   const sites: CallSite[] = [];
   const triggerBySlot = triggerNodeBySlot(emitted);
-  for (const entry of emitted.bar) {
+  for (const entry of safeArray<EmittedBarEntry>(emitted.bar)) {
+    if (!isRecord(entry) || typeof entry.kind !== "string") continue;
     if (entry.kind === "media" || entry.kind === "tray" || entry.kind === "recording") continue;
     if (entry.kind === "workspaces" || entry.kind === "clock") continue;
+    if (!hasSlotFields(entry) || typeof entry.slot !== "string") continue;
     sites.push({
       id: entry.slot,
       ...(triggerBySlot.has(entry.slot) ? { marker: triggerBySlot.get(entry.slot) } : {}),
@@ -251,7 +329,9 @@ export function callSitesFromBarLayout(emitted: BarLayoutDescriptor): CallSite[]
     });
   }
   const hasInventory = panelInventory(emitted).length > 0;
-  for (const row of emitted.panel.rows) {
+  const legacy: Record<string, unknown> = isRecord(emitted.panel) ? emitted.panel : {};
+  for (const row of safeArray<EmittedPanelRow>(legacy.rows)) {
+    if (!hasSlotFields(row) || typeof row.slot !== "string") continue;
     const id = legacyPanelRowId(row.slot, hasInventory);
     sites.push({
       id,
@@ -275,6 +355,8 @@ export function panelSlotSites(
 ): CallSite[] {
   const sites: CallSite[] = [];
   for (const panel of panels) {
+    if (!isRecord(panel) || typeof panel.id !== "string") continue;
+    if (malformedReason(panel) !== undefined) continue;
     if (panel.header?.slot !== undefined) {
       sites.push({
         id: `${panel.id}:header`,
@@ -288,12 +370,13 @@ export function panelSlotSites(
     for (const control of headerControls(panel)) {
       sites.push(...controlSlotSites(panel.id, control));
     }
-    for (const section of panel.sections) {
-      for (const element of section.elements) {
+    for (const section of safeArray<DesktopPanelSection>(panel.sections)) {
+      if (!isRecord(section)) continue;
+      for (const element of safeArray<DesktopPanelElement>(section.elements)) {
         sites.push(...elementSlotSites(panel.id, element));
       }
     }
-    for (const element of panel.footer ?? []) {
+    for (const element of safeArray<DesktopPanelElement>(panel.footer)) {
       sites.push(...elementSlotSites(panel.id, element));
     }
   }
@@ -301,65 +384,89 @@ export function panelSlotSites(
 }
 
 function headerControls(panel: DesktopPanelDefinition): DesktopPanelControl[] {
-  return [
-    ...(panel.header?.control === undefined ? [] : [panel.header.control]),
-    ...(panel.header?.controls ?? []),
-  ];
+  if (!isRecord(panel) || !isRecord(panel.header)) return [];
+  const controls: DesktopPanelControl[] = [];
+  if (isRecord(panel.header.control)) controls.push(panel.header.control as DesktopPanelControl);
+  for (const control of safeArray<DesktopPanelControl>(panel.header.controls)) {
+    if (isRecord(control)) controls.push(control);
+  }
+  return controls;
 }
 
 function controlSlotSites(panelId: string, control: DesktopPanelControl): CallSite[] {
+  if (!isRecord(control) || typeof control.kind !== "string") return [];
   switch (control.kind) {
     case "slider":
-      return [panelSlotSite(control.id, control, panelId)];
     case "icon-toggle":
-      return [panelSlotSite(control.id, control, panelId)];
+      if (!hasSlotFields(control)) return [];
+      return [panelSlotSite(String(control.id), control, panelId)];
     case "switch":
     case "button":
-      return control.slot === undefined
-        ? []
-        : [
-            {
-              id: control.id,
-              marker: control.id,
-              group: control.slot.group,
-              surface: control.slot.surface,
-              stateKey: control.slot.stateKey,
-              where: "panel row",
-            },
-          ];
+      if (!isRecord(control.slot) || !hasSlotFields(control.slot)) return [];
+      return [
+        {
+          id: String(control.id),
+          marker: String(control.id),
+          group: control.slot.group,
+          surface: control.slot.surface,
+          stateKey: control.slot.stateKey,
+          where: "panel row",
+        },
+      ];
     default:
       return [];
   }
 }
 
 function elementSlotSites(panelId: string, element: DesktopPanelElement): CallSite[] {
+  if (!isRecord(element) || typeof element.kind !== "string") return [];
   switch (element.kind) {
     case "row":
     case "audio":
     case "footer-row":
     case "slider":
     case "icon-toggle":
-      return [panelSlotSite(element.id, element, panelId)];
+      if (!hasSlotFields(element)) return [];
+      return [panelSlotSite(String(element.id), element, panelId)];
     case "switch":
     case "button":
     case "empty":
-      return element.slot === undefined
-        ? []
-        : [
-            {
-              id: element.id,
-              marker: element.id,
-              group: element.slot.group,
-              surface: element.slot.surface,
-              stateKey: element.slot.stateKey,
-              where: "panel row",
-            },
-          ];
+      if (!isRecord(element.slot) || !hasSlotFields(element.slot)) return [];
+      return [
+        {
+          id: String(element.id),
+          marker: String(element.id),
+          group: element.slot.group,
+          surface: element.slot.surface,
+          stateKey: element.slot.stateKey,
+          where: "panel row",
+        },
+      ];
     case "disclosure":
-      return element.elements.flatMap((child) => elementSlotSites(panelId, child));
+      return safeArray<DesktopPanelElement>(element.elements).flatMap((child) =>
+        elementSlotSites(panelId, child),
+      );
     default:
       return [];
   }
+}
+
+function hasSlotFields(value: unknown): value is Record<string, unknown> & {
+  group: string;
+  surface: Surface;
+  stateKey: string;
+} {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.group === "string" &&
+    typeof value.surface === "string" &&
+    SURFACES.has(value.surface) &&
+    typeof value.stateKey === "string"
+  );
+}
+
+function safeArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
 }
 
 function panelSlotSite(

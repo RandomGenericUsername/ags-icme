@@ -1,4 +1,4 @@
-// Icon rasterisation for the workbench chrome. Every glyph on the canvas is an
+// Icon rasterisation for the workbench chrome. Every glyph in the inventory is an
 // SVG string from the engine, rendered through librsvg: no font-fallback
 // Unicode iconography anywhere (chrome spec).
 

@@ -74,9 +74,21 @@ function signatureOf(elements: string[], tags: string[]): string {
   return parts.sort().join("|");
 }
 
-/** Tokenize literal ink: accepted `#hex` paints become `{{COLOR_FOREGROUND}}`. */
+/**
+ * Tokenize literal ink on PAINT attributes only: `fill`, `stroke` and gradient
+ * `stop-color`. `url(#gradient)` paint-server references and any other hex
+ * (ids, filter references, geometry) are left untouched.
+ */
+const PAINT_ATTR_RE = /(\b(?:fill|stroke|stop-color)\s*=\s*)("([^"]*)"|'([^']*)')/gi;
+
 export function tokenizeForeground(svg: string): string {
-  return svg.replace(/#[0-9a-fA-F]{3,8}/g, "{{COLOR_FOREGROUND}}");
+  return svg.replace(PAINT_ATTR_RE, (_match, prefix: string, quoted: string, double: string, single: string) => {
+    const value = double ?? single ?? "";
+    if (/^\s*url\(/i.test(value)) return `${prefix}${quoted}`;
+    const quote = quoted.startsWith("'") ? "'" : '"';
+    const replaced = value.replace(/#[0-9a-fA-F]{3,8}\b/g, "{{COLOR_FOREGROUND}}");
+    return `${prefix}${quote}${replaced}${quote}`;
+  });
 }
 
 /** Whether a substituted markup still carries an unresolved `{{TOKEN}}`. */

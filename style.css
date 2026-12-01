@@ -64,12 +64,6 @@ window#icon-color-mapping-editor-window {
   margin: 0 14px;
 }
 
-.canvas-bar {
-  background-color: alpha(@surface_container, 0.16);
-  border-bottom: 1px solid alpha(@on_surface, 0.12);
-  padding: 8px 14px;
-}
-
 .template-path {
   font-family: monospace;
   font-size: 11px;
@@ -97,12 +91,7 @@ window#icon-color-mapping-editor-window {
   background-color: alpha(@primary, 0.18);
 }
 
-.canvas {
-  padding: 16px;
-  background-color: transparent;
-}
-
-/* Cards are inset (shaded darker than the canvas), like a well. */
+/* Cards are inset (shaded darker than the surface), like a well. */
 .vcard {
   background-color: alpha(#000000, 0.14);
   border: 1px solid alpha(@on_surface, 0.12);
@@ -677,22 +666,22 @@ window#icon-color-mapping-editor-window {
 }
 
 /* the selected icon's manager content */
-.wb-pop {
+.wb-manager-card {
   background-color: alpha(@surface, 0.97);
   border: 1px solid alpha(@on_surface, 0.12);
   border-radius: 14px;
   margin: 10px 14px 14px;
 }
-.wb-po-head { padding: 13px 14px 9px; border-bottom: 1px solid alpha(@on_surface, 0.09); }
-.wb-po-title { color: @on_surface; font-size: 14px; font-weight: 700; }
-.wb-po-live { color: @on_surface_variant; font-size: 11px; }
+.wb-manager-head { padding: 13px 14px 9px; border-bottom: 1px solid alpha(@on_surface, 0.09); }
+.wb-manager-title { color: @on_surface; font-size: 14px; font-weight: 700; }
+.wb-manager-live { color: @on_surface_variant; font-size: 11px; }
 .wb-iconbtn { background: none; border: none; box-shadow: none; min-width: 22px; min-height: 22px; padding: 0; border-radius: 7px; color: @on_surface_variant; }
 .wb-iconbtn:hover { background-color: alpha(@on_surface, 0.08); }
 .wb-danger:hover { color: @error; }
 .wb-inkline { padding: 9px 14px; border-bottom: 1px solid alpha(@on_surface, 0.09); }
 .wb-ink-sentence { color: @on_surface_variant; font-size: 11px; }
 .wb-ink-role { color: @on_surface_variant; font-family: monospace; font-size: 10.5px; }
-.wb-po-body { padding: 11px 14px 14px; }
+.wb-manager-body { padding: 11px 14px 14px; }
 .wb-sec { color: @on_surface_variant; font-size: 10px; letter-spacing: 0.12em; margin: 12px 0 7px; }
 .wb-axis { }
 .wb-axisbtn { background-color: transparent; border: 1px solid alpha(@on_surface, 0.09); border-radius: 8px; color: @on_surface_variant; font-size: 12px; padding: 5px 11px; }
@@ -716,7 +705,7 @@ window#icon-color-mapping-editor-window {
 .wb-map-key { color: @on_surface_variant; font-family: monospace; font-size: 10.5px; }
 .wb-map-value { color: @on_surface; font-size: 11.5px; }
 .wb-field-label { color: @on_surface_variant; font-size: 11px; margin: 10px 0 4px; }
-.wb-input, .wb-pop entry, .wb-pop text, .wb-pop dropdown { background-color: alpha(@on_surface, 0.05); border: 1px solid alpha(@on_surface, 0.09); border-radius: 9px; color: @on_surface; }
+.wb-input, .wb-manager-card entry, .wb-manager-card text, .wb-manager-card dropdown { background-color: alpha(@on_surface, 0.05); border: 1px solid alpha(@on_surface, 0.09); border-radius: 9px; color: @on_surface; }
 .wb-drop { border: 1.5px dashed alpha(@on_surface_variant, 0.5); border-radius: 10px; padding: 18px 12px; color: @on_surface_variant; font-size: 12px; background: none; box-shadow: none; }
 .wb-drop:hover { border-color: @primary; color: @on_surface; }
 .wb-paste { background-color: alpha(@on_surface, 0.04); border-radius: 9px; }

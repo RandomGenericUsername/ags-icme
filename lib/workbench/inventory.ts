@@ -23,6 +23,7 @@ import type {
 } from "ags-platform/kit/desktop/descriptor";
 import {
   BAR_TRIGGER_SLOT_ALIASES,
+  malformedReason,
   panelInventory,
   triggerNodeBySlot,
   type BarLayoutDescriptor,
@@ -80,6 +81,31 @@ interface Context {
 
 function surfaceOf(value: string): Surface {
   return value === "dark-glass" || value === "solid" ? value : "wallpaper";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function safeArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+/** A required slot address, or null when a malformed node omits it. */
+function slotFields(value: unknown): {
+  group: string;
+  surface: string;
+  stateKey: string;
+} | null {
+  if (!isRecord(value)) return null;
+  if (
+    typeof value.group !== "string" ||
+    typeof value.surface !== "string" ||
+    typeof value.stateKey !== "string"
+  ) {
+    return null;
+  }
+  return { group: value.group, surface: value.surface, stateKey: value.stateKey };
 }
 
 function uniqueId(ctx: Context, base: string): string {
@@ -152,10 +178,13 @@ function container(
 }
 
 function headerControls(panel: DesktopPanelDefinition): DesktopPanelControl[] {
-  return [
-    ...(panel.header?.control === undefined ? [] : [panel.header.control]),
-    ...(panel.header?.controls ?? []),
-  ];
+  if (!isRecord(panel) || !isRecord(panel.header)) return [];
+  const controls: DesktopPanelControl[] = [];
+  if (isRecord(panel.header.control)) controls.push(panel.header.control as DesktopPanelControl);
+  for (const control of safeArray<DesktopPanelControl>(panel.header.controls)) {
+    if (isRecord(control)) controls.push(control);
+  }
+  return controls;
 }
 
 function controlIcon(control: DesktopPanelControl): {
@@ -164,25 +193,23 @@ function controlIcon(control: DesktopPanelControl): {
   surface: string;
   stateKey: string;
 } | null {
+  if (!isRecord(control) || typeof control.kind !== "string") return null;
   switch (control.kind) {
     case "slider":
-    case "icon-toggle":
-      return {
-        slotId: control.id,
-        group: control.group,
-        surface: control.surface,
-        stateKey: control.kind === "icon-toggle" && !control.value ? control.offStateKey : control.stateKey,
-      };
+    case "icon-toggle": {
+      const fields = slotFields(control);
+      if (fields === null) return null;
+      const stateKey =
+        control.kind === "icon-toggle" && !control.value
+          ? String(control.offStateKey ?? fields.stateKey)
+          : fields.stateKey;
+      return { slotId: String(control.id), ...fields, stateKey };
+    }
     case "switch":
-    case "button":
-      return control.slot === undefined
-        ? null
-        : {
-            slotId: control.id,
-            group: control.slot.group,
-            surface: control.slot.surface,
-            stateKey: control.slot.stateKey,
-          };
+    case "button": {
+      const fields = slotFields(control.slot);
+      return fields === null ? null : { slotId: String(control.id), ...fields };
+    }
     default:
       return null;
   }
@@ -194,51 +221,43 @@ function elementIcon(element: DesktopPanelElement): {
   surface: string;
   stateKey: string;
 } | null {
+  if (!isRecord(element) || typeof element.kind !== "string") return null;
   switch (element.kind) {
     case "row":
     case "audio":
     case "footer-row":
-    case "slider":
-      return {
-        slotId: element.id,
-        group: element.group,
-        surface: element.surface,
-        stateKey: element.stateKey,
-      };
-    case "icon-toggle":
-      return {
-        slotId: element.id,
-        group: element.group,
-        surface: element.surface,
-        stateKey: element.value ? element.stateKey : element.offStateKey,
-      };
+    case "slider": {
+      const fields = slotFields(element);
+      return fields === null ? null : { slotId: String(element.id), ...fields };
+    }
+    case "icon-toggle": {
+      const fields = slotFields(element);
+      if (fields === null) return null;
+      const stateKey = element.value
+        ? fields.stateKey
+        : String(element.offStateKey ?? fields.stateKey);
+      return { slotId: String(element.id), ...fields, stateKey };
+    }
     case "switch":
     case "button":
-    case "empty":
-      return element.slot === undefined
-        ? null
-        : {
-            slotId: element.id,
-            group: element.slot.group,
-            surface: element.slot.surface,
-            stateKey: element.slot.stateKey,
-          };
+    case "empty": {
+      const fields = slotFields(element.slot);
+      return fields === null ? null : { slotId: String(element.id), ...fields };
+    }
     default:
       return null;
   }
 }
 
 function sectionLabel(section: DesktopPanelSection): string {
-  if (section.title !== undefined && section.title !== "") return section.title;
-  for (const element of section.elements) {
-    if ("title" in element && typeof element.title === "string" && element.title !== "") {
-      return element.title;
-    }
-    if ("label" in element && typeof element.label === "string" && element.label !== "") {
-      return element.label;
-    }
+  if (!isRecord(section)) return "section";
+  if (typeof section.title === "string" && section.title !== "") return section.title;
+  for (const element of safeArray<DesktopPanelElement>(section.elements)) {
+    if (!isRecord(element)) continue;
+    if (typeof element.title === "string" && element.title !== "") return element.title;
+    if (typeof element.label === "string" && element.label !== "") return element.label;
   }
-  return section.id;
+  return typeof section.id === "string" ? section.id : "section";
 }
 
 function addElement(
@@ -247,14 +266,29 @@ function addElement(
   element: DesktopPanelElement,
   panelTitle: string,
 ): void {
+  if (!isRecord(element) || typeof element.kind !== "string") {
+    parent.children.push(
+      container(ctx, {
+        id: `malformed:${parent.id}:${parent.children.length}`,
+        kind: "unsupported",
+        label: "malformed element",
+        where: panelTitle,
+        supported: false,
+        reason: "a panel element is not an object with a kind",
+      }),
+    );
+    return;
+  }
   if (element.kind === "disclosure") {
     const disclosure = container(ctx, {
-      id: `section:${element.id}`,
+      id: `section:${String(element.id)}`,
       kind: "section",
-      label: element.title,
+      label: typeof element.title === "string" ? element.title : String(element.id),
       where: panelTitle,
     });
-    for (const child of element.elements) addElement(ctx, disclosure, child, panelTitle);
+    for (const child of safeArray<DesktopPanelElement>(element.elements)) {
+      addElement(ctx, disclosure, child, panelTitle);
+    }
     parent.children.push(disclosure);
     return;
   }
@@ -272,25 +306,47 @@ function buildPanel(
   ctx: Context,
   panel: DesktopPanelDefinition,
 ): InventoryNode {
+  const problems: string[] = [];
+  if (!isRecord(panel)) problems.push("panel is not an object");
+  else {
+    if (typeof panel.id !== "string" || panel.id === "") problems.push("panel has no id");
+    if (!Array.isArray(panel.sections)) problems.push("sections must be an array");
+    if (panel.footer !== undefined && !Array.isArray(panel.footer)) {
+      problems.push("footer must be an array");
+    }
+    if (panel.header !== undefined && !isRecord(panel.header)) {
+      problems.push("header must be an object");
+    }
+  }
+  const known = malformedReason(panel);
+  if (known !== undefined) problems.unshift(known);
+  const malformed = problems.length > 0 ? problems.join("; ") : undefined;
+  const id = isRecord(panel) && typeof panel.id === "string" ? panel.id : "panel";
+  const title =
+    isRecord(panel) && typeof panel.title === "string" && panel.title !== "" ? panel.title : id;
   const node = container(ctx, {
-    id: `panel:${panel.id}`,
-    kind: "panel",
-    label: panel.title,
+    id: `panel:${id}`,
+    kind: malformed === undefined ? "panel" : "unsupported",
+    label: title,
     where: "Bar",
+    supported: malformed === undefined,
+    reason: malformed,
   });
-  ctx.panels.set(panel.id, node);
+  ctx.panels.set(id, node);
+  if (malformed !== undefined) return node;
 
-  if (panel.header?.slot !== undefined) {
-    const header = iconNode(ctx, {
-      id: `${panel.id}:header`,
-      slotId: `${panel.id}:header`,
-      group: panel.header.slot.group,
-      surface: panel.header.slot.surface,
-      stateKey: panel.header.slot.stateKey,
+  const header: Record<string, unknown> =
+    isRecord(panel) && isRecord(panel.header) ? panel.header : {};
+  const headerSlot = isRecord(header.slot) ? slotFields(header.slot) : null;
+  if (headerSlot !== null) {
+    const headerNode = iconNode(ctx, {
+      id: `${id}:header`,
+      slotId: `${id}:header`,
+      ...headerSlot,
       where: "panel row",
-      place: panel.title,
+      place: title,
     });
-    node.children.push(header);
+    node.children.push(headerNode);
   }
   for (const control of headerControls(panel)) {
     const address = controlIcon(control);
@@ -298,24 +354,42 @@ function buildPanel(
     const icon = iconNode(ctx, {
       ...address,
       where: "panel row",
-      place: panel.title,
+      place: title,
     });
     node.children.push(icon);
   }
 
-  for (const section of panel.sections) {
+  for (const section of safeArray<DesktopPanelSection>(panel.sections)) {
+    if (!isRecord(section)) {
+      node.children.push(
+        container(ctx, {
+          id: `malformed:${id}:section`,
+          kind: "unsupported",
+          label: "malformed section",
+          where: title,
+          supported: false,
+          reason: "a panel section is not an object",
+        }),
+      );
+      continue;
+    }
+    const sectionId = typeof section.id === "string" ? section.id : `section-${node.children.length}`;
     const sectionNode = container(ctx, {
-      id: `section:${panel.id}:${section.id}`,
+      id: `section:${id}:${sectionId}`,
       kind: "section",
       label: sectionLabel(section),
-      where: panel.title,
+      where: title,
     });
-    ctx.sections.set(section.id, sectionNode);
-    for (const element of section.elements) addElement(ctx, sectionNode, element, panel.title);
+    ctx.sections.set(sectionId, sectionNode);
+    for (const element of safeArray<DesktopPanelElement>(section.elements)) {
+      addElement(ctx, sectionNode, element, title);
+    }
     node.children.push(sectionNode);
   }
 
-  for (const element of panel.footer ?? []) addElement(ctx, node, element, panel.title);
+  for (const element of safeArray<DesktopPanelElement>(panel.footer)) {
+    addElement(ctx, node, element, title);
+  }
 
   return node;
 }
@@ -334,12 +408,15 @@ function buildLegacyPanel(
     label: title,
     where: opener?.where ?? "Bar",
   });
-  for (const row of panel.rows) {
+  for (const row of safeArray<{ slot: string; group: string; surface: string; stateKey: string }>(
+    panel.rows,
+  )) {
+    if (!isRecord(row) || typeof row.slot !== "string") continue;
+    const fields = slotFields(row);
+    if (fields === null) continue;
     const icon = iconNode(ctx, {
       slotId: row.slot,
-      group: row.group,
-      surface: row.surface,
-      stateKey: row.stateKey,
+      ...fields,
       where: "panel row",
       place: title,
     });
@@ -355,21 +432,30 @@ function attachPanel(
   panel: DesktopPanelDefinition,
   node: InventoryNode,
 ): void {
-  const trigger = panel.trigger?.nodeId;
+  const trigger =
+    isRecord(panel) && isRecord(panel.trigger) && typeof panel.trigger.nodeId === "string"
+      ? panel.trigger.nodeId
+      : undefined;
+  const title =
+    isRecord(panel) && typeof panel.title === "string" && panel.title !== ""
+      ? panel.title
+      : isRecord(panel) && typeof panel.id === "string"
+        ? panel.id
+        : "panel";
   const target = trigger === undefined ? null : resolveTrigger(ctx, trigger);
   if (target === null) {
     node.supported = false;
-    node.reason =
+    node.reason ??=
       trigger === undefined
-        ? `panel "${panel.title}" declares no trigger, so it has no consumer to nest under`
-        : `panel "${panel.title}" opens from "${trigger}", which this inventory cannot place`;
+        ? `panel "${title}" declares no trigger, so it has no consumer to nest under`
+        : `panel "${title}" opens from "${trigger}", which this inventory cannot place`;
     node.where = "Bar";
     bar.children.push(node);
     return;
   }
   if (contains(node, target)) {
     node.supported = false;
-    node.reason = `panel "${panel.title}" trigger "${trigger}" points inside itself`;
+    node.reason ??= `panel "${title}" trigger "${trigger}" points inside itself`;
     node.where = "Bar";
     bar.children.push(node);
     return;
@@ -464,11 +550,24 @@ export function buildInventory(
   const unsupportedByTrigger = new Map<string, InventoryNode>();
   let opener: InventoryNode | null = null;
 
-  for (const entry of emitted.bar) {
+  for (const entry of safeArray<BarLayoutDescriptor["bar"][number]>(emitted.bar)) {
+    if (!isRecord(entry) || typeof entry.kind !== "string") {
+      bar.children.push(
+        container(ctx, {
+          id: `bar:malformed-${bar.children.length}`,
+          kind: "unsupported",
+          label: "malformed bar entry",
+          where: "Bar",
+          supported: false,
+          reason: "a bar entry is not an object with a kind",
+        }),
+      );
+      continue;
+    }
     if (entry.kind === "workspaces" || entry.kind === "clock") continue;
     if (entry.kind === "media" || entry.kind === "tray" || entry.kind === "recording") {
       const node = container(ctx, {
-        id: `bar:${entry.slot}`,
+        id: `bar:${String(entry.slot)}`,
         kind: "unsupported",
         label: entry.kind,
         where: "Bar",
@@ -476,17 +575,29 @@ export function buildInventory(
         reason: `the bar's ${entry.kind} widget is not an icon slot in this descriptor`,
       });
       bar.children.push(node);
-      const trigger = triggerBySlot.get(entry.slot) ?? entry.slot;
+      const trigger = triggerBySlot.get(String(entry.slot)) ?? String(entry.slot);
       unsupportedByTrigger.set(trigger, node);
-      ctx.byControl.set(entry.slot, node);
+      ctx.byControl.set(String(entry.slot), node);
       ctx.byControl.set(trigger, node);
+      continue;
+    }
+    const fields = slotFields(entry);
+    if (fields === null || typeof entry.slot !== "string") {
+      bar.children.push(
+        container(ctx, {
+          id: `bar:malformed-${bar.children.length}`,
+          kind: "unsupported",
+          label: entry.kind,
+          where: "Bar",
+          supported: false,
+          reason: `the bar's ${entry.kind} entry has no usable slot address`,
+        }),
+      );
       continue;
     }
     const icon = iconNode(ctx, {
       slotId: entry.slot,
-      group: entry.group,
-      surface: entry.surface,
-      stateKey: entry.stateKey,
+      ...fields,
       where: "bar slot",
       place: "Bar",
     });
@@ -498,10 +609,24 @@ export function buildInventory(
 
   const inventory = panelInventory(emitted);
   if (inventory.length > 0) {
-    const fragments = inventory.map((panel) => ({
-      panel,
-      node: buildPanel(ctx, panel),
-    }));
+    const fragments = inventory.map((panel) => {
+      try {
+        return { panel, node: buildPanel(ctx, panel) };
+      } catch (error) {
+        const id = isRecord(panel) && typeof panel.id === "string" ? panel.id : "panel";
+        return {
+          panel,
+          node: container(ctx, {
+            id: `panel:${id}`,
+            kind: "unsupported" as const,
+            label: id,
+            where: "Bar",
+            supported: false,
+            reason: `panel could not be read: ${String(error)}`,
+          }),
+        };
+      }
+    });
     for (const fragment of fragments) attachPanel(ctx, bar, fragment.panel, fragment.node);
   } else {
     const legacy = buildLegacyPanel(ctx, emitted, opener);

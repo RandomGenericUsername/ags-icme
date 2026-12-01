@@ -16,7 +16,7 @@
 // row through the pinned itr manifest verbs (D5: Python owns YAML).
 
 import { substitute, tokenFamily } from "../substitute.ts";
-import { extractShapes, withPaintPlaceholder } from "../svg.ts";
+import { extractShapes, isWellFormedSvg, withPaintPlaceholder } from "../svg.ts";
 import {
   FALLBACK_PALETTE,
   PIN_ROLES,
@@ -49,6 +49,18 @@ import {
   type Surface,
 } from "./layout.ts";
 import { hasUnresolvedToken, tokenizeForeground } from "./serialize.ts";
+import {
+  changedSince,
+  isContained,
+  isSafeTemplateRel,
+  isValidName,
+  NAME_RE,
+  OUTPUT_RE,
+  resolveTemplateTarget,
+  snapshotMtimes,
+  type MtimeSnapshot,
+  type TemplateOwner,
+} from "./save-plan.ts";
 
 export type OpKind =
   | "import"
@@ -96,7 +108,14 @@ export type WriteInstruction =
   | { kind: "style"; group: string; style: string }
   | { kind: "surfaceStyle"; group: string; surface: Surface; style: string }
   | { kind: "surfaceStyleUnset"; group: string; surface: Surface }
-  | { kind: "template"; group: string; templateRel: string; svg: string }
+  | {
+      kind: "template";
+      group: string;
+      /** The row that owns this write (for the shared-template guard). */
+      variant?: string;
+      templateRel: string;
+      svg: string;
+    }
   | {
       kind: "variant";
       group: string;
@@ -123,9 +142,26 @@ export interface SavePlan {
   writes: WriteInstruction[];
 }
 
+/** One completed write step, named for the partial-failure report. */
+export interface SaveStep {
+  index: number;
+  kind: WriteInstruction["kind"];
+  label: string;
+}
+
+/** What the GJS executor reports back (mirroring is best-effort). */
+export interface SaveReport {
+  /** Non-fatal problems (a best-effort mirror that did not land). */
+  warnings?: string[];
+}
+
 /** The write seam: GJS implementation in `save-gio.ts`; tests inject a fake. */
 export interface SaveWriter {
-  apply(plan: SavePlan): Promise<void>;
+  /**
+   * Apply the plan in order. `onStep` fires after each successfully applied
+   * write, so the engine can report exactly what landed on a later refusal.
+   */
+  apply(plan: SavePlan, onStep?: (step: SaveStep) => void): Promise<SaveReport | void>;
 }
 
 export interface SaveResult {
@@ -133,6 +169,10 @@ export interface SaveResult {
   /** writing -> saved -> regenerating -> refreshed */
   pipeline: string[];
   error?: string;
+  /** Write steps that completed before a refusal (safe-retry bookkeeping). */
+  applied?: string[];
+  /** Non-fatal notices (spine warning, mirror failure). */
+  warnings?: string[];
 }
 
 /** One shape the placeholder-add action may tokenize (1-based id). */
@@ -212,7 +252,7 @@ export function rowMappings(env: Record<string, string>): Record<string, string>
 // Manager models (the selected icon pane)
 // ---------------------------------------------------------------------------
 
-export type PopoverMode = "tiles" | "import0" | "drop" | "name" | "newgroup" | "newstyle" | "tokens";
+export type ManagerMode = "tiles" | "import0" | "drop" | "name" | "newgroup" | "newstyle" | "tokens";
 
 export interface InkLine {
   surface: Surface;
@@ -283,8 +323,8 @@ export interface ReuseHit {
   description: string;
 }
 
-export interface PopoverModel {
-  mode: PopoverMode;
+export interface ManagerModel {
+  mode: ManagerMode;
   width: number;
   slotId: string;
   title: string;
@@ -366,6 +406,8 @@ export interface WorkbenchOptions {
   corpus?: Corpus;
   /** Notified around a save so the appearance refresh can defer. */
   onBusy?: (busy: boolean) => void;
+  /** mtime reader (GJS supplies `mtimeOf`); absent disables the save guard. */
+  mtimeOf?: (path: string) => number | null;
 }
 
 const DEFAULT_SLOT = "bar-volume";
@@ -377,7 +419,7 @@ const IMPORT_TOKEN_TARGETS: ReadonlyArray<string> = [
   "COLOR_BADGE_BG",
   "COLOR_ON_BADGE",
 ];
-const POPOVER_NOTE =
+const MANAGER_NOTE =
   "A state means what it says - the map is fixed, not a design choice. " +
   "Change how the family draws via the style axis, or bring new art through import.";
 const STYLE_NOTE =
@@ -398,13 +440,13 @@ const OPACITY_BLOCKED =
   "blocked: itr template set-placeholder only rewrites a shape's fill/stroke " +
   "paint attribute; it has no verb for fill-opacity/stroke-opacity. An " +
   "OPACITY_* token must be added in the art by the itr/dotfiles-assets repos.";
-const STYLE_NAME = /^[a-z][a-z0-9-]*$/;
-const GROUP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const STYLE_NAME = NAME_RE;
+const GROUP_NAME = NAME_RE;
 
 export class Workbench {
   palette: Palette;
   layout: ReadonlyArray<CallSite>;
-  readonly slots: readonly Slot[];
+  slots: readonly Slot[];
   /** The loaded corpus, keyed by group name (staged categories included). */
   groups: Corpus;
 
@@ -423,14 +465,25 @@ export class Workbench {
     Record<string, { token: string; shapeIds: number[]; templateRel: string; tpl: string }>
   > = {};
   private stagedOps: StagedOp[] = [];
+  /** Final paths chosen by the last write plan (copy-on-write aware). */
+  private plannedStyleTargets: Record<
+    string,
+    { rowName: string; style?: string; templateRel: string; outputRel: string; existing: boolean }
+  > = {};
+  private plannedImportTargets: Record<string, { templateRel: string; outputRel: string }> = {};
+  /** Blocked copy-on-write decisions the last plan found (preflight input). */
+  private preflightNotes: string[] = [];
   private activeSlotId: string = DEFAULT_SLOT;
-  private mode: PopoverMode = "tiles";
+  private mode: ManagerMode = "tiles";
   private importTarget: { group: string; surface: Surface; style?: string } | null = null;
   private proposal: ArtProposal = EMPTY_PROPOSAL;
   private tokenTarget: { group: string; variant: string; surface: Surface; style: string } | null = null;
   private pipeline: string[] = [];
   private busy = false;
   private readonly onBusy?: (busy: boolean) => void;
+  private readonly mtimeOf?: (path: string) => number | null;
+  /** mtimes captured when the corpus was loaded; null until then. */
+  private snapshot: MtimeSnapshot | null = null;
 
   constructor(options: WorkbenchOptions = {}) {
     this.palette = options.palette ?? { ...FALLBACK_PALETTE };
@@ -440,6 +493,7 @@ export class Workbench {
     this.slots = deriveSlots(this.layout);
     this.groups = options.corpus ?? {};
     this.onBusy = options.onBusy;
+    this.mtimeOf = options.mtimeOf;
   }
 
   // -- corpus --------------------------------------------------------------
@@ -455,6 +509,42 @@ export class Workbench {
       if (group.shell && corpus[name] === undefined) shells[name] = group;
     }
     this.groups = { ...corpus, ...shells };
+  }
+
+  /**
+   * Swap the descriptor-derived layout after a `bar-layout.json` change. The
+   * inventory tree is rebuilt by the caller; slot ids stay the address.
+   */
+  setLayout(layout: ReadonlyArray<CallSite>): void {
+    this.layout = layout;
+    this.slots = deriveSlots(layout);
+  }
+
+  /**
+   * Capture the save guard's baseline. Called after the corpus (and therefore
+   * the template list) is loaded, so a later save can refuse when icons.yaml
+   * or any template changed on disk.
+   */
+  captureSnapshot(iconsYaml: string, templateRoot: string): void {
+    if (this.mtimeOf === undefined) return;
+    this.snapshot = snapshotMtimes(iconsYaml, templateRoot, this.templateRels(), this.mtimeOf);
+  }
+
+  /** Every template path the loaded corpus references, deduplicated. */
+  templateRels(): string[] {
+    const rels = new Set<string>();
+    for (const group of Object.values(this.groups)) {
+      for (const row of Object.values(group.variants)) {
+        if (row.template !== "") rels.add(row.template);
+      }
+    }
+    return [...rels];
+  }
+
+  /** The paths that changed since the snapshot (empty when unchanged). */
+  changedOnDisk(): string[] {
+    if (this.snapshot === null || this.mtimeOf === undefined) return [];
+    return changedSince(this.snapshot, this.mtimeOf);
   }
 
   /** True when the corpus has no such group (call sites stay loud). */
@@ -702,10 +792,10 @@ export class Workbench {
 
   // -- manager --------------------------------------------------------------
 
-  open(slotId: string, mode: PopoverMode = "tiles"): PopoverModel {
+  open(slotId: string, mode: ManagerMode = "tiles"): ManagerModel {
     if (this.slot(slotId)) this.activeSlotId = slotId;
     this.mode = mode;
-    return this.popover();
+    return this.manager();
   }
 
   close(): void {
@@ -718,16 +808,16 @@ export class Workbench {
     return this.activeSlotId;
   }
 
-  popoverMode(): PopoverMode {
+  managerMode(): ManagerMode {
     return this.mode;
   }
 
-  setMode(mode: PopoverMode): PopoverModel {
+  setMode(mode: ManagerMode): ManagerModel {
     this.mode = mode;
-    return this.popover();
+    return this.manager();
   }
 
-  popover(): PopoverModel {
+  manager(): ManagerModel {
     const slot = this.slot(this.activeSlotId) ?? this.slots[0];
     const group = this.groups[slot.group];
     const surface = slot.surface;
@@ -739,9 +829,9 @@ export class Workbench {
       role: contract.role,
       sentence: contract.sentence,
     };
-    const model: PopoverModel = {
+    const model: ManagerModel = {
       mode: this.mode,
-      width: CHROME.popoverWidth,
+      width: CHROME.managerWidth,
       slotId: slot.id,
       title: group ? `${slot.group} - ${slot.where}` : `${slot.group} - not in the corpus`,
       where: slot.where,
@@ -817,7 +907,7 @@ export class Workbench {
           ? stateEntries
           : Object.values(group.variants).map((row) => [row.state, row.name] as [string, string])
       ).map(([stateKey, variant]) => ({ stateKey, variant }));
-      model.note = POPOVER_NOTE;
+      model.note = MANAGER_NOTE;
     } else if (this.mode === "import0") {
       model.importStep = {
         searchLabel: "Search the corpus first (duplicates are stopped at the door)",
@@ -953,7 +1043,7 @@ export class Workbench {
     return substitute(template, env, this.palette, "preview");
   }
 
-  openTokens(variant: string): PopoverModel {
+  openTokens(variant: string): ManagerModel {
     const slot = this.slot(this.activeSlotId) ?? this.slots[0];
     this.tokenTarget = {
       group: slot.group,
@@ -962,7 +1052,7 @@ export class Workbench {
       style: this.styleOf(slot.group, slot.surface),
     };
     this.mode = "tokens";
-    return this.popover();
+    return this.manager();
   }
 
   // -- staging (the only mutation) -----------------------------------------
@@ -1178,14 +1268,28 @@ export class Workbench {
     }
     let tpl = row.svg;
     const shapeIds: number[] = [];
+    const inherited: string[] = [];
     for (const shape of chosen) {
+      if (shape.inheritedFromGroup !== undefined) {
+        inherited.push(`shape ${shape.id} inherits ${shape.paintAttr} from an ancestor <g>`);
+        continue;
+      }
       const next = withPaintPlaceholder(tpl, shape.id, token);
       if (next === null) continue;
       tpl = next;
       shapeIds.push(shape.id);
     }
     if (shapeIds.length === 0) {
-      return { ok: false, reason: "the chosen shape has no paint attribute" };
+      return {
+        ok: false,
+        reason:
+          inherited.length > 0
+            ? `${inherited.join("; ")}; add the paint attribute in the source art first (refusing to override it invisibly)`
+            : "the chosen shape has no paint attribute",
+      };
+    }
+    if (!isWellFormedSvg(tpl)) {
+      return { ok: false, reason: "the edited SVG is no longer well-formed; nothing staged" };
     }
     this.stagedPlaceholders[args.group] ??= {};
     this.stagedPlaceholders[args.group][args.variant] = {
@@ -1272,6 +1376,7 @@ export class Workbench {
     const staged = this.stagedStyles[groupName]?.[style];
     const declared = group.styles.includes(style) || group.shell === true;
     if (!staged && !declared) return false;
+    if (!isWellFormedSvg(rawSvg)) return false;
     const template = env?.COLOR_FOREGROUND === "COLOR_FOREGROUND" ? tokenizeForeground(rawSvg) : rawSvg;
     const state = this.stateOf(groupName, variant);
     this.stagedStyleArt[groupName] ??= {};
@@ -1305,6 +1410,8 @@ export class Workbench {
   ): boolean {
     const group = this.groups[groupName];
     if (!group || !name) return false;
+    if (!isValidName(name)) return false;
+    if (!isWellFormedSvg(rawSvg)) return false;
     const template = env?.COLOR_FOREGROUND === "COLOR_FOREGROUND" ? tokenizeForeground(rawSvg) : rawSvg;
     this.imported[groupName] ??= {};
     this.imported[groupName][name] = { tpl: template, env: { ...(env ?? {}) } };
@@ -1360,34 +1467,34 @@ export class Workbench {
 
   // -- import flow ---------------------------------------------------------
 
-  beginDrop(): PopoverModel {
+  beginDrop(): ManagerModel {
     const slot = this.slot(this.activeSlotId) ?? this.slots[0];
     this.importTarget = { group: slot.group, surface: slot.surface };
     this.proposal = EMPTY_PROPOSAL;
     this.mode = "drop";
-    return this.popover();
+    return this.manager();
   }
 
-  beginStyleDrop(groupName: string, surface: Surface, style: string): PopoverModel {
+  beginStyleDrop(groupName: string, surface: Surface, style: string): ManagerModel {
     this.importTarget = { group: groupName, surface, style };
     this.proposal = EMPTY_PROPOSAL;
     this.mode = "drop";
-    return this.popover();
+    return this.manager();
   }
 
-  beginNewGroup(): PopoverModel {
+  beginNewGroup(): ManagerModel {
     this.mode = "newgroup";
-    return this.popover();
+    return this.manager();
   }
 
-  beginNewStyle(): PopoverModel {
+  beginNewStyle(): ManagerModel {
     this.mode = "newstyle";
-    return this.popover();
+    return this.manager();
   }
 
-  beginImportSearch(): PopoverModel {
+  beginImportSearch(): ManagerModel {
     this.mode = "import0";
-    return this.popover();
+    return this.manager();
   }
 
   /** Reuse-before-introduce search over the loaded corpus. */
@@ -1478,25 +1585,72 @@ export class Workbench {
   }
 
   /**
-   * Save: write the authoring checkout (staged rows only), fire the existing
-   * `icme.saved` signal, let the runtime regenerate, then refresh. Staging is
-   * cleared only after the write succeeds.
+   * Save: validate the WHOLE plan first, then write the authoring checkout
+   * (staged rows only), fire `icme.saved`, let the runtime regenerate, then
+   * refresh. Staging is cleared only after the write succeeds.
+   *
+   * Refusal semantics: a missing writer, an mtime change, or any preflight
+   * issue is a failure that leaves staging intact. A writer refusal reports
+   * the steps that already landed so a retry is safe and never silent.
    */
-  async save(writer?: SaveWriter): Promise<SaveResult> {
-    const plan: SavePlan = { ops: this.ops(), writes: this.writeInstructions() };
+  async save(
+    writer?: SaveWriter,
+    options: { iconsYaml?: string; templateRoot?: string } = {},
+  ): Promise<SaveResult> {
     this.pipeline = [];
+    if (writer === undefined) {
+      return {
+        ok: false,
+        pipeline: [],
+        error: "save refused: no write executor is attached (nothing was written)",
+      };
+    }
+    const changed = this.changedOnDisk();
+    if (changed.length > 0) {
+      return {
+        ok: false,
+        pipeline: [],
+        error:
+          `save refused: ${changed.join(", ")} changed on disk since load. ` +
+          "Reload to continue (staging is intact).",
+      };
+    }
+    const plan: SavePlan = { ops: this.ops(), writes: this.writeInstructions() };
+    const issues = this.preflight(plan.writes, options.templateRoot ?? this.snapshot?.templateRoot);
+    if (issues.length > 0) {
+      return {
+        ok: false,
+        pipeline: [],
+        error: `save refused before writing: ${issues.join("; ")} (staging is intact)`,
+      };
+    }
+
+    const applied: string[] = [];
+    let report: SaveReport | void = undefined;
     this.busy = true;
     this.onBusy?.(true);
     try {
       this.pipeline.push("writing");
-      await writer?.apply(plan);
+      report = await writer.apply(plan, (step) => {
+        applied.push(`${step.kind}: ${step.label}`);
+      });
       this.pipeline.push("saved");
       this.pipeline.push("regenerating");
       this.pipeline.push("refreshed");
       this.commit();
-      return { ok: true, pipeline: this.lastPipeline() };
+      return {
+        ok: true,
+        pipeline: this.lastPipeline(),
+        applied,
+        warnings: report?.warnings ?? [],
+      };
     } catch (error) {
-      return { ok: false, pipeline: this.lastPipeline(), error: String(error) };
+      return {
+        ok: false,
+        pipeline: this.lastPipeline(),
+        applied,
+        error: String(error),
+      };
     } finally {
       this.busy = false;
       this.onBusy?.(false);
@@ -1506,33 +1660,70 @@ export class Workbench {
   /**
    * Where a (state, style) art load lands: the existing row when the cell is
    * already drawn (template rewrite only), else a new `<state>-<style>` row.
+   *
+   * With an owner list, a shared template is copy-on-write: the edited row
+   * moves to `<group>/<row>/<style>/icon.svg`. An existing row cannot be
+   * repointed by itr v0.5.0 (there is no set-variant-template verb), so that
+   * case is refused by `preflight` instead of silently overwriting siblings.
    */
   private styleArtTarget(
     groupName: string,
     style: string,
     state: string,
-  ): { rowName: string; style?: string; templateRel: string; outputRel: string; existing: boolean } {
+    owners: ReadonlyArray<TemplateOwner> = [],
+    reserved: Set<string> = new Set(),
+  ): {
+    rowName: string;
+    style?: string;
+    templateRel: string;
+    outputRel: string;
+    existing: boolean;
+    copy: boolean;
+    blocked?: string;
+  } {
     const group = this.groups[groupName];
     const declared = this.willDeclareStyles(groupName);
     const existingName = group ? (group.cells[state]?.[style] ?? group.cells[state]?.[stylesOf(group)[0]]) : undefined;
     const existing = group?.variants[`${state}-${style}`] ?? (existingName ? group?.variants[existingName] : undefined);
     if (existing && existing.style === style) {
-      return {
+      const decision = resolveTemplateTarget({
+        requestedRel: existing.template,
+        group: groupName,
         rowName: existing.name,
         style: existing.style,
-        templateRel: existing.template,
-        outputRel: existing.output,
-        existing: true,
-      };
+        owners,
+        reserved,
+      });
+      if (decision.kind === "refuse") {
+        return { ...baseTarget(existing.name, existing.style, existing.template, existing.output, true), copy: false, blocked: decision.reason };
+      }
+      if (decision.kind === "copy") {
+        return {
+          ...baseTarget(existing.name, existing.style, decision.rel, existing.output, true),
+          copy: true,
+          blocked:
+            `shared template '${existing.template}' is used by more than one row and ` +
+            `itr v0.5.0 has no set-variant-template verb to repoint '${existing.name}'; ` +
+            "give the row its own template in the corpus first",
+        };
+      }
+      return { ...baseTarget(existing.name, existing.style, existing.template, existing.output, true), copy: false };
     }
     const rowName = declared.length > 0 ? `${state}-${style}` : state;
-    return {
+    const rowStyle = declared.length > 0 ? style : undefined;
+    const requested = `${groupName}/${style}/${state}.svg`;
+    const target = baseTarget(rowName, rowStyle, requested, `${groupName}-${style}-${state}.svg`, false);
+    const decision = resolveTemplateTarget({
+      requestedRel: requested,
+      group: groupName,
       rowName,
-      style: declared.length > 0 ? style : undefined,
-      templateRel: `${groupName}/${style}/${state}.svg`,
-      outputRel: `${groupName}-${style}-${state}.svg`,
-      existing: false,
-    };
+      style: rowStyle,
+      owners,
+      reserved,
+    });
+    if (decision.kind === "refuse") return { ...target, copy: false, blocked: decision.reason };
+    if (decision.kind === "copy") return { ...target, templateRel: decision.rel, copy: true };
+    return { ...target, copy: false };
   }
 
   /** The styles a group will declare once this save lands. */
@@ -1542,12 +1733,37 @@ export class Workbench {
     return [...new Set([...group.styles, ...Object.keys(this.stagedStyles[groupName] ?? {})])];
   }
 
+  /** Every row the loaded corpus draws (the shared-template owner set). */
+  private corpusOwners(): TemplateOwner[] {
+    const owners: TemplateOwner[] = [];
+    for (const group of Object.values(this.groups)) {
+      for (const row of Object.values(group.variants)) {
+        owners.push({ group: group.group, variant: row.name, templateRel: row.template });
+      }
+    }
+    return owners;
+  }
+
   /**
-   * The typed write plan, in an order that is valid at every step:
-   * category rows, style axes, template files, variant rows, pins, deletes.
+   * The typed write plan, in an order that is valid at every step AND cannot
+   * overwrite art before a refusing verb:
+   *
+   *   groups -> styles -> surface styles -> variant rows -> deletes ->
+   *   template files -> placeholders -> pins
+   *
+   * Template files are LAST among the file/row writes because `add-variant`
+   * and `delete-variant` are the verbs that can refuse; a refusal now leaves
+   * every existing template byte-identical. Placeholder rewrites still follow
+   * the template write they depend on, and pins follow both.
    */
   writeInstructions(): WriteInstruction[] {
     const writes: WriteInstruction[] = [];
+    const templates: WriteInstruction[] = [];
+    const owners = this.corpusOwners();
+    const reserved = new Set<string>();
+    this.plannedStyleTargets = {};
+    this.plannedImportTargets = {};
+    this.preflightNotes = [];
 
     for (const [group, spec] of Object.entries(this.newGroups)) {
       writes.push({ kind: "group", group, surface: spec.surface, serves: [...spec.serves] });
@@ -1570,8 +1786,27 @@ export class Workbench {
     for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
       for (const [style, art] of Object.entries(styles)) {
         for (const [state, loaded] of Object.entries(art)) {
-          const target = this.styleArtTarget(groupName, style, state);
-          writes.push({ kind: "template", group: groupName, templateRel: target.templateRel, svg: loaded.tpl });
+          const target = this.styleArtTarget(groupName, style, state, owners, reserved);
+          this.plannedStyleTargets[`${groupName}|${style}|${state}`] = {
+            rowName: target.rowName,
+            style: target.style,
+            templateRel: target.templateRel,
+            outputRel: target.outputRel,
+            existing: target.existing,
+          };
+          if (target.blocked !== undefined) {
+            this.preflightNotes.push(target.blocked);
+            continue;
+          }
+          reserved.add(target.templateRel);
+          owners.push({ group: groupName, variant: target.rowName, templateRel: target.templateRel });
+          templates.push({
+            kind: "template",
+            group: groupName,
+            variant: target.rowName,
+            templateRel: target.templateRel,
+            svg: loaded.tpl,
+          });
           // Re-loading art into an existing row rewrites that row's template
           // only; a new (state, style) cell needs the add-variant row.
           if (target.existing) continue;
@@ -1593,8 +1828,25 @@ export class Workbench {
       const declared = this.willDeclareStyles(groupName);
       const style = declared.length > 0 ? this.styleOf(groupName) : undefined;
       for (const [variant, art] of Object.entries(variants)) {
-        const templateRel = `${groupName}/${variant}.svg`;
-        writes.push({ kind: "template", group: groupName, templateRel, svg: art.tpl });
+        const requested = `${groupName}/${variant}.svg`;
+        const decision = resolveTemplateTarget({
+          requestedRel: requested,
+          group: groupName,
+          rowName: variant,
+          style,
+          owners,
+          reserved,
+        });
+        const templateRel = decision.kind === "copy" ? decision.rel : requested;
+        const outputRel = `${groupName}-${variant}.svg`;
+        if (decision.kind === "refuse") {
+          this.preflightNotes.push(decision.reason);
+          continue;
+        }
+        reserved.add(templateRel);
+        owners.push({ group: groupName, variant, templateRel });
+        this.plannedImportTargets[`${groupName}|${variant}`] = { templateRel, outputRel };
+        templates.push({ kind: "template", group: groupName, variant, templateRel, svg: art.tpl });
         writes.push({
           kind: "variant",
           group: groupName,
@@ -1602,11 +1854,19 @@ export class Workbench {
           state: variant,
           style,
           templateRel,
-          outputRel: `${groupName}-${variant}.svg`,
+          outputRel,
           mappings: rowMappings(art.env),
         });
       }
     }
+
+    for (const op of this.stagedOps) {
+      if (op.kind === "delete" && op.variant !== undefined) {
+        writes.push({ kind: "delete", group: op.group, variant: op.variant });
+      }
+    }
+
+    writes.push(...templates);
 
     for (const [groupName, variants] of Object.entries(this.stagedPlaceholders)) {
       for (const [variant, spec] of Object.entries(variants)) {
@@ -1628,13 +1888,170 @@ export class Workbench {
         }
       }
     }
+    return writes;
+  }
 
-    for (const op of this.stagedOps) {
-      if (op.kind === "delete" && op.variant !== undefined) {
-        writes.push({ kind: "delete", group: op.group, variant: op.variant });
+  /**
+   * Validate the entire plan before the first write. Returns named issues; an
+   * empty array means the writer may apply it. Covers the grammar, duplicates
+   * against the corpus AND this plan, template containment and shared-file
+   * overwrite protection.
+   */
+  preflight(writes: WriteInstruction[], templateRoot?: string): string[] {
+    const issues: string[] = [...this.preflightNotes];
+    const seenVariants = new Map<string, string>(); // group/name -> cell
+    const seenCells = new Map<string, string>();
+    const seenStyles = new Set<string>();
+    const seenGroups = new Set<string>();
+    const templateWrites = new Map<string, number>();
+
+    const owners = this.corpusOwners();
+    const ownerIndex = new Map<string, string[]>();
+    for (const owner of owners) {
+      const key = owner.templateRel;
+      const list = ownerIndex.get(key);
+      const label = `${owner.group}/${owner.variant}`;
+      if (list === undefined) ownerIndex.set(key, [label]);
+      else list.push(label);
+    }
+    for (const write of writes) {
+      if (write.kind === "variant") {
+        const label = `${write.group}/${write.variant}`;
+        owners.push({ group: write.group, variant: write.variant, templateRel: write.templateRel });
+        const used = ownerIndex.get(write.templateRel);
+        if (used === undefined) ownerIndex.set(write.templateRel, [label]);
+        else used.push(label);
       }
     }
-    return writes;
+
+    for (const write of writes) {
+      switch (write.kind) {
+        case "group": {
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (seenGroups.has(write.group)) issues.push(`duplicate new group '${write.group}'`);
+          seenGroups.add(write.group);
+          const existing = this.groups[write.group];
+          if (existing !== undefined && existing.shell !== true) {
+            issues.push(`group '${write.group}' already exists`);
+          }
+          break;
+        }
+        case "style": {
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (!isValidName(write.style)) issues.push(`unsafe style name '${write.style}'`);
+          const key = `${write.group}/${write.style}`;
+          if (seenStyles.has(key)) issues.push(`duplicate style '${key}'`);
+          seenStyles.add(key);
+          if (this.groups[write.group]?.styles.includes(write.style)) {
+            issues.push(`style '${key}' is already declared`);
+          }
+          break;
+        }
+        case "surfaceStyle":
+        case "surfaceStyleUnset":
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (write.kind === "surfaceStyle" && !isValidName(write.style)) {
+            issues.push(`unsafe style name '${write.style}'`);
+          }
+          break;
+        case "variant": {
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (!isValidName(write.variant)) issues.push(`unsafe variant name '${write.variant}'`);
+          if (!isValidName(write.state)) issues.push(`unsafe state name '${write.state}'`);
+          if (write.style !== undefined && !isValidName(write.style)) {
+            issues.push(`unsafe style name '${write.style}'`);
+          }
+          if (!OUTPUT_RE.test(write.outputRel)) issues.push(`unsafe output name '${write.outputRel}'`);
+          if (!this.validateTemplateRel(write.templateRel, templateRoot, issues)) break;
+          const nameKey = `${write.group}/${write.variant}`;
+          if (seenVariants.has(nameKey)) issues.push(`duplicate variant '${nameKey}' in this plan`);
+          if (this.groups[write.group]?.variants[write.variant] !== undefined) {
+            issues.push(`variant '${nameKey}' already exists in the corpus`);
+          }
+          seenVariants.set(nameKey, write.state);
+          const cellKey = `${write.group}/${write.state}/${write.style ?? ""}`;
+          if (seenCells.has(cellKey)) issues.push(`duplicate (state, style) cell '${cellKey}' in this plan`);
+          seenCells.set(cellKey, nameKey);
+          if (this.findCell(write.group, write.state, write.style) !== undefined) {
+            issues.push(
+              `(state, style) cell '${write.group}/${write.state}/${write.style ?? ""}' already exists`,
+            );
+          }
+          break;
+        }
+        case "template": {
+          if (!this.validateTemplateRel(write.templateRel, templateRoot, issues)) break;
+          const count = (templateWrites.get(write.templateRel) ?? 0) + 1;
+          templateWrites.set(write.templateRel, count);
+          if (count > 1) issues.push(`template '${write.templateRel}' is written twice in this plan`);
+          const users = (ownerIndex.get(write.templateRel) ?? []).filter(
+            (user) => user !== `${write.group}/${write.variant ?? ""}`,
+          );
+          if (users.length > 0) {
+            issues.push(
+              `shared template '${write.templateRel}' is also drawn by ${users.join(", ")}; ` +
+                "refusing to overwrite it (copy-on-write could not repoint this row)",
+            );
+          }
+          break;
+        }
+        case "placeholder": {
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (!isValidName(write.variant)) issues.push(`unsafe variant name '${write.variant}'`);
+          if (!this.validateTemplateRel(write.templateRel, templateRoot, issues)) break;
+          if (write.shapeIds.length === 0) issues.push(`placeholder '${write.token}' has no shapes`);
+          const users = (ownerIndex.get(write.templateRel) ?? []).filter(
+            (user) => user !== `${write.group}/${write.variant}`,
+          );
+          if (users.length > 0) {
+            issues.push(
+              `shared template '${write.templateRel}' is also drawn by ${users.join(", ")}; ` +
+                "a placeholder edit would change every row",
+            );
+          }
+          break;
+        }
+        case "pin":
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (!isValidName(write.variant)) issues.push(`unsafe variant name '${write.variant}'`);
+          break;
+        case "delete":
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (!isValidName(write.variant)) issues.push(`unsafe variant name '${write.variant}'`);
+          if (this.groups[write.group]?.variants[write.variant] === undefined) {
+            issues.push(`delete names unknown variant '${write.group}/${write.variant}'`);
+          }
+          break;
+        default: {
+          const exhaustive: never = write;
+          void exhaustive;
+        }
+      }
+    }
+    return [...new Set(issues)];
+  }
+
+  private validateTemplateRel(rel: string, root: string | undefined, issues: string[]): boolean {
+    if (!isSafeTemplateRel(rel)) {
+      issues.push(`unsafe template path '${rel}' (grammar: <group>/<...>/<name>.svg, no '..' or '/')`);
+      return false;
+    }
+    if (root !== undefined && !isContained(root, rel)) {
+      issues.push(`template '${rel}' escapes the template root '${root}'`);
+      return false;
+    }
+    return true;
+  }
+
+  /** The existing row that draws `(state, style)`, if any. */
+  private findCell(groupName: string, state: string, style: string | undefined): string | undefined {
+    const group = this.groups[groupName];
+    if (!group) return undefined;
+    const resolved = style ?? stylesOf(group)[0] ?? "default";
+    for (const row of Object.values(group.variants)) {
+      if (row.state === state && row.style === resolved) return row.name;
+    }
+    return undefined;
   }
 
   /** Promote staged rows to the model's saved state (post-write). */
@@ -1662,7 +2079,11 @@ export class Workbench {
         for (const [state, loaded] of Object.entries(art)) {
           this.savedStyleArt[groupName][style][state] = loaded;
           if (!group) continue;
-          const target = this.styleArtTarget(groupName, style, state);
+          const planned = this.plannedStyleTargets[`${groupName}|${style}|${state}`];
+          const target =
+            planned === undefined
+              ? this.styleArtTarget(groupName, style, state)
+              : { ...planned, copy: false };
           if (target.existing) {
             const row = group.variants[target.rowName];
             if (row) row.svg = loaded.tpl;
@@ -1690,12 +2111,15 @@ export class Workbench {
       if (!group) continue;
       const style = group.styles.length > 0 ? this.styleOf(groupName) : IMPLICIT_STYLE;
       for (const [variant, art] of Object.entries(variants)) {
+        const planned = this.plannedImportTargets[`${groupName}|${variant}`];
+        const templateRel = planned?.templateRel ?? `${groupName}/${variant}.svg`;
+        const outputRel = planned?.outputRel ?? `${groupName}-${variant}.svg`;
         group.variants[variant] = {
           name: variant,
           state: variant,
           style,
-          template: `${groupName}/${variant}.svg`,
-          output: `${groupName}-${variant}.svg`,
+          template: templateRel,
+          output: outputRel,
           svg: art.tpl,
           pins: {},
           params: {},
@@ -1749,12 +2173,25 @@ export class Workbench {
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;
     this.tokenTarget = null;
+    this.plannedStyleTargets = {};
+    this.plannedImportTargets = {};
+    this.preflightNotes = [];
     this.mode = "tiles";
   }
 }
 
 function tokenListFromRecord(record: Record<string, string>): string[] {
   return Object.keys(record);
+}
+
+function baseTarget(
+  rowName: string,
+  style: string | undefined,
+  templateRel: string,
+  outputRel: string,
+  existing: boolean,
+): { rowName: string; style?: string; templateRel: string; outputRel: string; existing: boolean } {
+  return { rowName, style, templateRel, outputRel, existing };
 }
 
 /** True when a rendered icon still holds a substitution marker. */

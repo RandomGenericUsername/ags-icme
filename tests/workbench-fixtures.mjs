@@ -22,7 +22,7 @@
 //     canvas, tiles and import preview render.
 //
 // REQ-011: the corpus is the authoring checkout's (a byte snapshot of
-// `dotfiles-assets` v1.0.0 `icons/mappings/icons.yaml`: 23 groups, 130 rows),
+// `dotfiles-assets` v1.0.0 `icons/mappings/icons.yaml`: 23 groups, 132 rows),
 // so group names, variant names, styles, state keys and art are the real ones.
 //
 // Usage: node tests/workbench-fixtures.mjs
@@ -78,49 +78,6 @@ async function fixture(name, fn) {
 
 const bench = (palette) =>
   new Workbench({ corpus: CORPUS, layout: SLOTS, ...(palette ? { palette } : {}) });
-
-/** Every child node of a kit node (centerbox/box/button/scroll). */
-function childrenOf(node) {
-  switch (node.kind) {
-    case "centerbox":
-      return [...node.start, ...node.center, ...node.end];
-    case "box":
-    case "button":
-      return node.children;
-    case "scroll":
-      return [node.child];
-    default:
-      return [];
-  }
-}
-
-function walkNodes(root, visit) {
-  visit(root);
-  for (const child of childrenOf(root)) walkNodes(child, visit);
-}
-
-/** Every icon image source in a rendered tree, in render order. */
-function imageSources(root) {
-  const out = [];
-  walkNodes(root, (node) => {
-    if (node.kind !== "image") return;
-    const source = readDesktopValue(node.props.source);
-    if (source === null) return;
-    out.push(source.kind === "name" ? source.name : source.path);
-  });
-  return out;
-}
-
-/** The handler count of a rendered tree (the inert proof). */
-function handlerCount(root) {
-  let count = 0;
-  walkNodes(root, (node) => {
-    if (node.kind === "button" && node.props.onClicked) count += 1;
-    if (node.kind === "switch" && node.props.onToggled) count += 1;
-    if (node.kind === "slider" && node.props.onChange) count += 1;
-  });
-  return count;
-}
 
 const slotName = (slot) => `${slot.group}/${slot.stateKey}@${slot.surface}`;
 
@@ -182,19 +139,19 @@ const kitIcons = (group, surface, stateKey) => ({
 await fixture("syntax", () => {
   const workbench = bench();
   workbench.open("bar-audio");
-  const model = workbench.popover();
+  const model = workbench.manager();
   const strings = [model.title, model.ink.sentence, model.note ?? ""];
   for (const tile of model.tiles ?? []) strings.push(tile.inspect.template, tile.inspect.artifact);
   workbench.open("bar-bluetooth");
-  const style = workbench.popover();
+  const style = workbench.manager();
   strings.push(style.styleAxis?.note ?? "", style.surfaceNote ?? "");
   // a call site on a surface the group does not declare is loud, in ASCII
   workbench.open("panel-display");
-  const panel = workbench.popover();
+  const panel = workbench.manager();
   assert(panel.surfaceNote?.includes("wallpaper"), "an unserved surface must be named");
   strings.push(panel.surfaceNote ?? "");
   workbench.beginImportSearch();
-  const search = workbench.popover();
+  const search = workbench.manager();
   strings.push(
     search.importStep?.searchLabel ?? "",
     search.importStep?.placeholder ?? "",
@@ -204,10 +161,10 @@ await fixture("syntax", () => {
     search.importStep?.note ?? "",
   );
   workbench.beginNewGroup();
-  const newGroup = workbench.popover().newGroup;
+  const newGroup = workbench.manager().newGroup;
   strings.push(newGroup?.nameLabel ?? "", newGroup?.surfaceLabel ?? "", newGroup?.servesLabel ?? "");
   workbench.beginNewStyle();
-  strings.push(workbench.popover().newStyle?.nameLabel ?? "", workbench.popover().newStyle?.note ?? "");
+  strings.push(workbench.manager().newStyle?.nameLabel ?? "", workbench.manager().newStyle?.note ?? "");
   workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error" });
   const drawer = workbench.drawer();
   strings.push(drawer.yaml, drawer.promotionNote);
@@ -232,7 +189,7 @@ await fixture("paint", () => {
   }
   assert(CHROME.barIcon === 28, `bar icon is ${CHROME.barIcon}px, want 28`);
   assert(CHROME.panelIcon === 20, `panel icon is ${CHROME.panelIcon}px, want 20`);
-  assert(CHROME.popoverWidth === 300, `manager width is ${CHROME.popoverWidth}px, want 300`);
+  assert(CHROME.managerWidth === 300, `manager width is ${CHROME.managerWidth}px, want 300`);
   const bar = workbench.slotBytes("bar-audio");
   const panel = workbench.slotBytes("panel-hyprmod");
   assert(bar.includes(FALLBACK_PALETTE.on_backdrop), "bar glyph ink is not the live on_backdrop");
@@ -244,9 +201,9 @@ await fixture("paint", () => {
 await fixture("scope", () => {
   const workbench = bench();
   workbench.open("bar-bluetooth");
-  const model = workbench.popover();
-  assert(model.width === 300, `popover is ${model.width}px, want ${CHROME.popoverWidth}`);
-  assert(model.title.includes("bluetooth"), `popover title wrong: ${model.title}`);
+  const model = workbench.manager();
+  assert(model.width === 300, `managerModel is ${model.width}px, want ${CHROME.managerWidth}`);
+  assert(model.title.includes("bluetooth"), `managerModel title wrong: ${model.title}`);
   const names = (model.tiles ?? []).map((tile) => tile.variant);
   // the real group: two states x two surface styles (rune for the bar, badge
   // for the panel). The bar renders rune, so the grid is exactly the rune
@@ -268,7 +225,7 @@ await fixture("swap", () => {
   const workbench = bench();
   const volumeBefore = workbench.slotBytes("bar-audio");
   workbench.open("bar-audio");
-  const tiles = workbench.popover().tiles ?? [];
+  const tiles = workbench.manager().tiles ?? [];
   for (const tile of tiles) assert(tile.inert === true, "a variant tile must be inspection-only");
   assert(workbench.tapTile("max").staged === false, "a tile click staged something");
   assert(workbench.stagedCount() === 0, "a tile click staged something - remapping must be impossible");
@@ -278,9 +235,9 @@ await fixture("swap", () => {
   const liveNetworkState = SLOTS.find((slot) => slot.id === "bar-network").stateKey;
   const before = workbench.slotBytes("bar-network");
   workbench.open("bar-network");
-  const axis = workbench.popover().styleAxis?.items ?? [];
+  const axis = workbench.manager().styleAxis?.items ?? [];
   assert(axis.length === 3, `network style axis missing: ${axis.map((i) => i.style).join(",")}`);
-  const defaultTiles = (workbench.popover().tiles ?? []).map((tile) => tile.variant);
+  const defaultTiles = (workbench.manager().tiles ?? []).map((tile) => tile.variant);
   assert(
     defaultTiles.every((name) => name.endsWith("-default")),
     `the default grid leaked another style: ${defaultTiles.join(",")}`,
@@ -327,9 +284,9 @@ await fixture("surface", () => {
   ];
   const workbench = new Workbench({ corpus: CORPUS, palette: FALLBACK_PALETTE, layout: surfaceLayout });
   workbench.open("bar-bluetooth");
-  const barTile = (workbench.popover().tiles ?? []).find((tile) => tile.ringed);
+  const barTile = (workbench.manager().tiles ?? []).find((tile) => tile.ringed);
   workbench.open("panel-bluetooth-badge");
-  const panelModel = workbench.popover();
+  const panelModel = workbench.manager();
   const panelTile = (panelModel.tiles ?? []).find((tile) => tile.ringed);
   assert(barTile?.variant === "bluetooth-on", `bar live row is ${barTile?.variant}`);
   assert(panelTile?.variant === "bluetooth-on-badge", `panel live row is ${panelTile?.variant}`);
@@ -346,7 +303,7 @@ await fixture("surface", () => {
   assert(workbench.variantFor("bluetooth", "bluetooth-on", "dark-glass") === "bluetooth-on-badge", "panel style resolution moved");
   const other = bench(FALLBACK_PALETTE);
   other.open("panel-display");
-  assert(other.popover().surfaceNote?.includes("wallpaper"), "an unserved surface must warn");
+  assert(other.manager().surfaceNote?.includes("wallpaper"), "an unserved surface must warn");
 
   // The flip: selecting the panel's drawing for the bar is one surface_styles
   // write, nothing else (itr v0.5.0 `manifest set-surface-style`).
@@ -416,17 +373,17 @@ await fixture("import", () => {
   let ops = workbench.ops();
   assert(ops.length === 1 && ops[0].kind === "import", "import did not stage exactly one op");
   workbench.open("bar-bluetooth");
-  let popover = workbench.popover();
-  const tile = (popover.tiles ?? []).find((entry) => entry.variant === "star");
+  let managerModel = workbench.manager();
+  const tile = (managerModel.tiles ?? []).find((entry) => entry.variant === "star");
   assert(tile, "staged import tile missing from the bluetooth grid");
   assert(tile.staged, "import tile not marked staged");
   assert(
-    (popover.tiles ?? []).length === 3,
-    `bluetooth rune grid + the imported row should have 3 tiles, has ${(popover.tiles ?? []).length}`,
+    (managerModel.tiles ?? []).length === 3,
+    `bluetooth rune grid + the imported row should have 3 tiles, has ${(managerModel.tiles ?? []).length}`,
   );
   assert(tile.art.includes(FALLBACK_PALETTE.on_backdrop), "imported tile not rendered in the slot's computed ink");
   workbench.open("bar-audio");
-  assert(!(workbench.popover().tiles ?? []).some((entry) => entry.variant === "star"), "imported bluetooth tile leaked into the volume picker");
+  assert(!(workbench.manager().tiles ?? []).some((entry) => entry.variant === "star"), "imported bluetooth tile leaked into the volume picker");
 
   // ladder through the REAL path: geometry-identical files -> one template + OPACITY_*
   const arc =
@@ -439,23 +396,23 @@ await fixture("import", () => {
     arc.replace("OPACITY_PLACEHOLDER", "1"),
   ]);
   assert(proposal.ladder?.count === 2, "ladder not detected for geometry-identical files");
-  popover = workbench.popover();
-  assert(popover.nameStep?.ladderNote?.includes("Ladder detected"), "ladder note missing in the import step");
-  const opacityFields = (popover.nameStep?.fields ?? []).filter((field) => field.token.startsWith("OPACITY_"));
+  managerModel = workbench.manager();
+  assert(managerModel.nameStep?.ladderNote?.includes("Ladder detected"), "ladder note missing in the import step");
+  const opacityFields = (managerModel.nameStep?.fields ?? []).filter((field) => field.token.startsWith("OPACITY_"));
   assert(opacityFields.length >= 2, "OPACITY_* params not proposed for the ladder");
   workbench.close();
 
   // placeholders: icme's core job, first-class on every variant tile.
   // volume/max draws the canonical strips template: COLOR_FOREGROUND + ARC_1.
   workbench.open("bar-audio");
-  popover = workbench.popover();
-  assert((popover.tiles ?? []).some((entry) => entry.variant === "max"), "volume max tile missing");
+  managerModel = workbench.manager();
+  assert((managerModel.tiles ?? []).some((entry) => entry.variant === "max"), "volume max tile missing");
   workbench.openTokens("max");
-  popover = workbench.popover();
-  assert((popover.tokens?.fields ?? []).length === 2, `volume max should list 2 tokens, has ${(popover.tokens?.fields ?? []).length}`);
-  const colorField = (popover.tokens?.fields ?? []).find((field) => field.token === "COLOR_FOREGROUND");
+  managerModel = workbench.manager();
+  assert((managerModel.tokens?.fields ?? []).length === 2, `volume max should list 2 tokens, has ${(managerModel.tokens?.fields ?? []).length}`);
+  const colorField = (managerModel.tokens?.fields ?? []).find((field) => field.token === "COLOR_FOREGROUND");
   assert(colorField?.family === "color" && colorField.options?.includes("error"), "COLOR tokens must offer a role-pin dropdown");
-  const opacityField = (popover.tokens?.fields ?? []).find((field) => field.token === "OPACITY_ARC_1");
+  const opacityField = (managerModel.tokens?.fields ?? []).find((field) => field.token === "OPACITY_ARC_1");
   assert(opacityField?.family === "opacity", "OPACITY tokens must offer a numeric input");
   assert(
     workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error", OPACITY_ARC_1: "0.35" }),
@@ -463,8 +420,8 @@ await fixture("import", () => {
   );
   assert(workbench.ops().some((op) => op.kind === "tokens" && op.variant === "max"), "placeholder pins did not stage");
   workbench.open("bar-audio");
-  popover = workbench.popover();
-  const maxTile = (popover.tiles ?? []).find((entry) => entry.variant === "max");
+  managerModel = workbench.manager();
+  const maxTile = (managerModel.tiles ?? []).find((entry) => entry.variant === "max");
   assert(maxTile?.art.includes(FALLBACK_PALETTE.error), "the COLOR_FOREGROUND pin (error) did not reach the tile bytes");
   assert(maxTile?.art.includes('opacity="0.35"'), "the OPACITY pin did not reach the tile bytes");
   assert(maxTile?.staged, "a pinned variant must be marked staged");
@@ -472,14 +429,14 @@ await fixture("import", () => {
   // style axis on the real styled group (network declares default/bold/rounded):
   // NAME-ONLY creation, then load one SVG per state
   workbench.open("bar-network");
-  popover = workbench.popover();
-  assert(popover.styleAxis?.canAddStyle, "the + style entry point is missing");
+  managerModel = workbench.manager();
+  assert(managerModel.styleAxis?.canAddStyle, "the + style entry point is missing");
   workbench.beginNewStyle();
-  popover = workbench.popover();
-  assert(popover.newStyle?.nameLabel === "Style name", "style form missing the name field");
+  managerModel = workbench.manager();
+  assert(managerModel.newStyle?.nameLabel === "Style name", "style form missing the name field");
   assert(
-    popover.newStyle !== undefined &&
-      Object.keys(popover.newStyle).sort().join(",") === "nameLabel,note",
+    managerModel.newStyle !== undefined &&
+      Object.keys(managerModel.newStyle).sort().join(",") === "nameLabel,note",
     "style form must offer nothing but the name (owner decree: no stroke/line knobs)",
   );
   const beforeStyle = workbench.ops().length;
@@ -489,7 +446,7 @@ await fixture("import", () => {
   assert(drop.drop?.target === "network/sharp", `load step must name the group/style target, got ${drop.drop?.target}`);
   assert(drop.drop?.load === true, "load step must be the art-load path");
   workbench.open("bar-network");
-  const sharp = (workbench.popover().styleAxis?.items ?? []).find((item) => item.style === "sharp");
+  const sharp = (workbench.manager().styleAxis?.items ?? []).find((item) => item.style === "sharp");
   assert(sharp, "staged style missing from the style axis");
   assert(sharp.staged, "staged style not marked on the axis");
 
@@ -502,7 +459,7 @@ await fixture("import", () => {
   );
   workbench.open("bar-network");
   assert(
-    (workbench.popover().styleAxis?.items ?? []).some((item) => item.style === "sharp"),
+    (workbench.manager().styleAxis?.items ?? []).some((item) => item.style === "sharp"),
     "axis lost the staged style after the art load",
   );
   assert(workbench.applyStyle("network", "sharp"), "clicking the staged style did not apply it");
@@ -510,7 +467,7 @@ await fixture("import", () => {
   assert(medium.includes("M12 3l9 18"), "loaded style art did not reach the rendered bytes");
   const networkBytes = workbench.slotBytes("bar-network");
   assert(networkBytes.includes("stroke-dasharray"), "a state without loaded art under a new style must show the empty placeholder");
-  const sharpTiles = workbench.popover().tiles ?? [];
+  const sharpTiles = workbench.manager().tiles ?? [];
   const lowTile = sharpTiles.find((entry) => entry.state === "wifi-low");
   assert(lowTile?.variant === "wifi-low-sharp", `the staged style tile is ${lowTile?.variant}`);
   assert(lowTile?.art.includes("stroke-dasharray"), "an unloaded state under a user style must show the empty placeholder");
@@ -553,19 +510,20 @@ await fixture("save", async () => {
   assert(result.ok, `save failed: ${result.error}`);
   assert(written !== null && written.ops.length === 2, "the writer did not receive the staged rows");
   assert(
-    written.writes.map((write) => write.kind).join(",") === "template,variant,pin",
-    `the write plan is not template -> variant -> pin: ${written.writes.map((write) => write.kind).join(",")}`,
+    written.writes.map((write) => write.kind).join(",") === "variant,template,pin",
+    `the write plan is not variant -> template -> pin: ${written.writes.map((write) => write.kind).join(",")}`,
   );
-  assert(written.writes[1].variant === "star" && written.writes[1].group === "bluetooth", "the import row is not the add-variant verb payload");
+  const importRow = written.writes.find((write) => write.kind === "variant");
+  assert(importRow.variant === "star" && importRow.group === "bluetooth", "the import row is not the add-variant verb payload");
   // bluetooth declares the rune/badge axis, so a new row must name its style
-  assert(written.writes[1].style === "rune", `a styled group's row must carry --style (got ${written.writes[1].style})`);
+  assert(importRow.style === "rune", `a styled group's row must carry --style (got ${importRow.style})`);
   assert(workbench.ops().length === 0, "staging not cleared by save");
   assert(result.pipeline.join(",") === "writing,saved,regenerating,refreshed", `pipeline sequence wrong: ${result.pipeline.join(",")}`);
   assert(workbench.footer().text.includes("nothing staged"), "footer did not reset after save");
   assert(workbench.group("bluetooth")?.variants.star !== undefined, "imported variant did not join the model on save");
   assert(workbench.variantFor("bluetooth", "star") === "star", "the imported row does not resolve");
   assert(workbench.drawer().sentences.length === 0, "drawer still lists staged changes after save");
-  return "diff shown - plan template -> variant -> pin - pipeline writing->saved->regenerating->refreshed - staging cleared - star became a real row";
+  return "diff shown - plan variant -> template -> pin - pipeline writing->saved->regenerating->refreshed - staging cleared - star became a real row";
 });
 
 // ---- fixture 8: byteidentity (deterministic family-typed substitution) ---
@@ -613,17 +571,17 @@ await fixture("corpus", () => {
 // ---- fixture 10: placeholder (insert into existing art + pin) -------------
 await fixture("placeholder", async () => {
   const workbench = bench(FALLBACK_PALETTE);
-  const before = workbench.render("volume", "max", "wallpaper");
+  const before = workbench.render("volume", "lowest", "wallpaper");
   const added = workbench.addPlaceholder({
     group: "volume",
-    variant: "max",
+    variant: "lowest",
     shapeId: 1,
     token: "COLOR_HIGHLIGHT",
     role: "primary",
   });
   assert(added.ok, `add placeholder refused: ${added.reason}`);
   assert((added.shapeIds ?? []).join(",") === "1", `touched shapes: ${(added.shapeIds ?? []).join(",")}`);
-  const inserted = workbench.render("volume", "max", "wallpaper");
+  const inserted = workbench.render("volume", "lowest", "wallpaper");
   assert(inserted.includes(FALLBACK_PALETTE.primary), "the inserted token did not take the pinned role");
   assert(!/\{\{/.test(inserted), "the inserted token is unresolved");
   const plan = workbench.writeInstructions();
@@ -633,7 +591,7 @@ await fixture("placeholder", async () => {
   );
   assert(
     plan[0].kind === "placeholder" &&
-      plan[0].templateRel === "volume/default/icon.svg" &&
+      plan[0].templateRel === "volume/lowest/default/icon.svg" &&
       plan[0].shapeIds.join(",") === "1" &&
       plan[0].token === "COLOR_HIGHLIGHT",
     `placeholder write wrong: ${JSON.stringify(plan[0])}`,
@@ -650,14 +608,14 @@ await fixture("placeholder", async () => {
   });
   assert(saved.ok, `save failed: ${saved.error}`);
   assert(written !== null && written.writes.map((write) => write.kind).join(",") === "placeholder,pin", "writer plan wrong");
-  assert(workbench.render("volume", "max", "wallpaper") !== before, "the saved art did not change");
+  assert(workbench.render("volume", "lowest", "wallpaper") !== before, "the saved art did not change");
   assert(
-    workbench.tokenFields("volume", "max", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
+    workbench.tokenFields("volume", "lowest", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
     "the saved placeholder is missing from the editor",
   );
   const blocked = bench().addPlaceholder({
     group: "volume",
-    variant: "max",
+    variant: "lowest",
     shapeId: 1,
     token: "OPACITY_EXTRA",
     role: "primary",
@@ -844,7 +802,7 @@ await fixture("inventory-manager", () => {
 
   const bluetooth = iconBySlot(tree, "bar-bluetooth");
   workbench.open(bluetooth.address.slotId);
-  const bluetoothModel = workbench.popover();
+  const bluetoothModel = workbench.manager();
   const names = (bluetoothModel.tiles ?? []).map((tile) => tile.variant);
   assert(names.join(",") === "bluetooth-on,bluetooth-off", `bluetooth manager tiles: ${names.join(",")}`);
   assert(bluetoothModel.styleAxis?.items.length >= 2, "the manager lost its style axis");

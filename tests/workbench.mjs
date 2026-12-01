@@ -50,11 +50,11 @@ function ok(name, condition) {
 }
 const bench = (options = {}) => new Workbench({ corpus: CORPUS, layout: SLOTS, ...options });
 
-// ---- the manifest reader (the real 130-row corpus) -----------------------
+// ---- the manifest reader (the real 132-row corpus) -----------------------
 const groupNames = Object.keys(ROWS);
 check("snapshot is the whole group map", groupNames.length, 23);
 check(
-  "snapshot is 130 variant rows",
+  "snapshot is 132 variant rows",
   groupNames.reduce((total, name) => total + ROWS[name].variants.length, 0),
   132,
 );
@@ -323,7 +323,7 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   check("the descriptor's live wifi state is ringed", ringed, [`${liveNetworkState}-default`]);
 
   workbench.applyStyle("network", "bold", "wallpaper");
-  const boldNames = (workbench.popover().tiles ?? []).map((tile) => tile.variant);
+  const boldNames = (workbench.manager().tiles ?? []).map((tile) => tile.variant);
   const boldLevels = /^wifi-(?:full|high|medium|low|not-connected)-bold$/;
   check(
     "the bold axis selects the bold set",
@@ -346,7 +346,7 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   workbench.open("bar-bluetooth");
   check(
     "the bar bluetooth grid is the rune state rows",
-    (workbench.popover().tiles ?? []).map((tile) => tile.variant),
+    (workbench.manager().tiles ?? []).map((tile) => tile.variant),
     ["bluetooth-on", "bluetooth-off"],
   );
   // The real panel's bluetooth row is the settings-panel group, so the corpus's
@@ -362,7 +362,7 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   surfaceBench.open("panel-bluetooth-badge");
   check(
     "the panel bluetooth grid is the badge state rows",
-    (surfaceBench.popover().tiles ?? []).map((tile) => tile.variant),
+    (surfaceBench.manager().tiles ?? []).map((tile) => tile.variant),
     ["bluetooth-on-badge", "bluetooth-off-badge"],
   );
 
@@ -371,7 +371,7 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   staged.open("bar-network");
   staged.createStyle("network", "sharp");
   staged.applyStyle("network", "sharp", "wallpaper");
-  const stagedTiles = staged.popover().tiles ?? [];
+  const stagedTiles = staged.manager().tiles ?? [];
   check("a staged style still lists the fixed state rows", stagedTiles.length, Object.keys(CORPUS.network.states).length);
   const lowTile = stagedTiles.find((tile) => tile.state === "wifi-low");
   check("an unloaded state under a staged style is the placeholder", lowTile?.art.includes("stroke-dasharray"), true);
@@ -399,8 +399,8 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   const workbench = new Workbench({ corpus: { ...CORPUS }, layout: SLOTS });
   delete workbench.groups.volume;
   const model = workbench.open("bar-volume");
-  check("the popover names the missing group", model.missing, true);
-  check("the popover explains it", model.note.includes('no group "volume"'), true);
+  check("the managerModel names the missing group", model.missing, true);
+  check("the managerModel explains it", model.note.includes('no group "volume"'), true);
   check("no tiles for a missing group", model.tiles, []);
   check("the canvas paints nothing", workbench.slotBytes("bar-volume"), "");
 }
@@ -512,14 +512,14 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
     "group",
     "style",
     "surfaceStyle",
-    "template",
     "variant",
-    "template",
     "variant",
-    "template",
     "variant",
-    "pin",
     "delete",
+    "template",
+    "template",
+    "template",
+    "pin",
   ]);
   const styleRow = writes.filter((write) => write.kind === "variant")[0];
   check("a style-art row carries state + style", [styleRow.variant, styleRow.state, styleRow.style], ["wifi-full-sharp", "wifi-full", "sharp"]);
@@ -678,7 +678,7 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
 // ---- inventory/manager chrome (REQ-016) ----------------------------------
 {
   const workbench = bench();
-  check("the manager width is the shared 300", CHROME.popoverWidth, 300);
+  check("the manager width is the shared 300", CHROME.managerWidth, 300);
   check("the network slot is a normal slot", workbench.slot("bar-network")?.group, "network");
   check("the descriptor declares the spoken panel opener", BAR_LAYOUT.bar.find((entry) => entry.slot === "bar-settings")?.kind, "panel-opener");
   check("the panel opener paints from the settings group", workbench.slot("bar-settings")?.group, "settings");
@@ -688,21 +688,21 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
 // ---- add a placeholder to existing art (REQ-013) -------------------------
 {
   const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });
-  const before = workbench.render("volume", "max", "wallpaper");
+  const before = workbench.render("volume", "lowest", "wallpaper");
   const result = workbench.addPlaceholder({
     group: "volume",
-    variant: "max",
+    variant: "lowest",
     shapeId: 1,
     token: "COLOR_HIGHLIGHT",
     role: "primary",
   });
   check("add placeholder inserts at the chosen shape", [result.ok, result.shapeIds], [true, [1]]);
-  const bytes = workbench.render("volume", "max", "wallpaper");
+  const bytes = workbench.render("volume", "lowest", "wallpaper");
   check("the inserted token renders the pinned role", bytes.includes(FALLBACK_PALETTE.primary), true);
   check("the inserted token is resolved", /\{\{/.test(bytes), false);
   check(
     "the placeholder editor lists the inserted token",
-    workbench.tokenFields("volume", "max", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
+    workbench.tokenFields("volume", "lowest", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
     true,
   );
   const plan = workbench.writeInstructions();
@@ -710,15 +710,15 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
   check("the placeholder write names the real template + shape", plan[0], {
     kind: "placeholder",
     group: "volume",
-    variant: "max",
-    templateRel: "volume/default/icon.svg",
+    variant: "lowest",
+    templateRel: "volume/lowest/default/icon.svg",
     shapeIds: [1],
     token: "COLOR_HIGHLIGHT",
   });
   check("the pin write carries the role", plan[1], {
     kind: "pin",
     group: "volume",
-    variant: "max",
+    variant: "lowest",
     token: "COLOR_HIGHLIGHT",
     value: "primary",
   });
@@ -735,13 +735,13 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
   ]);
   check(
     "the saved model keeps the inserted token",
-    workbench.render("volume", "max", "wallpaper").includes(FALLBACK_PALETTE.primary) &&
+    workbench.render("volume", "lowest", "wallpaper").includes(FALLBACK_PALETTE.primary) &&
       workbench
-        .tokenFields("volume", "max", "wallpaper")
+        .tokenFields("volume", "lowest", "wallpaper")
         .some((field) => field.token === "COLOR_HIGHLIGHT"),
     true,
   );
-  check("the saved art differs from the original", workbench.render("volume", "max", "wallpaper") !== before, true);
+  check("the saved art differs from the original", workbench.render("volume", "lowest", "wallpaper") !== before, true);
 }
 {
   const workbench = bench(FALLBACK_PALETTE);
@@ -763,7 +763,7 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
   const workbench = bench();
   const result = workbench.addPlaceholder({
     group: "volume",
-    variant: "max",
+    variant: "lowest",
     shapeId: 1,
     token: "OPACITY_EXTRA",
     role: "primary",
@@ -774,10 +774,10 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
 }
 {
   const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });
-  const before = workbench.render("volume", "max", "wallpaper");
+  const before = workbench.render("volume", "lowest", "wallpaper");
   workbench.addPlaceholder({
     group: "volume",
-    variant: "max",
+    variant: "lowest",
     shapeId: 1,
     token: "COLOR_HIGHLIGHT",
     role: "primary",
@@ -785,10 +785,10 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
   workbench.discard();
   check(
     "discard removes the inserted placeholder",
-    workbench.tokenFields("volume", "max", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
+    workbench.tokenFields("volume", "lowest", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
     false,
   );
-  check("discard restores the bytes", workbench.render("volume", "max", "wallpaper"), before);
+  check("discard restores the bytes", workbench.render("volume", "lowest", "wallpaper"), before);
 }
 
 if (failures > 0) {

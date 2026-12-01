@@ -3,7 +3,7 @@
 // widget-to-pixbuf coordinate mapping.
 //
 // Kept dependency-free with erasable types only so plain node can run it
-// (see tests/svg.mjs). GTK/Rsvg pixbuf rendering lives in ui/Preview.tsx.
+// (see tests/svg.mjs). GTK/Rsvg pixbuf rendering lives in ui/workbench/glyph.ts.
 
 export interface ShapeInfo {
   /** 1-based index; 0 is reserved for background/transparent. */
@@ -21,25 +21,75 @@ export interface ShapeInfo {
   element: string;
   /** Tag name (path, rect, circle, …). */
   tag: string;
+  /**
+   * Set when the painted attribute is inherited from an ancestor `<g>` rather
+   * than written on the shape. Rewriting it would silently override the group;
+   * `withPaintPlaceholder` refuses instead.
+   */
+  inheritedFromGroup?: "fill" | "stroke";
 }
 
 const SHAPE_RE =
   /<(path|rect|circle|ellipse|line|polyline|polygon)\b((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/>|>([\s\S]*?)<\/\1>)/g;
 
-const ATTR_RE = (name: string): RegExp =>
-  new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "");
+/** Elements whose shapes are definitions/geometry, never icon targets. */
+const NON_TARGET_RE = /<(defs|clipPath|mask|symbol)\b[^>]*>[\s\S]*?<\/\1\s*>/g;
+const NON_TARGET_SELF_RE = /<(defs|clipPath|mask|symbol)\b[^>]*\/>/g;
+
+const ATTR_VALUE_SOURCE = (name: string): string =>
+  `\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`;
+
+const ATTR_RE = (name: string): RegExp => new RegExp(ATTR_VALUE_SOURCE(name), "");
 
 const PLACEHOLDER_VALUE_RE = /\{\{(\w+)\}\}/;
 
 function attrValue(element: string, name: string): string | null {
   const match = ATTR_RE(name).exec(element);
-  return match ? match[1] : null;
+  return match ? (match[1] ?? match[2] ?? null) : null;
 }
 
 function placeholderOf(value: string | null): string | null {
   if (value === null) return null;
   const match = PLACEHOLDER_VALUE_RE.exec(value);
   return match ? match[1] : null;
+}
+
+/** Ranges occupied by `<defs>`/`<clipPath>`/`<mask>`/`<symbol>`. */
+function nonTargetRanges(svgBody: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const re of [NON_TARGET_RE, NON_TARGET_SELF_RE]) {
+    re.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(svgBody)) !== null) {
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+    }
+  }
+  return ranges;
+}
+
+function insideRanges(index: number, ranges: Array<{ start: number; end: number }>): boolean {
+  return ranges.some((range) => index >= range.start && index < range.end);
+}
+
+/**
+ * The innermost `<g>` paint inherited at `index`. Root `<svg>` paint is
+ * handled separately: it is the document default, not an ancestor group.
+ */
+function ancestorGroupPaint(
+  before: string,
+): { fill: string | null; stroke: string | null } {
+  const tagRe = /<(\/?)(g|svg)\b([^>]*)>/g;
+  const stack: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(before)) !== null) {
+    if (match[2] !== "g") continue;
+    if (match[3].trimEnd().endsWith("/")) continue;
+    if (match[1] === "/") stack.pop();
+    else stack.push(match[3]);
+  }
+  const attrs = stack[stack.length - 1];
+  if (attrs === undefined) return { fill: null, stroke: null };
+  return { fill: attrValue(attrs, "fill"), stroke: attrValue(attrs, "stroke") };
 }
 
 /** Extract top-level shape elements in document order. */
@@ -51,20 +101,32 @@ export function extractShapes(svgBody: string): ShapeInfo[] {
   const rootTag = /<svg\b[^>]*>/.exec(svgBody)?.[0] ?? "";
   const rootFill = attrValue(rootTag, "fill");
   const rootStroke = attrValue(rootTag, "stroke");
+  const excluded = nonTargetRanges(svgBody);
   const shapes: ShapeInfo[] = [];
   SHAPE_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   let id = 0;
   while ((match = SHAPE_RE.exec(svgBody)) !== null) {
+    if (insideRanges(match.index, excluded)) continue;
     id += 1;
     const element = match[0];
-    const fill = attrValue(element, "fill") ?? rootFill;
-    const stroke = attrValue(element, "stroke") ?? rootStroke;
+    const ownFill = attrValue(element, "fill");
+    const ownStroke = attrValue(element, "stroke");
+    const inherited = ancestorGroupPaint(svgBody.slice(0, match.index));
+    const fill = ownFill ?? inherited.fill ?? rootFill;
+    const stroke = ownStroke ?? inherited.stroke ?? rootStroke;
     // Fill wins unless explicitly none (SVG default fill is black, so a
     // missing fill attribute still paints).
     const useStroke = fill === "none";
     const paintValue = useStroke ? stroke : fill;
     const placeholder = placeholderOf(paintValue);
+    const inheritedFromGroup = useStroke
+      ? ownStroke === null && inherited.stroke !== null
+        ? "stroke"
+        : undefined
+      : ownFill === null && inherited.fill !== null
+        ? "fill"
+        : undefined;
     shapes.push({
       id,
       placeholder,
@@ -72,6 +134,7 @@ export function extractShapes(svgBody: string): ShapeInfo[] {
       literal: placeholder === null ? paintValue : null,
       element,
       tag: match[1],
+      ...(inheritedFromGroup === undefined ? {} : { inheritedFromGroup }),
     });
   }
   return shapes;
@@ -90,6 +153,9 @@ export function withPaintPlaceholder(
 ): string | null {
   const shape = extractShapes(svgBody).find((entry) => entry.id === shapeId);
   if (!shape) return null;
+  // The paint comes from an ancestor <g>: writing the attribute here would
+  // silently override the group and change every sibling. Refuse instead.
+  if (shape.inheritedFromGroup !== undefined) return null;
   const element = setAttr(shape.element, shape.paintAttr, `{{${token}}}`);
   return svgBody.replace(shape.element, () => element);
 }
@@ -117,7 +183,43 @@ function setAttr(element: string, name: string, value: string): string {
 }
 
 function removeAttr(element: string, name: string): string {
-  return element.replace(new RegExp(`\\s*\\b${name}\\s*=\\s*"[^"]*"`, ""), "");
+  return element.replace(new RegExp(`\\s*\\b${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`, ""), "");
+}
+
+/**
+ * A conservative well-formedness check for edited SVG source: balanced tags,
+ * one `<svg>` root, comments/PIs ignored. It is not a full XML parser (the app
+ * has no DOM), but it rejects the truncation/mismatch class a text rewrite can
+ * introduce before the bytes reach the staging step.
+ */
+export function isWellFormedSvg(svg: string): boolean {
+  if (typeof svg !== "string" || !/<svg\b/i.test(svg) || !/<\/svg\s*>/i.test(svg)) return false;
+  const body = svg
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\?[\s\S]*?\?>/g, "")
+    .replace(/<!DOCTYPE[^>]*>/gi, "");
+  const tagRe = /<(\/?)([A-Za-z][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
+  const stack: string[] = [];
+  let sawSvg = false;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(body)) !== null) {
+    if (body.slice(cursor, match.index).includes("<")) return false;
+    cursor = match.index + match[0].length;
+    const closing = match[1] === "/";
+    const name = match[2];
+    const selfClosing = match[4] === "/";
+    if (closing) {
+      if (stack.pop() !== name) return false;
+    } else if (name.toLowerCase() === "svg") {
+      sawSvg = true;
+      if (!selfClosing) stack.push(name);
+    } else if (!selfClosing) {
+      stack.push(name);
+    }
+  }
+  if (body.slice(cursor).includes("<")) return false;
+  return sawSvg && stack.length === 0;
 }
 
 /**

@@ -34,6 +34,8 @@ export interface InventoryView {
   widget: Gtk.Widget;
   /** Rebuild from the descriptor + the engine's current warm corpus. */
   rebuild(): void;
+  /** Swap the descriptor after `bar-layout.json` changes, then rebuild. */
+  setDescriptor(descriptor: BarLayoutDescriptor | null, notice: string | null): void;
   /** Highlight the selected icon row (null clears it). */
   setSelected(slotId: string | null): void;
   /** The first icon row, used to give the manager a useful initial pane. */
@@ -60,6 +62,8 @@ export function Inventory(props: InventoryProps): InventoryView {
   const rowBySlot = new Map<string, Gtk.Widget>();
   let selected: string | null = null;
   let root: InventoryNode | null = null;
+  let descriptor = props.descriptor;
+  let descriptorNotice = props.notice;
 
   function resolveArt(node: InventoryNode): string {
     const address = node.address;
@@ -189,10 +193,10 @@ export function Inventory(props: InventoryProps): InventoryView {
   function rebuild(): void {
     clearHost();
     root = null;
-    if (props.descriptor === null) {
+    if (descriptor === null) {
       host.append(
         new Gtk.Label({
-          label: props.notice ?? "bar layout descriptor not found - start the bar",
+          label: descriptorNotice ?? "bar layout descriptor not found - start the bar",
           css_classes: ["wb-inv-missing"],
           wrap: true,
           xalign: 0,
@@ -203,7 +207,7 @@ export function Inventory(props: InventoryProps): InventoryView {
       );
       return;
     }
-    root = buildInventory(props.descriptor, { resolve: () => "" });
+    root = buildInventory(descriptor, { resolve: () => "" });
     // The resolver is called while the builder runs; fill the art after the
     // structure exists so the pure builder stays a single pass. This is the
     // same warm engine render the manager uses - no subprocess per node.
@@ -216,8 +220,13 @@ export function Inventory(props: InventoryProps): InventoryView {
     setSelected(selected);
   }
 
-  function setSelected(slotId: string | null): void {
-    selected = slotId;
+  function setDescriptor(next: BarLayoutDescriptor | null, nextNotice: string | null): void {
+    descriptor = next;
+    descriptorNotice = nextNotice;
+    rebuild();
+  }
+
+  function setSelected(slotId: string | null): void {    selected = slotId;
     for (const [id, row] of rowBySlot) {
       if (id === slotId) row.add_css_class("wb-inv-sel");
       else row.remove_css_class("wb-inv-sel");
@@ -233,5 +242,5 @@ export function Inventory(props: InventoryProps): InventoryView {
     return (barIcon ?? icons[0])?.address?.slotId ?? null;
   }
 
-  return { widget: scroll, rebuild, setSelected, firstSlot };
+  return { widget: scroll, rebuild, setDescriptor, setSelected, firstSlot };
 }

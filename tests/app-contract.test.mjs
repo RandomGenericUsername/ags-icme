@@ -156,7 +156,7 @@ test("the manifest is schema-valid and carries the ICME identity", () => {
 test("the manifest agrees with app.tsx, the window and the stylesheet", () => {
   const app = readText("app.tsx");
   const window = readText("ui", "EditorWindow.tsx");
-  const inputs = readText("ui", "InputsPanel.tsx");
+  const workbench = readText("ui", "workbench", "Workbench.ts");
   const css = readText("style.css");
   assert.match(app, /instanceName:\s*"icon-color-mapping-editor"/);
   // `<instance>-window` is the manifest convention the launcher probes first.
@@ -167,9 +167,11 @@ test("the manifest agrees with app.tsx, the window and the stylesheet", () => {
   assert.match(window, /name=\{WINDOW_NAME\}/);
   assert.doesNotMatch(window, /name="icme-window"/);
   assert.match(css, /window#icon-color-mapping-editor-window/);
-  // The active Inputs panel is dropdown/read-only: no file chooser or dialog state.
-  assert.match(inputs, /Gtk\.DropDown/);
-  assert.doesNotMatch(inputs, /Gtk\.FileChooser|choosePath|onDialogOpenChange/);
+  // The live workbench resolves the edit target itself (repo checkout or the
+  // installed spine); there is no legacy file-chooser/dialog state.
+  assert.match(workbench, /resolveTargets\(\)/);
+  assert.match(workbench, /createWorkbenchWriter/);
+  assert.doesNotMatch(workbench, /Gtk\.FileChooser|choosePath|onDialogOpenChange/);
 });
 
 test("the launcher, keybind description and config dir are documented", () => {
@@ -333,7 +335,7 @@ test("the workbench is an icon inventory built from the emitted descriptor", () 
   assert.match(inventory, /export function buildInventory\(/, "the inventory builder is exported");
   assert.match(inventory, /kind: "consumer"/, "the tree root is a consumer");
   assert.match(inventory, /panelInventory\(emitted\)/, "panels come from the emitted inventory");
-  assert.match(inventory, /panel\.trigger\?\.nodeId/, "a panel nests under its trigger");
+  assert.match(inventory, /panel\.trigger/, "a panel nests under its trigger");
   assert.match(inventory, /BAR_TRIGGER_SLOT_ALIASES/, "the one bar-control/trigger seam is reused");
   assert.match(inventory, /supported = false/, "an unsupported trigger is marked");
   assert.match(inventory, /reason =/, "an unsupported/absent consumer carries a reason");
@@ -360,7 +362,7 @@ test("the workbench is an icon inventory built from the emitted descriptor", () 
   assert.match(workbench, /inventory\.rebuild\(\)/, "a corpus/palette/staging refresh rebuilds the tree");
   assert.doesNotMatch(workbench, /renderDesktop|desktopFromBarLayout|Canvas|ZoomMode|setZoom/, "no canvas render path is left");
   assert.match(manager, /export function Manager\(/, "the manager is a pane, not a popover");
-  assert.match(manager, /props\.engine\.popover\(\)/, "the manager content is the existing model");
+  assert.match(manager, /props\.engine\.manager\(\)/, "the manager content is the existing model");
   assert.doesNotMatch(manager, /Gtk\.Popover|popdown\(|popup\(\)/, "the manager does not pop up");
   assert.match(descriptor, /bar layout descriptor not found - start the bar/, "the honest missing notice is pinned");
   assert.match(css, /\.wb-inv-missing\b/, "the missing-descriptor notice has a visible style");
@@ -491,12 +493,11 @@ test("the refresh never clears pending edits, selection or loaded inputs", () =>
   }
 
   // refreshShow swaps the loaded show (from cache or the CLI) and keeps the
-  // current group/variant. The cache path is the open-latency fix.
+  // workbench's staging. The cache path is the open-latency fix.
   assert.match(show, /showCache\.get\(key, Date\.now\(\)\)/);
-  assert.match(show, /applyShow\(loaded, next\)/);
+  assert.match(show, /applyShow\(loaded\)/);
   const apply = functionBody(window, "function applyShow");
   assert.match(apply, /setShow\(loaded\)/);
-  assert.match(apply, /const group = loaded\.groups\.find/);
 });
 
 test("the editor no longer follows wallpaper.state for palette", () => {
@@ -508,24 +509,22 @@ test("the editor no longer follows wallpaper.state for palette", () => {
 
 test("the editor consumes the platform palette provider and offers palette.v1 roles", () => {
   const window = readText("ui", "EditorWindow.tsx");
-  const picker = readText("ui", "TokenPicker.tsx");
+  const manager = readText("ui", "workbench", "Manager.ts");
   const palette = readText("lib", "palette.ts");
-  const mini = readText("ui", "SelectionPanel.tsx");
+  const art = readText("lib", "workbench", "art.ts");
 
   assert.match(window, /from\s+"ags-platform\/adapters\/theme"/);
   assert.match(window, /theme\.palette\(\)/);
   assert.match(window, /theme\.subscribe\(/);
   assert.match(palette, /PALETTE_V1_ROLES/);
-  assert.match(picker, /ROLE_TOKENS/);
-  assert.match(mini, /ROLE_TOKENS/);
-  assert.doesNotMatch(picker, /\^color\\d\+\$/);
-  assert.doesNotMatch(mini, /\^color\\d\+\$/);
+  assert.match(manager, /PIN_ROLES/);
+  assert.match(art, /PIN_ROLES/);
+  assert.doesNotMatch(manager, /\^color\\d\+\$/);
   for (const [name, source] of [
     ["app.tsx", readText("app.tsx")],
     ["ui/EditorWindow.tsx", window],
-    ["ui/TokenPicker.tsx", picker],
-    ["ui/SelectionPanel.tsx", mini],
-    ["ui/Preview.tsx", readText("ui", "Preview.tsx")],
+    ["ui/workbench/Manager.ts", manager],
+    ["ui/workbench/Workbench.ts", readText("ui", "workbench", "Workbench.ts")],
     ["lib/inputs.ts", readText("lib", "inputs.ts")],
     ["lib/itr.ts", readText("lib", "itr.ts")],
   ]) {

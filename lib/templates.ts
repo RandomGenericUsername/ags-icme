@@ -3,7 +3,7 @@
 // Placeholder assignment is a file-local operation: one shape's paint
 // attribute is rewritten to {{NAME}} (existing or brand-new). Everything here
 // is pure and dependency-free (erasable types only) so plain node can run it
-// (see tests/templates.mjs); the reactive GTK surface lives in ui/TemplatesTab.tsx.
+// (see tests/templates.mjs); the live workbench no longer imports this module (REQ-017); it stays only for the pure suite.
 
 import type { PendingRow } from "./diff.ts";
 import { escapeMarkup } from "./diff.ts";

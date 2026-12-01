@@ -16,10 +16,21 @@
 // Pure: no gi://*, no ags/* imports, so plain node runs it.
 
 import type { Surface } from "./layout.ts";
+import { NAME_RE } from "./save-plan.ts";
 
 export const SURFACE_CLASSES: ReadonlyArray<Surface> = ["wallpaper", "dark-glass", "solid"];
 
 const SURFACES = new Set<string>(SURFACE_CLASSES);
+
+/**
+ * Top-level schema keys that are not groups. The corpus has no top-level
+ * version (and this reader must not require one); known settings keys are
+ * ignored. Anything else at top level must be a group mapping.
+ */
+const TOP_LEVEL_NON_GROUP = new Set(["template_dir", "output_dir", "unsafe"]);
+
+/** `bar_mappings` keys that describe the widget, not a state. */
+const BAR_MAPPING_SCALAR_KEYS = new Set(["widget", "icon_size"]);
 
 export class ManifestReadError extends Error {
   readonly where: string;
@@ -95,6 +106,45 @@ function indentOf(line: string): number {
   return line.length - line.trimStart().length;
 }
 
+/**
+ * YAML inline comments are unsupported on value lines: the corpus reader is a
+ * row walker, not a YAML parser, so `key: value # note` would otherwise be
+ * read as part of the value. A `#` inside a quoted scalar is legal.
+ */
+function assertNoInlineComment(line: string, where: string): void {
+  let quote: string | null = null;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === "#") {
+      throw new ManifestReadError(
+        where,
+        `inline comments on value lines are not supported: '${line.trim()}'`,
+      );
+    }
+  }
+}
+
+/** Record one `bar_mappings.states` cell; a duplicate key is an error. */
+function setState(
+  row: ManifestGroupRow,
+  key: string,
+  value: string,
+  where: string,
+): void {
+  if (Object.prototype.hasOwnProperty.call(row.states, key)) {
+    throw new ManifestReadError(where, `duplicate state key '${key}'`);
+  }
+  row.states[key] = scalar(value);
+}
+
 function surfaceOf(value: string, where: string): Surface {
   if (!SURFACES.has(value)) {
     throw new ManifestReadError(where, `'${value}' is not one of ${SURFACE_CLASSES.join(", ")}`);
@@ -134,12 +184,25 @@ export function readManifestRows(text: string): ManifestRows {
     if (raw.includes("\t")) throw new ManifestReadError(where, "tab indentation is not supported");
     const line = raw.trim();
     if (line === "" || line.startsWith("#")) continue;
+    assertNoInlineComment(raw, where);
     const indent = indentOf(raw);
 
     if (indent === 0) {
       const entry = keyValue(line);
-      if (entry === null || entry.value !== "") {
+      if (entry === null) {
         throw new ManifestReadError(where, `expected a top-level group key: '${line}'`);
+      }
+      if (TOP_LEVEL_NON_GROUP.has(entry.key)) {
+        group = null;
+        variant = null;
+        section = "none";
+        continue;
+      }
+      if (entry.value !== "") {
+        throw new ManifestReadError(
+          where,
+          `top-level key '${entry.key}' is not a group (expected a '<group>:' mapping)`,
+        );
       }
       if (entry.key === "defaults") {
         // `defaults.yaml` shape pasted into a group map: not a group.
@@ -147,6 +210,12 @@ export function readManifestRows(text: string): ManifestRows {
         variant = null;
         section = "none";
         continue;
+      }
+      if (!NAME_RE.test(entry.key)) {
+        throw new ManifestReadError(
+          where,
+          `'${entry.key}' is neither a known top-level key nor a group name (^[a-z0-9][a-z0-9-]*$)`,
+        );
       }
       if (rows[entry.key] !== undefined) {
         throw new ManifestReadError(where, `duplicate group '${entry.key}'`);
@@ -274,15 +343,27 @@ export function readManifestRows(text: string): ManifestRows {
         continue;
       }
       if (section === "barMappings") {
-        if (entry.key === "states") section = "states";
+        if (entry.key === "states") {
+          section = "states";
+          continue;
+        }
+        // A `bar_mappings` sibling key (widget/icon_size/…) is descriptor
+        // data, never a state. The old reader let any key after `states`
+        // become a state; this keeps the block key-order independent.
         continue;
       }
       if (section === "states") {
-        if (entry.value === "") {
-          throw new ManifestReadError(where, `state '${entry.key}' has no variant`);
+        if (entry.key === "states") {
+          throw new ManifestReadError(where, "duplicate 'bar_mappings.states' block");
         }
-        current.states[entry.key] = scalar(entry.value);
-        continue;
+        if (BAR_MAPPING_SCALAR_KEYS.has(entry.key)) {
+          section = "barMappings";
+          continue;
+        }
+        throw new ManifestReadError(
+          where,
+          `key '${entry.key}' after bar_mappings.states is not a state`,
+        );
       }
       continue;
     }
@@ -294,7 +375,7 @@ export function readManifestRows(text: string): ManifestRows {
         if (entry.value === "") {
           throw new ManifestReadError(where, `state '${entry.key}' has no variant`);
         }
-        current.states[entry.key] = scalar(entry.value);
+        setState(current, entry.key, entry.value, where);
         continue;
       }
       if (variant === null) {
@@ -373,6 +454,8 @@ function finalizeGroup(row: ManifestGroupRow): void {
     throw new ManifestReadError(where, "declares no variants");
   }
   const names = new Set<string>();
+  const cells = new Set<string>();
+  const defaultStyle = row.styles[0] ?? "default";
   for (const variant of row.variants) {
     const at = `${where}.${variant.name || "?"}`;
     if (variant.name === "") throw new ManifestReadError(at, "row has no name");
@@ -384,6 +467,14 @@ function finalizeGroup(row: ManifestGroupRow): void {
     if (variant.style !== undefined && !row.styles.includes(variant.style)) {
       throw new ManifestReadError(at, `style '${variant.style}' is not declared on the group`);
     }
+    const cell = `${variant.state}\u0000${variant.style ?? defaultStyle}`;
+    if (cells.has(cell)) {
+      throw new ManifestReadError(
+        at,
+        `duplicate (state, style) cell (${variant.state}, ${variant.style ?? defaultStyle})`,
+      );
+    }
+    cells.add(cell);
   }
   for (const [surface, style] of Object.entries(row.surfaceStyles)) {
     if (!row.styles.includes(style)) {

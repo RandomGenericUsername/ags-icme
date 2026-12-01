@@ -194,12 +194,25 @@ than the tool is worth.
   insertion is a documented blocking gap: itr v0.5.0 has no verb for
   `fill-opacity`/`stroke-opacity`, so the action refuses and names the gap
   instead of writing a wrong paint value. The plan is ordered groups -> styles
-  -> surface styles -> template files -> variant rows -> placeholder rewrites
-  -> pins -> deletes, so every intermediate file is a valid manifest (a bare
-  category is the documented step before its first row, and a surface never
-  selects a style before `add-style` declares it). A refused verb leaves the
-  file byte-identical, keeps staging intact and its guard text (for example
-  the mapped-variant delete refusal) reaches the drawer verbatim.
+  -> surface styles -> variant rows -> deletes -> template files -> placeholder
+  rewrites -> pins: the verbs that can refuse run before any template byte is
+  overwritten, every intermediate file is a valid manifest (a bare category is
+  the documented step before its first row, and a surface never selects a
+  style before `add-style` declares it). A refused verb leaves the file
+  byte-identical, keeps staging intact, reports which steps already landed and
+  its guard text (for example the mapped-variant delete refusal) reaches the
+  drawer verbatim.
+- **Save safety** (REQ-017) - the whole plan is preflighted before the first
+  write: names must match the corpus grammar `^[a-z0-9][a-z0-9-]*$`, template
+  paths must stay under the template root, duplicate variants/cells are
+  refused, and a template shared by more than one row is copy-on-written only
+  where a repoint is expressible. Template writes are atomic (`replace_contents`
+  + a `<file>.bak` of the previous bytes), the save refuses when `icons.yaml`
+  or a template changed on disk since load (Reload restarts the session), and
+  a repo-checkout save mirrors the changed `icons.yaml`/templates to the
+  installed spine after the repo write (best-effort, reported); a spine-only
+  save warns that bootstrap rsyncs `delete: true` over it. `bar-layout.json`
+  is monitored with a debounce plus a manual Refresh layout action.
 
 `lib/workbench/` is pure (node-testable): `layout.ts` (the slot address/types),
 `descriptor.ts` (the emitted artifact reader + slot derivation),
