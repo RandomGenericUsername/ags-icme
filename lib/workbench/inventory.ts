@@ -1,17 +1,20 @@
-// The icon inventory (REQ-016).
+// The icon inventory (REQ-016, declaration-rooted since REQ-018).
 //
-// The owner rejected the desktop mirror: re-drawing the bar and its panels was
-// more work than the tool is worth. This module turns the SAME emitted artifact
-// (`$XDG_STATE_HOME/ags/bar-layout.json`) into an inventory instead:
+// The tree is owned by the app-side consumer declarations, refined by the bar's
+// live emitted descriptor:
 //
-//   consumer (Bar) -> its icon slots -> the panel an icon opens -> that
-//   panel's sections/icons -> the panel a section/control opens -> ...
+//   root -> consumer (sorted) -> declaration categories (in order) -> groups
+//        (resolved against the corpus) -> live descriptor slots -> panels
+//        -> sections -> icons
+//   root -> Unassigned -> corpus groups no declaration and no descriptor slot
+//        references
 //
 // Every icon row is still one call site `(group, surface, state-key)`, so the
-// existing group-scoped manager opens from a tree click unchanged. Nothing is
-// invented: a panel is nested under the control its `trigger.nodeId` names, an
-// unsupported trigger is reported with its reason, and a corpus group that is
-// not deployed by the descriptor never appears.
+// existing group-scoped manager opens from a tree click unchanged. The bar's
+// panels are attached under the emitted slot ids directly (ags-bar v0.7.0 made
+// the panel trigger ids identical); an unmatched trigger stays an honest
+// unsupported node. A declared group the descriptor does not model keeps its
+// corpus rows as declared-but-not-modeled, never hidden.
 //
 // Pure: no gi://*, no ags/* imports, so plain node runs it.
 
@@ -22,15 +25,25 @@ import type {
   DesktopPanelSection,
 } from "ags-platform/kit/desktop/descriptor";
 import {
-  BAR_TRIGGER_SLOT_ALIASES,
-  malformedReason,
-  panelInventory,
-  triggerNodeBySlot,
-  type BarLayoutDescriptor,
-} from "./descriptor.ts";
+  iconConsumerCategorySurface,
+  type IconConsumerDeclaration,
+} from "ags-platform/ports/icon-consumers";
+import { malformedReason, panelInventory, triggerNodeBySlot, type BarLayoutDescriptor } from "./descriptor.ts";
+import { stylesOf, variantsOf, type Corpus } from "./corpus.ts";
+import { declaredGroups } from "./consumers.ts";
 import type { Surface } from "./layout.ts";
 
-export type InventoryNodeKind = "consumer" | "icon" | "panel" | "section" | "unsupported";
+export type InventoryNodeKind =
+  | "root"
+  | "consumer"
+  | "category"
+  | "group"
+  | "variant"
+  | "icon"
+  | "panel"
+  | "section"
+  | "unsupported"
+  | "unassigned";
 
 /** One icon call site, exactly the engine's address. */
 export interface InventoryIcon {
@@ -43,40 +56,81 @@ export interface InventoryIcon {
 }
 
 export interface InventoryNode {
-  /** Stable unique id (the slot id / `panel:<id>` / `section:<panel>:<id>`). */
+  /** Stable unique id (slot id / `panel:<id>` / `group:<consumer>:<group>`). */
   id: string;
   kind: InventoryNodeKind;
-  /** Group name for icons; panel/section/consumer title otherwise. */
+  /** Group name for icons/groups; category/consumer title otherwise. */
   label: string;
-  /** Where it lives: "Bar", a panel title, a section title. */
+  /** Where it lives: the consumer, category, panel or section. */
   where: string;
-  /** The engine address for icon rows (undefined for panels/sections). */
+  /** The engine address for icon rows and group/variant rows. */
   address?: InventoryIcon;
   /** Resolved art for an icon row; empty when the corpus has no art yet. */
   art: string;
   /** Icon rows in this subtree (1 for an icon row itself). */
   count: number;
+  /** The number the row's badge shows (groups/variants/deployed icons). */
+  itemCount?: number;
   /** Icon rows in the whole inventory that use this group (icon rows only). */
   groupCount?: number;
   /** False for a bar widget/panel this inventory cannot place honestly. */
   supported: boolean;
   /** The honest reason when `supported` is false. */
   reason?: string;
+  /** The corpus group a group/variant row describes. */
+  group?: string;
+  /** The resolved icon surface for a group/variant row. */
+  surface?: Surface;
+  /** The group's declared styles (or the implicit `default`). */
+  styles?: string[];
+  /** The group's corpus row count. */
+  variantCount?: number;
+  /** The consumer that declares this group. */
+  consumerId?: string;
+  /** The declaration category label that lists this group. */
+  categoryLabel?: string;
+  /** True when a declaration lists this group. */
+  declared?: boolean;
+  /** True when the live descriptor actually models this group. */
+  modeled?: boolean;
+  /** True for a group under the Unassigned root. */
+  unassigned?: boolean;
+  /** The variant name for a variant row. */
+  variant?: string;
   children: InventoryNode[];
 }
 
 export interface InventoryOptions {
+  /** The bar's emitted artifact; absent still leaves declarations + Unassigned. */
+  descriptor?: BarLayoutDescriptor | null;
+  /** The loaded consumer declarations (single or list documents). */
+  declarations?: readonly IconConsumerDeclaration[];
+  /** The loaded corpus (group -> structure/art). */
+  corpus?: Corpus;
   /** Resolve the current save-truth bytes for an address (engine.slotBytes). */
   resolve?: (icon: InventoryIcon) => string;
+  /** Render one corpus row for a variant row (engine.render). */
+  render?: (group: string, variant: string, surface: Surface) => string;
 }
 
 interface Context {
   resolve: (icon: InventoryIcon) => string;
+  render: (group: string, variant: string, surface: Surface) => string;
+  corpus: Corpus;
   byControl: Map<string, InventoryNode>;
   sections: Map<string, InventoryNode>;
   panels: Map<string, InventoryNode>;
   used: Set<string>;
   groupTotals: Map<string, number>;
+  /** Top-level bar icon rows, claimable by a declaration group node. */
+  barIcons: InventoryNode[];
+  /** Every group a descriptor slot paints (bar and panel), unassigned guard. */
+  descriptorGroups: Set<string>;
+  /** Bar widgets the descriptor emits but this inventory cannot model. */
+  barWidgets: InventoryNode[];
+  /** Panels whose trigger did not resolve (shown at the bar root). */
+  rootPanels: InventoryNode[];
+  claimed: Set<InventoryNode>;
 }
 
 function surfaceOf(value: string): Surface {
@@ -89,6 +143,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function safeArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function labelForConsumer(id: string): string {
+  return id
+    .split("-")
+    .filter((part) => part !== "")
+    .map((part) => part[0].toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
 /** A required slot address, or null when a malformed node omits it. */
@@ -146,10 +208,14 @@ function iconNode(
     address,
     art: ctx.resolve(address),
     count: 1,
+    itemCount: 1,
+    group: input.group,
+    surface: address.surface,
     supported: true,
     children: [],
   };
   ctx.byControl.set(input.slotId, node);
+  ctx.descriptorGroups.add(input.group);
   return node;
 }
 
@@ -157,11 +223,12 @@ function container(
   ctx: Context,
   input: {
     id: string;
-    kind: "consumer" | "panel" | "section" | "unsupported";
+    kind: InventoryNodeKind;
     label: string;
     where: string;
     supported?: boolean;
     reason?: string;
+    itemCount?: number;
   },
 ): InventoryNode {
   return {
@@ -171,6 +238,7 @@ function container(
     where: input.where,
     art: "",
     count: 0,
+    ...(input.itemCount === undefined ? {} : { itemCount: input.itemCount }),
     supported: input.supported ?? true,
     ...(input.reason === undefined ? {} : { reason: input.reason }),
     children: [],
@@ -302,10 +370,7 @@ function addElement(
   parent.children.push(node);
 }
 
-function buildPanel(
-  ctx: Context,
-  panel: DesktopPanelDefinition,
-): InventoryNode {
+function buildPanel(ctx: Context, panel: DesktopPanelDefinition): InventoryNode {
   const problems: string[] = [];
   if (!isRecord(panel)) problems.push("panel is not an object");
   else {
@@ -426,12 +491,16 @@ function buildLegacyPanel(
   return node;
 }
 
-function attachPanel(
-  ctx: Context,
-  bar: InventoryNode,
-  panel: DesktopPanelDefinition,
-  node: InventoryNode,
-): void {
+function resolveTrigger(ctx: Context, trigger: string): InventoryNode | null {
+  return ctx.byControl.get(trigger) ?? ctx.sections.get(trigger) ?? ctx.panels.get(trigger) ?? null;
+}
+
+function contains(root: InventoryNode, candidate: InventoryNode): boolean {
+  if (root === candidate) return true;
+  return root.children.some((child) => contains(child, candidate));
+}
+
+function attachPanel(ctx: Context, panel: DesktopPanelDefinition, node: InventoryNode): void {
   const trigger =
     isRecord(panel) && isRecord(panel.trigger) && typeof panel.trigger.nodeId === "string"
       ? panel.trigger.nodeId
@@ -450,14 +519,14 @@ function attachPanel(
         ? `panel "${title}" declares no trigger, so it has no consumer to nest under`
         : `panel "${title}" opens from "${trigger}", which this inventory cannot place`;
     node.where = "Bar";
-    bar.children.push(node);
+    ctx.rootPanels.push(node);
     return;
   }
   if (contains(node, target)) {
     node.supported = false;
     node.reason ??= `panel "${title}" trigger "${trigger}" points inside itself`;
     node.where = "Bar";
-    bar.children.push(node);
+    ctx.rootPanels.push(node);
     return;
   }
   node.where = target.where;
@@ -468,19 +537,360 @@ function attachPanel(
   target.children.push(node);
 }
 
-function resolveTrigger(ctx: Context, trigger: string): InventoryNode | null {
-  const direct =
-    ctx.byControl.get(trigger) ??
-    ctx.sections.get(trigger) ??
-    ctx.panels.get(trigger);
-  if (direct !== undefined) return direct;
-  const slot = BAR_TRIGGER_SLOT_ALIASES[trigger];
-  return slot === undefined ? null : ctx.byControl.get(slot) ?? null;
+/**
+ * Read the live bar descriptor once: top-level icon rows, unsupported bar
+ * widgets, then every declared panel attached under its trigger target.
+ */
+function buildLiveDescriptor(ctx: Context, emitted: BarLayoutDescriptor): void {
+  const triggerBySlot = triggerNodeBySlot(emitted);
+  let opener: InventoryNode | null = null;
+
+  for (const entry of safeArray<BarLayoutDescriptor["bar"][number]>(emitted.bar)) {
+    if (!isRecord(entry) || typeof entry.kind !== "string") {
+      ctx.barWidgets.push(
+        container(ctx, {
+          id: `bar:malformed-${ctx.barWidgets.length}`,
+          kind: "unsupported",
+          label: "malformed bar entry",
+          where: "Bar",
+          supported: false,
+          reason: "a bar entry is not an object with a kind",
+        }),
+      );
+      continue;
+    }
+    if (entry.kind === "workspaces" || entry.kind === "clock") continue;
+    if (entry.kind === "media" || entry.kind === "tray" || entry.kind === "recording") {
+      const slot = typeof entry.slot === "string" ? entry.slot : entry.kind;
+      const node = container(ctx, {
+        id: `bar:${slot}`,
+        kind: "unsupported",
+        label: entry.kind,
+        where: "Bar",
+        supported: false,
+        reason: `the bar's ${entry.kind} widget is not an icon slot in this descriptor`,
+      });
+      ctx.barWidgets.push(node);
+      ctx.byControl.set(slot, node);
+      const trigger = triggerBySlot.get(slot);
+      if (trigger !== undefined) ctx.byControl.set(trigger, node);
+      continue;
+    }
+    const fields = slotFields(entry);
+    if (fields === null || typeof entry.slot !== "string") {
+      ctx.barWidgets.push(
+        container(ctx, {
+          id: `bar:malformed-${ctx.barWidgets.length}`,
+          kind: "unsupported",
+          label: entry.kind,
+          where: "Bar",
+          supported: false,
+          reason: `the bar's ${entry.kind} entry has no usable slot address`,
+        }),
+      );
+      continue;
+    }
+    const icon = iconNode(ctx, {
+      slotId: entry.slot,
+      ...fields,
+      where: "bar slot",
+      place: "Bar",
+    });
+    if (entry.kind === "panel-opener") opener = icon;
+    const trigger = triggerBySlot.get(entry.slot);
+    if (trigger !== undefined) ctx.byControl.set(trigger, icon);
+    ctx.barIcons.push(icon);
+  }
+
+  const inventory = panelInventory(emitted);
+  if (inventory.length > 0) {
+    const fragments = inventory.map((panel) => {
+      try {
+        return { panel, node: buildPanel(ctx, panel) };
+      } catch (error) {
+        const id = isRecord(panel) && typeof panel.id === "string" ? panel.id : "panel";
+        return {
+          panel,
+          node: container(ctx, {
+            id: `panel:${id}`,
+            kind: "unsupported" as const,
+            label: id,
+            where: "Bar",
+            supported: false,
+            reason: `panel could not be read: ${String(error)}`,
+          }),
+        };
+      }
+    });
+    for (const fragment of fragments) attachPanel(ctx, fragment.panel, fragment.node);
+  } else {
+    const legacy = buildLegacyPanel(ctx, emitted, opener);
+    if (opener !== null) opener.children.push(legacy);
+    else ctx.rootPanels.push(legacy);
+  }
 }
 
-function contains(root: InventoryNode, candidate: InventoryNode): boolean {
-  if (root === candidate) return true;
-  return root.children.some((child) => contains(child, candidate));
+function variantRows(
+  ctx: Context,
+  group: string,
+  surface: Surface,
+): InventoryNode[] {
+  const corpusGroup = ctx.corpus[group];
+  if (corpusGroup === undefined) return [];
+  return variantsOf(corpusGroup).map((name) => {
+    const variant = corpusGroup.variants[name];
+    const node = container(ctx, {
+      id: `variant:${group}:${name}`,
+      kind: "variant",
+      label: name,
+      where: `${surface} - state ${variant.state} - style ${variant.style}`,
+      itemCount: 0,
+    });
+    node.group = group;
+    node.surface = surface;
+    node.variant = name;
+    node.art = ctx.render(group, name, surface);
+    return node;
+  });
+}
+
+/**
+ * One corpus group row. When the bar descriptor models it, the live icon slots
+ * (and the panels they open) are nested here; otherwise its corpus rows are
+ * listed and the row says it is declared but not modeled.
+ */
+function buildGroupNode(
+  ctx: Context,
+  input: {
+    group: string;
+    surface: Surface;
+    consumerId?: string;
+    consumerLabel: string;
+    categoryLabel: string;
+    declared: boolean;
+    unassigned?: boolean;
+  },
+): InventoryNode {
+  const corpusGroup = ctx.corpus[input.group];
+  if (corpusGroup === undefined) {
+    const missing = container(ctx, {
+      id: `missing:${input.consumerId ?? "unassigned"}:${input.categoryLabel}:${input.group}`,
+      kind: "unsupported",
+      label: input.group,
+      where: input.consumerLabel,
+      supported: false,
+      reason:
+        `consumer "${input.consumerId ?? "unassigned"}" category "${input.categoryLabel}" ` +
+        `names group "${input.group}", which the corpus does not declare`,
+      itemCount: 0,
+    });
+    missing.group = input.group;
+    missing.surface = input.surface;
+    missing.consumerId = input.consumerId;
+    missing.categoryLabel = input.categoryLabel;
+    missing.unassigned = input.unassigned === true;
+    return missing;
+  }
+
+  const styles = stylesOf(corpusGroup);
+  const rows = variantsOf(corpusGroup);
+  const node = container(ctx, {
+    id: `group:${input.consumerId ?? "unassigned"}:${input.categoryLabel}:${input.group}`,
+    kind: "group",
+    label: input.group,
+    where: input.unassigned === true ? "Unassigned" : `${input.consumerLabel} - ${input.categoryLabel}`,
+    itemCount: rows.length,
+  });
+  node.group = input.group;
+  node.surface = input.surface;
+  node.styles = styles;
+  node.variantCount = rows.length;
+  node.consumerId = input.consumerId;
+  node.categoryLabel = input.categoryLabel;
+  node.declared = input.declared;
+  node.unassigned = input.unassigned === true;
+
+  if (!corpusGroup.serves.includes(input.surface)) {
+    node.supported = false;
+    node.reason =
+      `group "${input.group}" serves [${corpusGroup.serves.join(", ")}], ` +
+      `not "${input.surface}" for this category`;
+  }
+
+  if (input.consumerId === "bar" && input.unassigned !== true) {
+    for (const icon of ctx.barIcons) {
+      if (ctx.claimed.has(icon)) continue;
+      if (icon.address === undefined || icon.address.group !== input.group) continue;
+      ctx.claimed.add(icon);
+      node.children.push(icon);
+      node.modeled = true;
+    }
+  }
+  if (node.modeled !== true) {
+    node.modeled = false;
+    node.children.push(...variantRows(ctx, input.group, input.surface));
+  }
+  return node;
+}
+
+/** A category container plus its declared group rows, in declaration order. */
+function buildCategory(
+  ctx: Context,
+  declaration: IconConsumerDeclaration,
+  category: IconConsumerDeclaration["categories"][number],
+  consumerLabel: string,
+): InventoryNode {
+  const surface = iconConsumerCategorySurface(category);
+  const node = container(ctx, {
+    id: `category:${declaration.id}:${category.label}`,
+    kind: "category",
+    label: category.label,
+    where: `${consumerLabel} - ${category.context} - ${surface}`,
+    itemCount: category.groups.length,
+  });
+  node.consumerId = declaration.id;
+  node.surface = surface;
+  for (const group of category.groups) {
+    node.children.push(
+      buildGroupNode(ctx, {
+        group,
+        surface,
+        consumerId: declaration.id,
+        consumerLabel,
+        categoryLabel: category.label,
+        declared: true,
+      }),
+    );
+  }
+  return node;
+}
+
+/** The live bar groups the declaration does not name, kept visible honestly. */
+function appendLiveBarCategories(
+  ctx: Context,
+  consumer: InventoryNode,
+  declaration: IconConsumerDeclaration | null,
+): void {
+  const declared = declaration === null ? new Set<string>() : declaredGroups([declaration]);
+  const remaining = new Map<string, InventoryNode[]>();
+  for (const icon of ctx.barIcons) {
+    if (ctx.claimed.has(icon) || icon.address === undefined) continue;
+    if (declared.has(icon.address.group)) continue;
+    const list = remaining.get(icon.address.group) ?? [];
+    list.push(icon);
+    remaining.set(icon.address.group, list);
+  }
+
+  if (remaining.size > 0) {
+    const category = container(ctx, {
+      id: `category:${consumer.label}:live-descriptor`,
+      kind: "category",
+      label: declaration === null ? "Live descriptor" : "Live descriptor (undeclared)",
+      where: `${consumer.label} - the bar's emitted slots`,
+      itemCount: remaining.size,
+    });
+    for (const group of [...remaining.keys()].sort()) {
+      const icons = remaining.get(group) ?? [];
+      category.children.push(
+        buildGroupNode(ctx, {
+          group,
+          surface: icons[0]?.address?.surface ?? ctx.corpus[group]?.surface ?? "wallpaper",
+          consumerId: "bar",
+          consumerLabel: consumer.label,
+          categoryLabel: category.label,
+          declared: false,
+        }),
+      );
+    }
+    consumer.children.push(category);
+  }
+
+  const widgets = [...ctx.barWidgets, ...ctx.rootPanels];
+  if (widgets.length > 0) {
+    const category = container(ctx, {
+      id: `category:${consumer.label}:live-widgets`,
+      kind: "category",
+      label: "Live bar widgets",
+      where: `${consumer.label} - emitted but not icon slots`,
+      itemCount: widgets.length,
+    });
+    for (const widget of widgets) category.children.push(widget);
+    consumer.children.push(category);
+  }
+}
+
+function buildConsumer(
+  ctx: Context,
+  declaration: IconConsumerDeclaration,
+  descriptor: BarLayoutDescriptor | null | undefined,
+): InventoryNode {
+  const label = labelForConsumer(declaration.id);
+  const node = container(ctx, {
+    id: `consumer:${declaration.id}`,
+    kind: "consumer",
+    label,
+    where: `${declaration.surfaces.join(" / ")} - ${declaration.categories.length} categories`,
+    itemCount: declaration.groups.length,
+  });
+  node.consumerId = declaration.id;
+  for (const category of declaration.categories) {
+    node.children.push(buildCategory(ctx, declaration, category, label));
+  }
+  if (declaration.id === "bar") {
+    if (descriptor) {
+      appendLiveBarCategories(ctx, node, declaration);
+    } else {
+      node.children.push(
+        container(ctx, {
+          id: `consumer:${declaration.id}:no-descriptor`,
+          kind: "unsupported",
+          label: "bar layout descriptor",
+          where: label,
+          supported: false,
+          reason: "the bar layout descriptor is absent, so the live bar subtree is unavailable",
+        }),
+      );
+    }
+  }
+  return node;
+}
+
+/** The bar consumer when the declaration directory is absent. */
+function buildSynthesizedBar(ctx: Context): InventoryNode {
+  const node = container(ctx, {
+    id: "consumer:bar",
+    kind: "consumer",
+    label: "Bar",
+    where: "live descriptor - no consumer declarations loaded",
+    itemCount: ctx.barIcons.length,
+  });
+  node.consumerId = "bar";
+  appendLiveBarCategories(ctx, node, null);
+  return node;
+}
+
+function buildUnassigned(ctx: Context, groups: readonly string[]): InventoryNode {
+  const node = container(ctx, {
+    id: "unassigned",
+    kind: "unassigned",
+    label: "Unassigned",
+    where: "corpus groups no declaration or descriptor slot references",
+    itemCount: groups.length,
+  });
+  node.groupCount = groups.length;
+  for (const group of groups) {
+    node.children.push(
+      buildGroupNode(ctx, {
+        group,
+        surface: ctx.corpus[group]?.surface ?? "wallpaper",
+        consumerLabel: "Unassigned",
+        categoryLabel: "Unassigned",
+        declared: false,
+        unassigned: true,
+      }),
+    );
+  }
+  return node;
 }
 
 function finalize(node: InventoryNode, groupTotals: Map<string, number>): number {
@@ -523,128 +933,65 @@ export function findInventory(root: InventoryNode, id: string): InventoryNode | 
   return found;
 }
 
+/** Find the consumer node by declaration id, or null. */
+export function findConsumer(root: InventoryNode, id: string): InventoryNode | null {
+  return root.children.find((node) => node.kind === "consumer" && node.consumerId === id) ?? null;
+}
+
 /**
- * Build the one inventory from the emitted descriptor. The root is always the
- * Bar consumer; every panel is attached under the control its trigger names.
- * The result is pure data so the GTK view only renders it.
+ * Build the one inventory tree. The root is the consumer list plus Unassigned;
+ * the bar's live descriptor refines its own subtree and never invents a slot.
  */
-export function buildInventory(
-  emitted: BarLayoutDescriptor,
-  options: InventoryOptions = {},
-): InventoryNode {
+export function buildInventory(options: InventoryOptions = {}): InventoryNode {
   const ctx: Context = {
     resolve: options.resolve ?? (() => ""),
+    render: options.render ?? (() => ""),
+    corpus: options.corpus ?? {},
     byControl: new Map<string, InventoryNode>(),
     sections: new Map<string, InventoryNode>(),
     panels: new Map<string, InventoryNode>(),
     used: new Set<string>(),
     groupTotals: new Map<string, number>(),
+    barIcons: [],
+    descriptorGroups: new Set<string>(),
+    barWidgets: [],
+    rootPanels: [],
+    claimed: new Set<InventoryNode>(),
   };
-  const bar = container(ctx, {
-    id: "consumer:bar",
-    kind: "consumer",
-    label: "Bar",
-    where: "top bar",
+  const root = container(ctx, {
+    id: "root:consumers",
+    kind: "root",
+    label: "Icon consumers",
+    where: `${(options.declarations ?? []).length} declarations - ${Object.keys(ctx.corpus).length} corpus groups`,
+    itemCount: (options.declarations ?? []).length,
   });
-  const triggerBySlot = triggerNodeBySlot(emitted);
-  const unsupportedByTrigger = new Map<string, InventoryNode>();
-  let opener: InventoryNode | null = null;
 
-  for (const entry of safeArray<BarLayoutDescriptor["bar"][number]>(emitted.bar)) {
-    if (!isRecord(entry) || typeof entry.kind !== "string") {
-      bar.children.push(
-        container(ctx, {
-          id: `bar:malformed-${bar.children.length}`,
-          kind: "unsupported",
-          label: "malformed bar entry",
-          where: "Bar",
-          supported: false,
-          reason: "a bar entry is not an object with a kind",
-        }),
-      );
-      continue;
+  if (options.descriptor) buildLiveDescriptor(ctx, options.descriptor);
+
+  const declarations = [...(options.declarations ?? [])].sort((left, right) =>
+    left.id.localeCompare(right.id),
+  );
+  if (declarations.length > 0) {
+    for (const declaration of declarations) {
+      root.children.push(buildConsumer(ctx, declaration, options.descriptor));
     }
-    if (entry.kind === "workspaces" || entry.kind === "clock") continue;
-    if (entry.kind === "media" || entry.kind === "tray" || entry.kind === "recording") {
-      const node = container(ctx, {
-        id: `bar:${String(entry.slot)}`,
-        kind: "unsupported",
-        label: entry.kind,
-        where: "Bar",
-        supported: false,
-        reason: `the bar's ${entry.kind} widget is not an icon slot in this descriptor`,
-      });
-      bar.children.push(node);
-      const trigger = triggerBySlot.get(String(entry.slot)) ?? String(entry.slot);
-      unsupportedByTrigger.set(trigger, node);
-      ctx.byControl.set(String(entry.slot), node);
-      ctx.byControl.set(trigger, node);
-      continue;
-    }
-    const fields = slotFields(entry);
-    if (fields === null || typeof entry.slot !== "string") {
-      bar.children.push(
-        container(ctx, {
-          id: `bar:malformed-${bar.children.length}`,
-          kind: "unsupported",
-          label: entry.kind,
-          where: "Bar",
-          supported: false,
-          reason: `the bar's ${entry.kind} entry has no usable slot address`,
-        }),
-      );
-      continue;
-    }
-    const icon = iconNode(ctx, {
-      slotId: entry.slot,
-      ...fields,
-      where: "bar slot",
-      place: "Bar",
-    });
-    if (entry.kind === "panel-opener") opener = icon;
-    const trigger = triggerBySlot.get(entry.slot);
-    if (trigger !== undefined) ctx.byControl.set(trigger, icon);
-    bar.children.push(icon);
+  } else if (options.descriptor) {
+    root.children.push(buildSynthesizedBar(ctx));
   }
 
-  const inventory = panelInventory(emitted);
-  if (inventory.length > 0) {
-    const fragments = inventory.map((panel) => {
-      try {
-        return { panel, node: buildPanel(ctx, panel) };
-      } catch (error) {
-        const id = isRecord(panel) && typeof panel.id === "string" ? panel.id : "panel";
-        return {
-          panel,
-          node: container(ctx, {
-            id: `panel:${id}`,
-            kind: "unsupported" as const,
-            label: id,
-            where: "Bar",
-            supported: false,
-            reason: `panel could not be read: ${String(error)}`,
-          }),
-        };
-      }
-    });
-    for (const fragment of fragments) attachPanel(ctx, bar, fragment.panel, fragment.node);
-  } else {
-    const legacy = buildLegacyPanel(ctx, emitted, opener);
-    (opener ?? bar).children.push(legacy);
-  }
-
-  // An unresolved trigger registered by the legacy path is not a panel; the
-  // map above exists so a v1 descriptor can still place the connectivity panel.
-  for (const [trigger, node] of unsupportedByTrigger) {
-    if (node.children.length === 0) ctx.byControl.set(trigger, node);
-  }
+  const assigned = declaredGroups(declarations);
+  for (const group of ctx.descriptorGroups) assigned.add(group);
+  const unassigned = Object.keys(ctx.corpus)
+    .filter((group) => !assigned.has(group))
+    .sort();
+  root.children.push(buildUnassigned(ctx, unassigned));
 
   const groupTotals = new Map<string, number>();
-  walkInventory(bar, (node) => {
+  walkInventory(root, (node) => {
     if (node.kind === "icon") {
       groupTotals.set(node.label, (groupTotals.get(node.label) ?? 0) + 1);
     }
   });
-  finalize(bar, groupTotals);
-  return bar;
+  finalize(root, groupTotals);
+  return root;
 }

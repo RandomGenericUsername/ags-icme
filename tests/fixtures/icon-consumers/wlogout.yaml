@@ -1,0 +1,13 @@
+# The non-AGS wlogout declaration: the wlogout group painted on wallpaper.
+version: 1
+id: wlogout
+surfaces:
+  - wallpaper
+groups:
+  - wlogout
+categories:
+  - label: Logout menu
+    context: overlay
+    surface: wallpaper
+    groups:
+      - wlogout

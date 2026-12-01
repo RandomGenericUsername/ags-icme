@@ -13,9 +13,8 @@
 // one slot-address derivation; it never declares a second bar/panel table.
 //
 // The bar's artifact is FLAT (`bar[]` in render order). An icon row identifies
-// itself by its stable descriptor `slot`; a panel trigger names the bar's
-// layout-table id. `BAR_TRIGGER_SLOT_ALIASES` is that seam, copied from the
-// ags-bar v0.6.43 `BAR_LAYOUT_TABLE` and pinned by the panel fixture. An
+// itself by its stable descriptor `slot`; a panel trigger names that same id
+// (ags-bar v0.7.0 made the trigger ids identical to the emitted slot ids). An
 // unresolved trigger is REPORTED by the inventory, never guessed.
 //
 // Pure: no gi://*, no ags/* imports, so plain node runs it.
@@ -112,26 +111,6 @@ export interface BarLayoutDescriptor {
   /** The declarative snapshot the panels' conditions resolve against. */
   readonly state?: DesktopState;
 }
-
-/**
- * The emitted slot -> bar-control id bridge (REQ-015).
- *
- * `bar[]` identifies a row by its stable descriptor `slot`; a panel trigger
- * names the bar's layout-table id. This is the complete set of rows a panel in
- * `ags-bar` v0.6.43 triggers, copied from `BAR_LAYOUT_TABLE` (Evidence:
- * ../ags-bar/bar/layout-table.ts:236-392 and the `trigger.nodeId` values in
- * ../ags-bar/bar/layout-table.ts PANEL_TABLE). A trigger that is already a bar
- * slot id resolves without an entry; anything else unresolved is reported by
- * `lib/workbench/inventory.ts`, never guessed.
- */
-export const BAR_TRIGGER_SLOT_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-  settings: "bar-settings",
-  network: "bar-network",
-  bluetooth: "bar-bluetooth",
-  battery: "bar-battery",
-  "audio-output": "bar-audio",
-  "media-strip": "bar-media",
-});
 
 /** The legacy (v1) panel row id when the inventory is present. */
 export const LEGACY_PANEL_ROW_PREFIX = "connectivity-";
@@ -280,9 +259,9 @@ export function legacyPanelRowId(slot: string, hasInventory: boolean): string {
 
 /**
  * The bar-control id each emitted slot answers to. A panel trigger names the
- * bar's layout-table id; the emitted artifact names the stable slot. Resolve a
- * trigger through the alias table (or directly when it already is a bar slot)
- * so the inventory nests panels under the icon the bar really opens.
+ * emitted slot id directly (ags-bar v0.7.0 identity); this map is only the
+ * slot -> trigger orientation used to register the trigger on the same icon.
+ * An unmatched trigger stays unmatched so the inventory can report it.
  */
 export function triggerNodeBySlot(emitted: BarLayoutDescriptor): Map<string, string> {
   const slots = new Set<string>();
@@ -296,9 +275,8 @@ export function triggerNodeBySlot(emitted: BarLayoutDescriptor): Map<string, str
     if (malformedReason(panel) !== undefined) continue;
     const trigger = panel.trigger?.nodeId;
     if (trigger === undefined) continue;
-    const slot = slots.has(trigger) ? trigger : BAR_TRIGGER_SLOT_ALIASES[trigger];
-    if (slot === undefined || !slots.has(slot) || bySlot.has(slot)) continue;
-    bySlot.set(slot, trigger);
+    if (!slots.has(trigger) || bySlot.has(trigger)) continue;
+    bySlot.set(trigger, trigger);
   }
   return bySlot;
 }

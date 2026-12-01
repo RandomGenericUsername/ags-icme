@@ -11,6 +11,7 @@
 
 import { Gtk } from "ags/gtk4";
 import Pango from "gi://Pango?version=1.0";
+import type { IconConsumerDeclaration } from "ags-platform/ports/icon-consumers";
 import type { Workbench } from "../../lib/workbench/engine.ts";
 import {
   buildInventory,
@@ -18,24 +19,33 @@ import {
   type InventoryNode,
 } from "../../lib/workbench/inventory.ts";
 import type { BarLayoutDescriptor } from "../../lib/workbench/descriptor.ts";
+import type { Surface } from "../../lib/workbench/layout.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 export interface InventoryProps {
   engine: Workbench;
   /** The emitted descriptor, or null when the artifact is absent/unusable. */
   descriptor: BarLayoutDescriptor | null;
-  /** The honest notice shown instead of a tree; null on success. */
-  notice: string | null;
+  /** The loaded consumer declarations (the tree's owners). */
+  declarations: readonly IconConsumerDeclaration[];
+  /** Malformed/duplicate/absent-declaration notices, naming the file. */
+  notices: readonly string[];
   onSelect(slotId: string): void;
+  /** Open the read-only wiring hint for an Unassigned group. */
+  onSelectGroup(group: string, surface: Surface): void;
   onToast(message: string): void;
 }
 
 export interface InventoryView {
   widget: Gtk.Widget;
-  /** Rebuild from the descriptor + the engine's current warm corpus. */
+  /** Rebuild from the declarations + descriptor + the engine's warm corpus. */
   rebuild(): void;
-  /** Swap the descriptor after `bar-layout.json` changes, then rebuild. */
-  setDescriptor(descriptor: BarLayoutDescriptor | null, notice: string | null): void;
+  /** Swap the declaration/descriptor inputs after a refresh, then rebuild. */
+  setModel(
+    descriptor: BarLayoutDescriptor | null,
+    declarations: readonly IconConsumerDeclaration[],
+    notices: readonly string[],
+  ): void;
   /** Highlight the selected icon row (null clears it). */
   setSelected(slotId: string | null): void;
   /** The first icon row, used to give the manager a useful initial pane. */
@@ -63,21 +73,28 @@ export function Inventory(props: InventoryProps): InventoryView {
   let selected: string | null = null;
   let root: InventoryNode | null = null;
   let descriptor = props.descriptor;
-  let descriptorNotice = props.notice;
+  let declarations = props.declarations;
+  let notices = props.notices;
 
   function resolveArt(node: InventoryNode): string {
     const address = node.address;
-    if (address === undefined) return "";
-    const bytes = props.engine.slotBytes(address.slotId);
-    if (bytes.includes("<svg")) return bytes;
-    const variant = props.engine.variantFor(address.group, address.stateKey, address.surface);
-    return variant === undefined ? "" : props.engine.render(address.group, variant, address.surface);
+    if (address !== undefined) {
+      const bytes = props.engine.slotBytes(address.slotId);
+      if (bytes.includes("<svg")) return bytes;
+      const variant = props.engine.variantFor(address.group, address.stateKey, address.surface);
+      return variant === undefined ? "" : props.engine.render(address.group, variant, address.surface);
+    }
+    if (node.group !== undefined && node.variant !== undefined && node.surface !== undefined) {
+      return props.engine.render(node.group, node.variant, node.surface);
+    }
+    return "";
   }
 
   function badge(node: InventoryNode): string {
     if (node.kind === "icon") return `${node.groupCount ?? 1}`;
     if (node.kind === "unsupported") return "not modeled";
-    return `${node.count}`;
+    if (node.kind === "variant") return "";
+    return `${node.itemCount ?? node.count}`;
   }
 
   function badgeTooltip(node: InventoryNode): string {
@@ -85,7 +102,10 @@ export function Inventory(props: InventoryProps): InventoryView {
       return `${node.groupCount ?? 1} deployed icon${node.groupCount === 1 ? "" : "s"} use ${node.label}`;
     }
     if (node.kind === "unsupported") return node.reason ?? "not modeled";
-    return `${node.count} icon${node.count === 1 ? "" : "s"} nested here`;
+    if (node.kind === "variant") return "a corpus row, not a live call site";
+    if (node.kind === "group") return `${node.variantCount ?? 0} corpus variants`;
+    if (node.kind === "unassigned") return `${node.groupCount ?? 0} unassigned corpus groups`;
+    return `${node.itemCount ?? node.count} item${(node.itemCount ?? node.count) === 1 ? "" : "s"} nested here`;
   }
 
   function meta(node: InventoryNode): string {
@@ -94,6 +114,17 @@ export function Inventory(props: InventoryProps): InventoryView {
       return `${node.where} - ${state}`;
     }
     if (node.kind === "unsupported") return node.reason ?? "not modeled";
+    if (node.kind === "group") {
+      const parts: string[] = [];
+      if (node.surface !== undefined) parts.push(`surface ${node.surface}`);
+      if (node.styles !== undefined) parts.push(`styles ${node.styles.join(", ")}`);
+      if (node.variantCount !== undefined) parts.push(`${node.variantCount} variants`);
+      if (node.unassigned === true) parts.unshift("no consumer");
+      else if (node.consumerId === "bar" && node.declared === true && node.modeled === false) {
+        parts.push("declared by bar, not modeled by the live descriptor");
+      }
+      return parts.join(" - ");
+    }
     return node.where;
   }
 
@@ -107,8 +138,12 @@ export function Inventory(props: InventoryProps): InventoryView {
     const art = resolveArt(node);
     if (node.kind === "icon") {
       row.append(iconPicture(art, 18));
+    } else if (node.kind === "variant") {
+      row.append(iconPicture(art, 14));
     } else if (node.kind === "unsupported") {
       row.append(glyphPicture(GLYPHS.close(), 14, 14));
+    } else if (node.kind === "unassigned") {
+      row.append(glyphPicture(GLYPHS.sliders(), 14, 14));
     } else {
       row.append(glyphPicture(GLYPHS.chevron(), 10, 10));
     }
@@ -149,12 +184,22 @@ export function Inventory(props: InventoryProps): InventoryView {
         if (node.address !== undefined) props.onSelect(node.address.slotId);
       });
       row.set_tooltip_text(`${node.label} - ${node.where}`);
+    } else if (node.kind === "unassigned" || (node.unassigned === true && node.group !== undefined)) {
+      row.set_tooltip_text(`${node.label} - no consumer declares this group`);
+      const click = new Gtk.GestureClick();
+      click.set_button(1);
+      row.add_controller(click);
+      click.connect("pressed", () => {
+        if (node.group !== undefined) props.onSelectGroup(node.group, node.surface ?? "wallpaper");
+      });
     } else if (node.kind === "unsupported") {
       row.set_tooltip_text(node.reason ?? "not modeled");
       const click = new Gtk.GestureClick();
       click.set_button(1);
       row.add_controller(click);
       click.connect("pressed", () => props.onToast(node.reason ?? "not modeled"));
+    } else if (node.kind === "group") {
+      row.set_tooltip_text(meta(node));
     }
 
     return row;
@@ -193,26 +238,31 @@ export function Inventory(props: InventoryProps): InventoryView {
   function rebuild(): void {
     clearHost();
     root = null;
-    if (descriptor === null) {
+    for (const message of notices) {
       host.append(
         new Gtk.Label({
-          label: descriptorNotice ?? "bar layout descriptor not found - start the bar",
-          css_classes: ["wb-inv-missing"],
+          label: message,
+          css_classes: ["wb-inv-notice"],
           wrap: true,
           xalign: 0,
-          margin_top: 18,
+          margin_top: 6,
           margin_start: 12,
           margin_end: 12,
         }),
       );
-      return;
     }
-    root = buildInventory(descriptor, { resolve: () => "" });
+    root = buildInventory({
+      descriptor,
+      declarations,
+      corpus: props.engine.groups,
+      resolve: () => "",
+      render: (group, variant, surface) => props.engine.render(group, variant, surface),
+    });
     // The resolver is called while the builder runs; fill the art after the
     // structure exists so the pure builder stays a single pass. This is the
     // same warm engine render the manager uses - no subprocess per node.
     const fill = (node: InventoryNode): void => {
-      node.art = resolveArt(node);
+      if (node.kind === "icon" || node.kind === "variant") node.art = resolveArt(node);
       for (const child of node.children) fill(child);
     };
     fill(root);
@@ -220,13 +270,19 @@ export function Inventory(props: InventoryProps): InventoryView {
     setSelected(selected);
   }
 
-  function setDescriptor(next: BarLayoutDescriptor | null, nextNotice: string | null): void {
+  function setModel(
+    next: BarLayoutDescriptor | null,
+    nextDeclarations: readonly IconConsumerDeclaration[],
+    nextNotices: readonly string[],
+  ): void {
     descriptor = next;
-    descriptorNotice = nextNotice;
+    declarations = nextDeclarations;
+    notices = nextNotices;
     rebuild();
   }
 
-  function setSelected(slotId: string | null): void {    selected = slotId;
+  function setSelected(slotId: string | null): void {
+    selected = slotId;
     for (const [id, row] of rowBySlot) {
       if (id === slotId) row.add_css_class("wb-inv-sel");
       else row.remove_css_class("wb-inv-sel");
@@ -242,5 +298,5 @@ export function Inventory(props: InventoryProps): InventoryView {
     return (barIcon ?? icons[0])?.address?.slotId ?? null;
   }
 
-  return { widget: scroll, rebuild, setDescriptor, setSelected, firstSlot };
+  return { widget: scroll, rebuild, setModel, setSelected, firstSlot };
 }

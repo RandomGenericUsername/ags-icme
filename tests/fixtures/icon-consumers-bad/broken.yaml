@@ -1,0 +1,8 @@
+# A malformed declaration: `categories` is a scalar, not a sequence.
+version: 1
+id: broken
+surfaces:
+  - wallpaper
+groups:
+  - ui
+categories: not-a-list

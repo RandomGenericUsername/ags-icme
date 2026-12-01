@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { artFromShow, buildCorpus } from "../lib/workbench/corpus.ts";
+import { collectConsumerDeclarations } from "../lib/workbench/consumers.ts";
 import { parseBarLayout, slotsFromBarLayout } from "../lib/workbench/descriptor.ts";
 import { readManifestRows } from "../lib/workbench/manifest-read.ts";
 
@@ -105,3 +106,37 @@ if (!PARSED_BAR_LAYOUT_PANELS.ok) {
 }
 export const BAR_LAYOUT_PANELS = PARSED_BAR_LAYOUT_PANELS.value;
 export const SLOTS_PANELS = slotsFromBarLayout(BAR_LAYOUT_PANELS);
+
+/**
+ * The consumer declaration fixtures (REQ-018). `icon-consumers/` is a valid
+ * provisioned directory (6 consumers); the bad/duplicate/missing-group/list
+ * folders pin the loader's honest edges.
+ */
+export const CONSUMER_FIXTURES = path.join(FIXTURE_ROOT, "..");
+
+/** Read a declaration fixture folder into `{file, text}` entries. */
+export function readConsumerEntries(dir) {
+  return fs
+    .readdirSync(dir)
+    .filter((name) => /\.ya?ml$/i.test(name))
+    .sort()
+    .map((file) => ({ file, text: fs.readFileSync(path.join(dir, file), "utf8") }));
+}
+
+export const CONSUMER_LOAD = collectConsumerDeclarations(
+  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers")),
+);
+export const CONSUMERS = CONSUMER_LOAD.declarations;
+export const CONSUMER_NOTICES = CONSUMER_LOAD.notices;
+export const BAD_CONSUMER_LOAD = collectConsumerDeclarations(
+  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers-bad")),
+);
+export const DUPLICATE_CONSUMER_LOAD = collectConsumerDeclarations(
+  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers-duplicate")),
+);
+export const MISSING_GROUP_CONSUMER_LOAD = collectConsumerDeclarations(
+  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers-missing-group")),
+);
+export const LIST_CONSUMER_LOAD = collectConsumerDeclarations(
+  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers-list")),
+);

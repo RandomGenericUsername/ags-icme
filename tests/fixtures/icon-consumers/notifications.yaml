@@ -1,0 +1,12 @@
+# The notifications declaration: wallpaper-progress on dark-glass in a card.
+version: 1
+id: notifications
+surfaces:
+  - dark-glass
+groups:
+  - wallpaper-progress
+categories:
+  - label: Progress cards
+    context: card
+    groups:
+      - wallpaper-progress

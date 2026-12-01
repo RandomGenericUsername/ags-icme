@@ -1,0 +1,13 @@
+# The clipboard declaration: the solid `ui` group in a window (surface override).
+version: 1
+id: clipboard
+surfaces:
+  - solid
+groups:
+  - ui
+categories:
+  - label: Clipboard window
+    context: window
+    surface: solid
+    groups:
+      - ui

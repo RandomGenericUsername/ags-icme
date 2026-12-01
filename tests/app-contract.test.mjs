@@ -239,10 +239,13 @@ test("the contracts v0.14.0 schema keeps restart invalid for this app", () => {
   assert.equal(IDENTITY.holdsUnsavedState, true);
 });
 
-test("the Makefile pins the v1.6.0 desktop-panel kit and v0.14.0 contracts", () => {
+test("the Makefile pins the v1.8.1 consumer contract and v0.14.0 contracts", () => {
   const makefile = readText("Makefile");
-  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.6\.0$/m);
+  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.8\.1$/m);
   assert.match(makefile, /^CONTRACTS_VERSION := v0\.14\.0$/m);
+  const ci = readText(".github", "workflows", "ci.yml");
+  assert.match(ci, /ref: v1\.8\.1/, "CI checks out the pinned platform tag");
+  assert.match(ci, /\.dev\/ags-platform\/v1\.8\.1/, "CI uses the pinned checkout path");
 });
 
 // ── 3. App-scoped Appearance consumption ───────────────────────────────────
@@ -322,8 +325,9 @@ test("the request reply keeps its one-idle-turn flush", () => {
   assert.match(handler, /argv\[0\] === APPEARANCE_REFRESH_COMMAND/, "appearance-refresh keeps its branch");
 });
 
-test("the workbench is an icon inventory built from the emitted descriptor", () => {
+test("the workbench is a consumer-declaration inventory refined by the live descriptor", () => {
   const inventory = stripComments(readText("lib", "workbench", "inventory.ts"));
+  const consumers = stripComments(readText("lib", "workbench", "consumers.ts"));
   const view = stripComments(readText("ui", "workbench", "Inventory.ts"));
   const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
   const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
@@ -331,12 +335,14 @@ test("the workbench is an icon inventory built from the emitted descriptor", () 
   const app = stripComments(readText("app.tsx"));
   const css = stripComments(readText("style.css"));
 
-  // The pure builder is the one hierarchy source.
+  // The pure builder is the one hierarchy source, rooted at the declarations.
   assert.match(inventory, /export function buildInventory\(/, "the inventory builder is exported");
-  assert.match(inventory, /kind: "consumer"/, "the tree root is a consumer");
+  assert.match(inventory, /kind: "consumer"/, "consumers are the tree's owners");
+  assert.match(inventory, /kind: "unassigned"/, "the Unassigned root exists");
+  assert.match(inventory, /declaredGroups\(/, "the builder cross-checks declared ownership");
   assert.match(inventory, /panelInventory\(emitted\)/, "panels come from the emitted inventory");
   assert.match(inventory, /panel\.trigger/, "a panel nests under its trigger");
-  assert.match(inventory, /BAR_TRIGGER_SLOT_ALIASES/, "the one bar-control/trigger seam is reused");
+  assert.doesNotMatch(inventory, /BAR_TRIGGER_SLOT_ALIASES/, "the bar-trigger alias seam is gone");
   assert.match(inventory, /supported = false/, "an unsupported trigger is marked");
   assert.match(inventory, /reason =/, "an unsupported/absent consumer carries a reason");
   assert.doesNotMatch(inventory, /renderDesktop|DesktopNodeView/, "the builder does not render the desktop");
@@ -346,27 +352,43 @@ test("the workbench is an icon inventory built from the emitted descriptor", () 
     "no panel id is invented in code",
   );
 
+  // The platform reader is the one declaration parser.
+  assert.match(consumers, /readIconConsumerDeclaration/, "single declarations use the platform reader");
+  assert.match(consumers, /readIconConsumerList/, "list documents use the platform reader");
+  assert.match(consumers, /lintIconConsumers/, "the platform surface lint is used");
+  assert.match(consumers, /wiringHint/, "the wiring hint is a pure model");
+  assert.match(consumers, /never writes into an app repo/, "the hint states the no-app-write rule");
+
   // The view renders the builder, selects icon rows, and never re-draws chrome.
   assert.match(view, /buildInventory\(/, "the left pane renders the pure tree");
   assert.match(view, /props\.onSelect\(/, "an icon row selects its manager");
+  assert.match(view, /props\.onSelectGroup\(/, "an Unassigned group opens the wiring hint");
+  assert.match(view, /node\.unassigned/, "an unassigned row is marked");
   assert.match(view, /iconPicture\(art,/, "an icon row shows its resolved art");
   assert.match(view, /node\.groupCount/, "an icon row shows its group count");
-  assert.match(view, /node\.count/, "a panel/section row shows its nested icon count");
+  assert.match(view, /node\.itemCount/, "a container row shows its item count");
   assert.doesNotMatch(view, /renderDesktopBar|renderDesktopPanels|DesktopNodeView/, "the inventory owns no desktop renderer");
 
-  // The screen wires the inventory + the existing manager; no canvas remains.
+  // The screen wires the declarations + inventory + manager; no canvas remains.
   assert.match(workbench, /barLayoutPath\(GLib\.get_user_state_dir\(\)\)/, "the descriptor is read from the XDG state home");
+  assert.match(workbench, /icon-consumers/, "the declarations are read from the spine icon-consumers directory");
+  assert.match(workbench, /readWorkbenchConsumers\(/, "the declaration loader is the Workbench seam");
   assert.match(workbench, /slotsFromBarLayout\(/, "the descriptor derives the engine slot addresses");
   assert.match(workbench, /Inventory\(\{/, "the left pane is the inventory");
   assert.match(workbench, /Manager\(\{/, "the right pane is the existing manager");
   assert.match(workbench, /inventory\.rebuild\(\)/, "a corpus/palette/staging refresh rebuilds the tree");
+  assert.match(workbench, /inventory\.setModel\(/, "a layout/declaration refresh repoints the tree");
   assert.doesNotMatch(workbench, /renderDesktop|desktopFromBarLayout|Canvas|ZoomMode|setZoom/, "no canvas render path is left");
   assert.match(manager, /export function Manager\(/, "the manager is a pane, not a popover");
   assert.match(manager, /props\.engine\.manager\(\)/, "the manager content is the existing model");
+  assert.match(manager, /wiringWidget/, "the manager renders the read-only wiring panel");
+  assert.match(manager, /props\.consumerOf/, "the manager knows when the active group has no consumer");
   assert.doesNotMatch(manager, /Gtk\.Popover|popdown\(|popup\(\)/, "the manager does not pop up");
   assert.match(descriptor, /bar layout descriptor not found - start the bar/, "the honest missing notice is pinned");
   assert.match(css, /\.wb-inv-missing\b/, "the missing-descriptor notice has a visible style");
   assert.match(css, /\.wb-inv-row\b/, "the inventory has its own row style");
+  assert.match(css, /\.wb-inv-unassigned\b/, "the Unassigned root has a visible style");
+  assert.match(css, /\.wb-wire\b/, "the wiring panel has a visible style");
   assert.match(app, /css:\s*style,/, "the workbench uses the one app sheet");
 });
 
