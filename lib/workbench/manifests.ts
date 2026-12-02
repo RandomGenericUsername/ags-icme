@@ -61,10 +61,6 @@ export interface ManifestLoad {
 
 const TOP_LEVEL_DERIVED = ["groups", "surfaces"] as const;
 
-/** The honest structure boundary shared by the UI and the README/tests. */
-export const HONEST_STRUCTURE_NOTE =
-  "Slots and panels are authored in the app manifests; this bench cannot create them (bar panel phase 2 is deferred). Assignment changes only an existing slot's group.";
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

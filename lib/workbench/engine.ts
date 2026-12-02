@@ -41,6 +41,7 @@ import {
   type GroupDef,
 } from "./corpus.ts";
 import { analyzeFiles, EMPTY_PROPOSAL, type ArtProposal } from "./import.ts";
+import { SAVE_PROMOTION_NOTE } from "./copy.ts";
 import {
   CHROME,
   deriveSlots,
@@ -211,9 +212,7 @@ export const SAVE_PIPELINE: ReadonlyArray<{ stage: string; sentence: string }> =
   { stage: "refreshed", sentence: "apps reloaded - the desktop now runs your icons" },
 ];
 
-export const PROMOTION_NOTE =
-  "Corpus promotion stays a deliberate git step (commit + tag, then the pin bump) - " +
-  "this tool never writes a pin or a tag.";
+export const PROMOTION_NOTE = SAVE_PROMOTION_NOTE;
 
 // ---------------------------------------------------------------------------
 // Model helpers

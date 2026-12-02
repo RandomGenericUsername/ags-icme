@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.17.1 - 2026-12-02
+
+- **Plain-language workbench help (BUG-005).** The Consumers banner, slot
+  inspector boundary and no-slot toast no longer show phase/deferred/
+  descriptive-only jargon. A new always-available **What can I do?** toolbar
+  button opens a short panel with three actions: browse/edit an icon in
+  Library, see where it is used in Consumers, and change an existing spot's
+  icon (Consumers -> Assign; the app applies it on its next update).
+- **Boundary where it matters.** The assignment panes say: "You can change the
+  icon inside spots that already exist. Adding new panels or buttons is an app
+  change, not a bench action." The no-compatible-spot toast is "No existing
+  spot uses this icon on that surface."
+- **Empty states.** No manifests: "No app manifests found. Run provisioning,
+  then reopen." No icons: "No icons found. Run provisioning, then reopen."
+- **Guard test.** `make conformance` scans the workbench UI string literals
+  and fails on `phase 2`, `deferred`, `descriptive-only`, the old honest-note
+  name, or the old note wording. No data-model, manifest, save or refresh
+  behavior changed; the Library/Consumers/Manifest tabs stay.
+- **Release:** annotated tag `v0.17.1`; composition pin `icme: v0.17.1`.
+
 ## v0.17.0 - 2026-12-02
 
 - **The bench reads the consumer manifest, not the retired declaration

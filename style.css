@@ -758,6 +758,16 @@ window#icon-color-mapping-editor-window {
 .wb-tab.wb-sel { color: @primary; border-bottom-color: @primary; background: none; }
 .wb-toolbar { padding: 8px 14px; }
 .wb-toolbar entry { background-color: alpha(@on_surface, 0.05); border: 1px solid alpha(@on_surface, 0.09); border-radius: 8px; color: @on_surface; }
+.wb-helpbtn { color: @primary; }
+.wb-help {
+  margin: 0 14px 8px;
+  padding: 10px 12px;
+  border: 1px solid alpha(@primary, 0.28);
+  border-radius: 9px;
+  background-color: alpha(@primary, 0.07);
+}
+.wb-help-title { color: @on_surface; font-size: 12px; font-weight: 700; }
+.wb-help-row { color: @on_surface_variant; font-size: 11.5px; }
 .wb-cat { color: @on_surface_variant; font-size: 10px; letter-spacing: 0.14em; font-weight: 700; padding: 9px 8px 3px; }
 .wb-badge { border-radius: 999px; padding: 1px 7px; font-size: 9.5px; }
 .wb-badge-used { color: @primary; background-color: alpha(@primary, 0.12); }

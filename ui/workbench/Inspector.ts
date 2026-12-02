@@ -23,6 +23,7 @@ import {
   type SlotLookup,
   type UsageSlot,
 } from "../../lib/workbench/manifests.ts";
+import { STRUCTURE_BOUNDARY } from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 function label(text: string, css: string, wrap = false): Gtk.Label {
@@ -105,7 +106,7 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
   head.append(titles);
   body.append(head);
 
-  body.append(section("Style - the drawing chosen by the surface"));
+  body.append(section("Style - how this icon is drawn"));
   const tabs = new Gtk.Box({ spacing: 5, css_classes: ["wb-axis"] });
   for (const style of group.styles) {
     const tab = button(style, ["wb-axisbtn"], () => props.onStyle(style));
@@ -115,7 +116,7 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
   body.append(tabs);
   body.append(
     label(
-      "Bare vs badge is a style axis: one group, many drawings, no duplicate group.",
+      "Bare and badge are two ways to draw the same icon.",
       "wb-note",
       true,
     ),
@@ -147,14 +148,14 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
     }
   }
   if (tiles.length === 0) {
-    body.append(label("this style has no drawing rows yet - import art to fill them", "wb-note", true));
+    body.append(label("This style has no art yet. Import art to fill it.", "wb-note", true));
   } else {
     body.append(grid);
   }
 
-  body.append(section("Used by - references, not copies"));
+  body.append(section("Used by"));
   if (group.usedBy.length === 0) {
-    body.append(label("no consumer manifest references this group yet", "wb-note", true));
+    body.append(label("No spot uses this icon yet.", "wb-note", true));
   } else {
     for (const slot of group.usedBy) {
       const rowBox = new Gtk.Box({ spacing: 8, css_classes: ["wb-ins-row"] });
@@ -173,15 +174,16 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
   body.append(section("Assign this group"));
   body.append(
     label(
-      "Assignment changes only an existing slot's group. Slots and panels are authored in the app; this bench cannot create them.",
+      "Assignment changes only which icon this spot uses.",
       "wb-note",
       true,
     ),
   );
-  body.append(button("Assign to a consumer slot...", ["wb-fbtn", "wb-ghost"], () => props.onAssign(group.id, props.surface)));
+  body.append(button("Assign to a spot...", ["wb-fbtn", "wb-ghost"], () => props.onAssign(group.id, props.surface)));
+  body.append(label(STRUCTURE_BOUNDARY, "wb-hint", true));
   body.append(
     label(
-      "No skin or surface picker: the palette/skin is the system's, the preview surface is the group's.",
+      "The system palette is used; previews use this spot's surface.",
       "wb-hint",
       true,
     ),
@@ -231,7 +233,7 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
   }
   body.append(
     label(
-      "The slot id and the state/variant are the app's; assignment changes only which group the slot draws.",
+      "The spot and its state belong to the app; you choose which icon it uses.",
       "wb-note",
       true,
     ),
@@ -246,7 +248,7 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
   currentText.append(
     textMeta(
       group === undefined
-        ? "group missing from the corpus"
+        ? "This icon is missing from the library."
         : `${group.styles.length || 1} style${group.styles.length === 1 ? "" : "s"} - ${Object.keys(group.variants).length} drawings`,
     ),
   );
@@ -256,15 +258,15 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
   body.append(section("Assign a different group"));
   const choices = groupsServing(props.corpus, slot.surface);
   const names = choices.map((id) => `${labelForId(id)} (${id})`);
-  const dropdown = Gtk.DropDown.new_from_strings(names.length > 0 ? names : ["no group serves this surface"]);
+  const dropdown = Gtk.DropDown.new_from_strings(names.length > 0 ? names : ["No icon serves this surface"]);
   const currentIndex = choices.indexOf(slot.group);
   dropdown.set_selected(currentIndex >= 0 ? currentIndex : 0);
   body.append(dropdown);
   body.append(
     label(
       groupsServing(props.corpus, slot.surface).length === 0
-        ? "no corpus group serves this surface"
-        : `only groups that serve ${slot.surface} are offered (the engine rejects the rest)`,
+        ? "No icon in the library can be used on this surface."
+        : `Only icons that can be used on ${slot.surface} are offered.`,
       "wb-hint",
       true,
     ),
@@ -287,7 +289,7 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
       label(
         result.path !== undefined
           ? `Prepared (uncommitted) at ${result.path}. The app owns the final commit.`
-          : "Prepared (not committed). No writable app checkout was found - copy the snippet into the app's icon-consumer.yaml.",
+          : "Prepared (not committed). No writable app folder was found; copy this into the app's icon file.",
         "wb-note",
         true,
       ),
@@ -302,7 +304,7 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
       });
       resultHost.append(pre);
       resultHost.append(
-        button("Copy slot manifest", ["wb-fbtn", "wb-ghost"], () => copyText(result.yaml ?? "")),
+        button("Copy spot edit", ["wb-fbtn", "wb-ghost"], () => copyText(result.yaml ?? "")),
       );
     }
   });
@@ -310,13 +312,7 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
   body.append(resultHost);
 
   body.append(button("Open in library", ["wb-fbtn", "wb-ghost"], () => props.onOpenLibrary(slot.group, slot.surface)));
-  body.append(
-    label(
-      "No new slot or panel can be created here: apps are descriptive-only for structure (bar panel phase 2 is deferred).",
-      "wb-hint",
-      true,
-    ),
-  );
+  body.append(label(STRUCTURE_BOUNDARY, "wb-hint", true));
   return scrollable(body);
 }
 
@@ -332,7 +328,7 @@ function copyText(text: string): void {
 
 export function emptyInspector(): Gtk.Widget {
   return new Gtk.Label({
-    label: "Select a group in the library, or a slot in Consumers.",
+    label: "Select an icon in the library, or a spot in Consumers.",
     css_classes: ["wb-manager-empty"],
     wrap: true,
     xalign: 0.5,

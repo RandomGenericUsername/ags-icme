@@ -32,7 +32,6 @@ import {
   buildUsage,
   findUsageSlot,
   groupsServing,
-  HONEST_STRUCTURE_NOTE,
   labelForId,
   lintManifests,
   loadConsumerManifests,
@@ -47,6 +46,19 @@ import {
   type UsageConsumer,
   type UsageSlot,
 } from "../../lib/workbench/manifests.ts";
+import {
+  CONSUMERS_INTRO,
+  EMPTY_LIBRARY,
+  EMPTY_MANIFESTS,
+  FOOTER_META,
+  HELP_ACTIONS,
+  HELP_BUTTON_LABEL,
+  HELP_TITLE,
+  LIBRARY_INTRO,
+  MANIFEST_INTRO,
+  NO_COMPATIBLE_SLOT,
+  SAVE_PROMOTION_NOTE,
+} from "../../lib/workbench/copy.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import { emptyInspector, groupInspector, slotInspector, type AssignResult } from "./Inspector.ts";
 import { Manager } from "./Manager.ts";
@@ -261,9 +273,7 @@ function readManifestFiles(): LoadedManifests {
   }
 
   if (files.length === 0) {
-    notices.push(
-      "no consumer manifests found - provision the icon-consumers projection or install the app tags",
-    );
+    notices.push(EMPTY_MANIFESTS);
   }
   return { files, notices };
 }
@@ -365,7 +375,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   top.append(new Gtk.Label({ label: "Icon Workbench", css_classes: ["wb-brand"] }));
   top.append(
     new Gtk.Label({
-      label: "library-first - system palette (no skin picker)",
+      label: "browse icons and change their colors or art",
       css_classes: ["wb-meta"],
       ellipsize: Pango.EllipsizeMode.END,
     }),
@@ -393,7 +403,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   root.append(tabs);
 
   const toolbar = new Gtk.Box({ spacing: 6, css_classes: ["wb-toolbar"] });
-  const searchEntry = new Gtk.Entry({ placeholder_text: "filter groups / slots", hexpand: true });
+  const searchEntry = new Gtk.Entry({ placeholder_text: "filter icons or spots", hexpand: true });
   searchEntry.connect("changed", () => {
     search = searchEntry.get_text().trim().toLowerCase();
     renderTree();
@@ -405,11 +415,25 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   const collapseButton = new Gtk.Button({ label: "Collapse all", css_classes: ["wb-axisbtn"] });
   collapseButton.connect("clicked", () => setExpanded(false));
   toolbar.append(collapseButton);
+  const helpButton = new Gtk.Button({ label: HELP_BUTTON_LABEL, css_classes: ["wb-axisbtn", "wb-helpbtn"] });
+  toolbar.append(helpButton);
   root.append(toolbar);
+
+  const helpBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, css_classes: ["wb-help"] });
+  helpBox.append(label(HELP_TITLE, "wb-help-title"));
+  for (const action of HELP_ACTIONS) helpBox.append(label(action, "wb-help-row", true));
+  const helpRevealer = new Gtk.Revealer({ transition_type: Gtk.RevealerTransitionType.SLIDE_DOWN, reveal_child: false });
+  helpRevealer.set_child(helpBox);
+  let helpOpen = false;
+  helpButton.connect("clicked", () => {
+    helpOpen = !helpOpen;
+    helpRevealer.set_reveal_child(helpOpen);
+  });
+  root.append(helpRevealer);
 
   const body = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, vexpand: true, css_classes: ["wb-inv-body"] });
   const left = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-inv-left"], width_request: 420 });
-  left.append(new Gtk.Label({ label: "LIBRARY - CATEGORIES, GROUPS, STATES", css_classes: ["wb-inv-title"], xalign: 0 }));
+  left.append(new Gtk.Label({ label: "ICONS - FAMILIES, STYLES, STATES", css_classes: ["wb-inv-title"], xalign: 0 }));
   const treeHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, css_classes: ["wb-inv-tree"] });
   const treeScroll = new Gtk.ScrolledWindow({
     hscrollbar_policy: Gtk.PolicyType.NEVER,
@@ -429,7 +453,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   footer.append(new Gtk.Label({ label: "Icon Workbench", css_classes: ["wb-brand"] }));
   footer.append(
     new Gtk.Label({
-      label: "corpus only - apps own structure",
+      label: FOOTER_META,
       css_classes: ["wb-meta"],
       ellipsize: Pango.EllipsizeMode.END,
       max_width_chars: 30,
@@ -453,7 +477,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     engine.setLayout(descriptor.layout);
     reloadManifests();
     render();
-    showToast("bar layout and manifests re-read");
+    showToast("Layout and app info re-read");
   });
   footer.append(refreshButton);
   footer.append(new Gtk.Box({ hexpand: true }));
@@ -485,7 +509,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   drawer.append(status);
   drawer.append(
     new Gtk.Label({
-      label: "Corpus promotion stays a deliberate git step; this tool never writes a pin or a tag.",
+      label: SAVE_PROMOTION_NOTE,
       css_classes: ["wb-promo"],
       xalign: 0,
       wrap: true,
@@ -672,7 +696,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     const style = selectedGroup === group.id ? selectedStyle : group.styles[0] ?? "default";
     const tiles = engine.tilesForStyle(group.id, style);
     if (tiles.length === 0) {
-      box.append(label("no drawing rows for this style yet", "wb-hint", true));
+      box.append(label("No art for this style yet.", "wb-hint", true));
     }
     for (const tile of tiles) {
       if (!matches(`${group.label} ${group.id} ${tile.state} ${style}`)) continue;
@@ -699,13 +723,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function renderLibrary(host: Gtk.Box): void {
-    host.append(
-      label(
-        "Categories come from categories.yaml; each family appears once. Expand a group for its style tabs (bare/badge) and states.",
-        "wb-inv-notice",
-        true,
-      ),
-    );
+    host.append(label(LIBRARY_INTRO, "wb-inv-notice", true));
     for (const section of library) {
       const groups = section.groups.filter((group) => matches(`${section.name} ${group.label} ${group.id} ${group.states.join(" ")}`));
       if (groups.length === 0 && search !== "") continue;
@@ -715,7 +733,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         addExpander(host, group.id, groupRow(group), stateRows(group), group.id === selectedGroup);
       }
     }
-    if (library.length === 0) host.append(label("no corpus groups loaded", "wb-hint", true));
+    if (library.length === 0) host.append(label(EMPTY_LIBRARY, "wb-hint", true));
   }
 
   function slotRow(consumer: UsageConsumer, panelLabel: string, slot: UsageSlot): Gtk.Widget {
@@ -745,14 +763,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function renderConsumers(host: Gtk.Box): void {
-    host.append(
-      label(
-        "Consumers are discovered from the manifests. A consumer has panels, a panel has slots, and a slot binds a group on a surface. " +
-          HONEST_STRUCTURE_NOTE,
-        "wb-inv-notice",
-        true,
-      ),
-    );
+    host.append(label(CONSUMERS_INTRO, "wb-inv-notice", true));
     for (const consumer of consumers) {
       const consumerMatch = matches(`${consumer.label} ${consumer.id}`);
       const consumerBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2 });
@@ -790,7 +801,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       consumerHeader.append(title);
       addExpander(host, consumer.id, consumerHeader, consumerBox, true);
     }
-    if (consumers.length === 0) host.append(label("no consumer manifests loaded", "wb-hint", true));
+    if (consumers.length === 0) host.append(label(EMPTY_MANIFESTS, "wb-hint", true));
   }
 
   function consumermatch(consumer: UsageConsumer): string {
@@ -798,13 +809,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function renderManifest(host: Gtk.Box): void {
-    host.append(
-      label(
-        "The single authored manifest per consumer. Slots are the icon bindings; panels own their elements. Derived usage and descriptor data are not stored here.",
-        "wb-inv-notice",
-        true,
-      ),
-    );
+    host.append(label(MANIFEST_INTRO, "wb-inv-notice", true));
     for (const consumer of consumers) {
       const row = new Gtk.Box({ spacing: 6, css_classes: ["wb-inv-row"] });
       row.append(label(consumer.label, "wb-inv-name"));
@@ -818,6 +823,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       });
       host.append(row);
     }
+    if (consumers.length === 0) host.append(label(EMPTY_MANIFESTS, "wb-hint", true));
   }
 
   function slotArt(slot: UsageSlot): string {
@@ -907,13 +913,13 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       selectSlot(compatible.consumer, compatible.id);
       return;
     }
-    showToast("no existing slot can take this group - slot creation is app code (deferred)");
+    showToast(NO_COMPATIBLE_SLOT);
   }
 
   function prepareAssignment(group: string): AssignResult {
-    if (selectedSlot === null) return { ok: false, message: "no slot selected" };
+    if (selectedSlot === null) return { ok: false, message: "No spot selected." };
     const lookup = findUsageSlot(consumers, selectedSlot.consumer, selectedSlot.slot);
-    if (lookup === null) return { ok: false, message: "the selected slot is no longer in the manifests" };
+    if (lookup === null) return { ok: false, message: "The selected spot is no longer in the app's manifest." };
     const prepared = prepareSlotEdit(lookup.consumer.manifest, lookup.slot.id, group, engine.groups);
     if (!prepared.ok) return { ok: false, message: prepared.reason };
     const source = manifestLoad.sources[lookup.consumer.id];
@@ -937,7 +943,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   function showInspector(): void {
     if (tab === "manifest") {
       const consumer = consumers.find((entry) => entry.id === selectedConsumer) ?? consumers[0];
-      const text = consumer === undefined ? "no consumer manifest loaded" : manifestYaml(consumer.manifest);
+      const text = consumer === undefined ? EMPTY_MANIFESTS : manifestYaml(consumer.manifest);
       showNode(
         new Gtk.ScrolledWindow({
           hscrollbar_policy: Gtk.PolicyType.AUTOMATIC,

@@ -44,8 +44,8 @@ import {
   lintManifests,
   loadConsumerManifests,
   prepareSlotEdit,
-  HONEST_STRUCTURE_NOTE,
 } from "../lib/workbench/manifests.ts";
+import { STRUCTURE_BOUNDARY } from "../lib/workbench/copy.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import { manifestSetSurfaceStyleArgv } from "../lib/workbench/manifest-verbs.ts";
 import * as descriptorModule from "../lib/workbench/descriptor.ts";
@@ -762,7 +762,7 @@ await fixture("manifest-honest", () => {
   ]);
   assert(brokenProjection.manifests.some((entry) => entry.id === "bar"), "a broken projection hid the tag fallback");
   assert(brokenProjection.notices.some((notice) => notice.startsWith("bar.yaml:")), "the broken projection is not named");
-  assert(HONEST_STRUCTURE_NOTE.includes("cannot create"), "the honest structure note is missing");
+  assert(STRUCTURE_BOUNDARY.includes("Adding new panels or buttons is an app change"), "the assignment boundary is missing");
   return "registry lint is notice-only; no slot/panel creation API; malformed projection falls back to the app tag";
 });
 

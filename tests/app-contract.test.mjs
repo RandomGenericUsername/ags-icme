@@ -327,6 +327,7 @@ test("the request reply keeps its one-idle-turn flush", () => {
 
 test("the workbench is a manifest-driven library-first bench", () => {
   const manifests = stripComments(readText("lib", "workbench", "manifests.ts"));
+  const copy = stripComments(readText("lib", "workbench", "copy.ts"));
   const inspector = stripComments(readText("ui", "workbench", "Inspector.ts"));
   const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
   const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
@@ -343,7 +344,10 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(manifests, /buildLibrary/, "the library view is a pure model");
   assert.match(manifests, /buildUsage/, "the consumer/panel/slot view is a pure model");
   assert.match(manifests, /prepareSlotEdit/, "the prepared manifest edit is a pure model");
-  assert.match(manifests, /HONEST_STRUCTURE_NOTE/, "the no-creation boundary is stated");
+  assert.match(copy, /HELP_ACTIONS/, "the three plain-language actions are declared");
+  assert.match(copy, /STRUCTURE_BOUNDARY/, "the assignment boundary is declared");
+  assert.match(copy, /NO_COMPATIBLE_SLOT/, "the no-compatible-spot toast is declared");
+  assert.match(copy, /EMPTY_MANIFESTS/, "the empty manifest state is declared");
   assert.doesNotMatch(manifests, /readIconConsumerDeclaration|readIconConsumerList|lintIconConsumers/, "the retired declaration contract is gone");
   assert.doesNotMatch(manifests, /panel-settings|panel-wifi-popup|panel-battery-popup|panel-tray/, "no panel id is invented in code");
 
@@ -358,6 +362,8 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(workbench, /groupInspector\(/, "a library group opens the group inspector");
   assert.match(workbench, /Manager\(\{/, "the drawing manager is the existing pane");
   assert.match(workbench, /slotsFromBarLayout\(/, "the descriptor still supplies the live slots");
+  assert.match(workbench, /HELP_BUTTON_LABEL/, "the always-available help affordance is built");
+  assert.match(workbench, /HELP_ACTIONS/, "the help panel lists the three actions");
   assert.doesNotMatch(workbench, /renderDesktop|desktopFromBarLayout|Canvas|ZoomMode|setZoom/, "no canvas render path is left");
 
   // The inspector offers the assignment and no skin/surface picker.
@@ -365,8 +371,8 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(inspector, /groupsServing\(/, "only groups serving the slot surface are offered");
   assert.match(inspector, /Prepare manifest edit/, "the prepared edit is named");
   assert.match(inspector, /Open in library/, "the slot can open its group");
-  assert.match(inspector, /No new slot or panel/, "the no-creation boundary is visible");
-  assert.match(inspector, /No skin or surface picker/, "the skin/surface picker is gone");
+  assert.match(inspector, /STRUCTURE_BOUNDARY/, "the no-creation boundary is visible where assignment happens");
+  assert.match(inspector, /system palette is used/, "the skin/surface picker is gone");
   assert.doesNotMatch(inspector, /skin.*dropdown|surface.*dropdown/i, "no skin/surface selector is built");
   assert.match(manager, /export function Manager\(/, "the manager is a pane, not a popover");
   assert.match(manager, /showDrawing\(/, "the manager opens a library drawing");
@@ -377,7 +383,27 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(css, /\.wb-inv-row\b/, "the library tree has its own row style");
   assert.match(css, /\.wb-inspector\b/, "the inspectors have a visible style");
   assert.match(css, /\.wb-tab\b/, "the library/consumers/manifest tabs are styled");
+  assert.match(css, /\.wb-help\b/, "the help panel has its own style");
   assert.match(app, /css:\s*style,/, "the workbench uses the one app sheet");
+});
+
+test("no user-facing workbench string carries developer jargon", () => {
+  const banned = /phase 2|deferred|descriptive-only|honest structure note|HONEST_STRUCTURE_NOTE/i;
+  for (const [name, source] of [
+    ["lib/workbench/copy.ts", readText("lib", "workbench", "copy.ts")],
+    ["lib/workbench/engine.ts", readText("lib", "workbench", "engine.ts")],
+    ["ui/workbench/Workbench.ts", readText("ui", "workbench", "Workbench.ts")],
+    ["ui/workbench/Inspector.ts", readText("ui", "workbench", "Inspector.ts")],
+    ["ui/workbench/Manager.ts", readText("ui", "workbench", "Manager.ts")],
+  ]) {
+    const clean = stripComments(source);
+    const literals = [...clean.matchAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g)].map(
+      (match) => match[0],
+    );
+    assert.notEqual(literals.length, 0, `${name}: no UI strings found to scan`);
+    assert.doesNotMatch(literals.join("\n"), banned, `${name}: developer jargon in a user-facing string`);
+    assert.doesNotMatch(clean, /HONEST_STRUCTURE_NOTE/, `${name}: the old honest-note name is back`);
+  }
 });
 
 test("the desktop mirror, its panel stack and zoom are deleted", () => {

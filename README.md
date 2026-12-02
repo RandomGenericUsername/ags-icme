@@ -150,9 +150,15 @@ consumers and the prepared manifest edit beside it. The retired
   reports malformed files/registries as notices. The live
   `$XDG_STATE_HOME/ags/bar-layout.json` is still read for the current state and
   selection, never for structure.
-- **No new structure** - slots and panels are authored in the app manifests;
-  this bench cannot create them (bar panel phase 2 is deferred). The honest
-  note is shown in both the Consumers view and the slot inspector.
+- **What can I do?** - an always-available toolbar button opens a short panel:
+  browse the icon library and edit an icon's colors or art (Library); see where
+  an icon is used (Consumers); change which icon an existing spot uses (open a
+  spot in Consumers, then Assign; the app applies it on its next update).
+- **No new structure** - you can change the icon inside spots that already
+  exist. Adding new panels or buttons is an app change, not a bench action; the
+  boundary is shown where assignment happens, not as a banner. When no app
+  manifests are found the bench says "No app manifests found. Run provisioning,
+  then reopen."
 - **Drawing manager** - the v0.15 behavior is kept: `COLOR_*` pins a palette
   role, `OPACITY_*` takes 0..1, every row names its origin
   (group default / variant pin / staged), the preview is the save-truth bytes,
