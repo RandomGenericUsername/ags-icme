@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.18.0 - 2026-12-02
+
+- **Add a spot where the app renders the panel (REQ-020).** A manifest-only
+  panel (derived `<panelId>Open`, no `component` elements) offers **Add a
+  spot**: element kind -> static slot (surface-compatible group, literal
+  `variant`, optional `style`/`size`) -> position. The prepared edit appends
+  the element; it never adds a top-level slot or a panel. A bespoke panel (any
+  `component` element) and an app that draws its own panels show the honest
+  line "This panel is drawn by the app; adding a spot is an app change."
+  instead of a dead flow.
+- **New panel (manifest-only).** **New panel** prepares a standard panel:
+  id/label, a trigger from a free bar slot or a new static bar slot created in
+  the same edit, and standard elements (heading + spot). Its open flag is
+  derived (`<panelId>Open`), so the bar v0.9.0 generic host renders and opens
+  it without app code.
+- **Prepared edit writes the generated artifacts.** The app checkout's
+  `icon-consumer.yaml` is written uncommitted, `icon-consumer.json` is
+  regenerated from that YAML with the same `readConsumerManifest` reader the
+  app uses, and `consumer-registry.json` is merged with the new host open flag
+  when those files exist. No commit, no tag. A YAML 1.1 quoting fix keeps a
+  literal `Off` from becoming `false` in PyYAML.
+- **OPACITY add-placeholder (itr v0.6.0).** The OPACITY refusal is gone. The
+  add-placeholder form offers `COLOR_*` and `OPACITY_*`; an `OPACITY_*` token
+  is written with `itr template set-placeholder --attr
+  fill-opacity|stroke-opacity|opacity --name OPACITY_*` and pinned to a 0..1
+  value. The `COLOR_*` path keeps the inferred `fill`/`stroke` write.
+- **Copy and README.** The help panel lists four actions (browse/edit, see
+  usage, assign an existing spot, add a spot/panel where the app renders them);
+  the boundary is honest about app-drawn panels.
+- **Tests.** `tests/workbench-fixtures.mjs` grows to 21/21: `new-panel`,
+  `add-spot`, `regenerate-json`, `opacity-placeholder`, `bespoke-refusal` plus
+  the existing 16. `make ci` green.
+- **Release:** annotated tag `v0.18.0`; composition pin `icme: v0.18.0`.
+
 ## v0.17.1 - 2026-12-02
 
 - **Plain-language workbench help (BUG-005).** The Consumers banner, slot

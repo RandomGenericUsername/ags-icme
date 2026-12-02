@@ -17,13 +17,27 @@ import type { Workbench } from "../../lib/workbench/engine.ts";
 import type { Corpus } from "../../lib/workbench/corpus.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
 import {
+  addSpotEligibility,
+  APP_DRAWN_CONSUMER,
+  APP_DRAWN_PANEL,
+  consumerSupportsManifestPanels,
   groupsServing,
   labelForId,
+  SPOT_ELEMENT_KINDS,
+  type AddPanelSpec,
+  type AddSpotSpec,
   type LibraryGroup,
   type SlotLookup,
+  type SpotElementKind,
+  type UsageConsumer,
+  type UsagePanel,
   type UsageSlot,
 } from "../../lib/workbench/manifests.ts";
-import { STRUCTURE_BOUNDARY } from "../../lib/workbench/copy.ts";
+import {
+  ADD_PANEL_LABEL,
+  ADD_SPOT_LABEL,
+  STRUCTURE_BOUNDARY,
+} from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 function label(text: string, css: string, wrap = false): Gtk.Label {
@@ -206,6 +220,10 @@ function engineSlotArt(engine: Workbench, slot: UsageSlot): string {
 export interface AssignResult {
   ok: boolean;
   yaml?: string;
+  /** The regenerated `icon-consumer.json`, when the app ships one. */
+  json?: string;
+  /** The merged `consumer-registry.json`, when a new host open flag is added. */
+  registryJson?: string;
   path?: string;
   message?: string;
 }
@@ -216,6 +234,7 @@ export interface SlotInspectorProps {
   lookup: SlotLookup;
   onOpenLibrary(group: string, surface: Surface): void;
   onPrepare(group: string): AssignResult;
+  onAddSpot(panelId: string): void;
 }
 
 export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
@@ -312,6 +331,341 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
   body.append(resultHost);
 
   body.append(button("Open in library", ["wb-fbtn", "wb-ghost"], () => props.onOpenLibrary(slot.group, slot.surface)));
+
+  const manifestPanel = consumer.manifest.panels.find((entry) => entry.id === panel.id);
+  if (manifestPanel !== undefined) {
+    body.append(section("Add a spot"));
+    const eligibility = addSpotEligibility(manifestPanel);
+    if (eligibility.ok) {
+      body.append(
+        label("This panel is drawn from the app's icon file, so a new spot can be added here.", "wb-note", true),
+      );
+      body.append(button(ADD_SPOT_LABEL, ["wb-fbtn", "wb-ghost"], () => props.onAddSpot(panel.id)));
+    } else {
+      body.append(label(eligibility.reason, "wb-hint", true));
+    }
+  }
+  body.append(label(STRUCTURE_BOUNDARY, "wb-hint", true));
+  return scrollable(body);
+}
+
+// ---------------------------------------------------------------------------
+// Add a spot / add a panel (the manifest-only, static slice)
+// ---------------------------------------------------------------------------
+
+const FORM_SURFACES: readonly Surface[] = ["wallpaper", "dark-glass", "solid"];
+
+function clearBox(host: Gtk.Box): void {
+  for (let child = host.get_first_child(); child; ) {
+    const next = child.get_next_sibling();
+    host.remove(child);
+    child = next;
+  }
+}
+
+function replaceDrop(host: Gtk.Box, names: readonly string[]): Gtk.DropDown {
+  clearBox(host);
+  const drop = Gtk.DropDown.new_from_strings(names.length > 0 ? [...names] : ["-"]);
+  host.append(drop);
+  return drop;
+}
+
+function formText(placeholder: string, value = ""): Gtk.Entry {
+  return new Gtk.Entry({ placeholder_text: placeholder, text: value, css_classes: ["wb-input"] });
+}
+
+interface StaticSpotFields {
+  widget: Gtk.Widget;
+  read(): {
+    surface: Surface;
+    group: string;
+    variant: string;
+    style?: string;
+    size?: number;
+    text?: string;
+    value?: string;
+  };
+}
+
+/**
+ * The shared static-slot form: surface -> compatible groups -> variants, plus
+ * optional style/size/text and a registered value for switch/slider rows.
+ */
+function staticSpotFields(
+  corpus: Corpus,
+  values: readonly string[],
+  textPlaceholder: string,
+): StaticSpotFields {
+  const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+  let groups: string[] = [];
+  let variants: string[] = [];
+  let styles: string[] = [];
+  let currentGroup = "";
+  let groupDrop: Gtk.DropDown | null = null;
+  let variantDrop: Gtk.DropDown | null = null;
+  let styleDrop: Gtk.DropDown | null = null;
+  const groupHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
+  const variantHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
+  const styleHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
+  const spawnLabel = label("Group", "wb-hint");
+
+  const rebuildVariants = (): void => {
+    currentGroup = groups[groupDrop?.get_selected() ?? 0] ?? "";
+    const group = corpus[currentGroup];
+    variants = group === undefined ? [] : Object.keys(group.variants);
+    styles = group === undefined ? [] : [...group.styles];
+    variantDrop = replaceDrop(variantHost, variants.length > 0 ? variants : ["No drawing"]);
+    styleDrop = replaceDrop(styleHost, ["(default style)", ...styles]);
+    styleDrop.set_sensitive(styles.length > 0);
+  };
+
+  const rebuildGroups = (): void => {
+    groups = groupsServing(corpus, surfaceDrop.get_selected() >= 0 ? FORM_SURFACES[surfaceDrop.get_selected()] : "wallpaper");
+    groupDrop = replaceDrop(groupHost, groups.length > 0 ? groups : ["No icon serves this surface"]);
+    groupDrop.connect("notify::selected", rebuildVariants);
+    rebuildVariants();
+  };
+
+  box.append(spawnLabel);
+  const surfaceDrop = Gtk.DropDown.new_from_strings([...FORM_SURFACES]);
+  surfaceDrop.set_selected(0);
+  box.append(surfaceDrop);
+  box.append(groupHost);
+  box.append(variantHost);
+  box.append(styleHost);
+  box.append(label("Size (empty = the panel's default)", "wb-hint"));
+  const sizeEntry = formText("20");
+  box.append(sizeEntry);
+  box.append(label("Text", "wb-hint"));
+  const textEntry = formText(textPlaceholder);
+  box.append(textEntry);
+  box.append(label("Live value (slider/switch only)", "wb-hint"));
+  const valueDrop = Gtk.DropDown.new_from_strings(["(no live value)", ...values]);
+  valueDrop.set_selected(0);
+  box.append(valueDrop);
+  surfaceDrop.connect("notify::selected", rebuildGroups);
+  rebuildGroups();
+
+  return {
+    widget: box,
+    read() {
+      const styleIndex = styleDrop?.get_selected() ?? 0;
+      const valueIndex = valueDrop.get_selected();
+      const sizeText = sizeEntry.get_text().trim();
+      const style = styleIndex > 0 ? styles[styleIndex - 1] : undefined;
+      const text = textEntry.get_text().trim();
+      const value = valueIndex > 0 ? values[valueIndex - 1] : undefined;
+      return {
+        surface: FORM_SURFACES[surfaceDrop.get_selected()] ?? "wallpaper",
+        group: groups[groupDrop?.get_selected() ?? 0] ?? "",
+        variant: variants[variantDrop?.get_selected() ?? 0] ?? "",
+        ...(style === undefined ? {} : { style }),
+        ...(sizeText === "" || !Number.isInteger(Number(sizeText)) ? {} : { size: Number(sizeText) }),
+        ...(text === "" ? {} : { text }),
+        ...(value === undefined ? {} : { value }),
+      };
+    },
+  };
+}
+
+function resultPanel(result: AssignResult): Gtk.Widget {
+  const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+  if (!result.ok) {
+    box.append(label(result.message ?? "That edit was refused.", "wb-note", true));
+    return box;
+  }
+  box.append(
+    label(
+      result.path !== undefined
+        ? `Prepared (uncommitted) at ${result.path}. The app owns the final commit and build.`
+        : "Prepared (not committed). No writable app folder was found; copy this into the app's icon file.",
+      "wb-note",
+      true,
+    ),
+  );
+  for (const [title, text] of [
+    ["YAML", result.yaml],
+    ["JSON", result.json],
+    ["Registry", result.registryJson],
+  ] as const) {
+    if (text === undefined) continue;
+    box.append(section(title));
+    box.append(
+      new Gtk.Label({
+        label: text,
+        selectable: true,
+        xalign: 0,
+        wrap: true,
+        css_classes: ["wb-code"],
+      }),
+    );
+    box.append(button(`Copy ${title.toLowerCase()}`, ["wb-fbtn", "wb-ghost"], () => copyText(text)));
+  }
+  return box;
+}
+
+export interface AddSpotFormProps {
+  consumer: UsageConsumer;
+  panel: UsagePanel;
+  corpus: Corpus;
+  values: readonly string[];
+  onPrepare(spec: AddSpotSpec): AssignResult;
+  onCancel(): void;
+}
+
+/** Add a static spot to a manifest-only standard panel. */
+export function addSpotForm(props: AddSpotFormProps): Gtk.Widget {
+  const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 0, css_classes: ["wb-inspector"] });
+  body.append(label(`${props.panel.label} - Add a spot`, "wb-ins-title"));
+  body.append(textMeta(`${props.consumer.label} - ${props.panel.id}`));
+  const manifestPanel = props.consumer.manifest.panels.find((panel) => panel.id === props.panel.id);
+  if (manifestPanel === undefined) {
+    body.append(label(APP_DRAWN_PANEL, "wb-note", true));
+    return scrollable(body);
+  }
+  const eligibility = addSpotEligibility(manifestPanel);
+  if (!eligibility.ok) {
+    body.append(label(eligibility.reason, "wb-note", true));
+    return scrollable(body);
+  }
+
+  const kindDrop = Gtk.DropDown.new_from_strings([...SPOT_ELEMENT_KINDS]);
+  kindDrop.set_selected(0);
+  body.append(section("What to add"));
+  body.append(kindDrop);
+  body.append(label("The spot's icon and where it sits", "wb-hint"));
+  const spot = staticSpotFields(props.corpus, props.values, "Label (optional)");
+  body.append(spot.widget);
+
+  body.append(section("Where in the panel"));
+  const positions = ["at the end", ...manifestPanel.elements.map((element) => `before ${element.id}`)];
+  const positionDrop = Gtk.DropDown.new_from_strings(positions);
+  positionDrop.set_selected(0);
+  body.append(positionDrop);
+
+  const resultHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+  body.append(
+    button("Prepare manifest edit", ["wb-fbtn"], () => {
+      clearBox(resultHost);
+      const kind = SPOT_ELEMENT_KINDS[kindDrop.get_selected()] as SpotElementKind;
+      const fields = spot.read();
+      const selected = positionDrop.get_selected();
+      const spec: AddSpotSpec = {
+        kind,
+        group: fields.group,
+        surface: fields.surface,
+        variant: fields.variant,
+        ...(fields.style === undefined ? {} : { style: fields.style }),
+        ...(fields.size === undefined ? {} : { size: fields.size }),
+        ...(fields.text === undefined ? {} : { text: fields.text }),
+        ...(fields.value === undefined ? {} : { value: fields.value }),
+        ...(selected <= 0 ? {} : { position: selected - 1 }),
+      };
+      resultHost.append(resultPanel(props.onPrepare(spec)));
+    }),
+  );
+  body.append(resultHost);
+  body.append(button("Cancel", ["wb-fbtn", "wb-ghost"], () => props.onCancel()));
+  body.append(label(STRUCTURE_BOUNDARY, "wb-hint", true));
+  return scrollable(body);
+}
+
+export interface AddPanelFormProps {
+  consumer: UsageConsumer;
+  corpus: Corpus;
+  values: readonly string[];
+  onPrepare(spec: AddPanelSpec): AssignResult;
+  onCancel(): void;
+}
+
+/** Create a manifest-only standard panel (a new panel needs no app code). */
+export function addPanelForm(props: AddPanelFormProps): Gtk.Widget {
+  const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 0, css_classes: ["wb-inspector"] });
+  body.append(label(`${props.consumer.label} - New panel`, "wb-ins-title"));
+  if (!consumerSupportsManifestPanels(props.consumer)) {
+    body.append(label(APP_DRAWN_CONSUMER, "wb-note", true));
+    return scrollable(body);
+  }
+  body.append(label("A panel opens from one spot on the bar. Pick an existing bar spot or make a new one.", "wb-note", true));
+  body.append(section("Panel"));
+  body.append(label("Panel id", "wb-hint"));
+  const idEntry = formText("panel-quick");
+  body.append(idEntry);
+  body.append(label("Label", "wb-hint"));
+  const labelEntry = formText("Quick controls");
+  body.append(labelEntry);
+
+  body.append(section("What opens it"));
+  const freeSlots = props.consumer.manifest.slots
+    .filter((slot) => !props.consumer.manifest.panels.some((panel) => panel.trigger.slot === slot.id))
+    .map((slot) => slot.id);
+  const triggerOptions = ["a new bar spot", ...freeSlots.map((slot) => `existing ${slot}`)];
+  const triggerDrop = Gtk.DropDown.new_from_strings(triggerOptions);
+  triggerDrop.set_selected(0);
+  body.append(triggerDrop);
+  const newBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
+  newBox.append(label("New bar spot id", "wb-hint"));
+  const slotIdEntry = formText("bar-quick");
+  newBox.append(slotIdEntry);
+  const triggerSpot = staticSpotFields(props.corpus, props.values, "Label (unused here)");
+  newBox.append(triggerSpot.widget);
+  body.append(newBox);
+  triggerDrop.connect("notify::selected", () => {
+    newBox.set_visible(triggerDrop.get_selected() === 0);
+  });
+
+  body.append(section("What the panel shows"));
+  body.append(label("The panel starts with a heading from its label, then one spot.", "wb-hint"));
+  const kindDrop = Gtk.DropDown.new_from_strings([...SPOT_ELEMENT_KINDS]);
+  kindDrop.set_selected(0);
+  body.append(kindDrop);
+  const bodySpot = staticSpotFields(props.corpus, props.values, "Label (optional)");
+  body.append(bodySpot.widget);
+
+  const resultHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+  body.append(
+    button("Prepare manifest edit", ["wb-fbtn"], () => {
+      clearBox(resultHost);
+      const id = idEntry.get_text().trim();
+      const panelLabel = labelEntry.get_text().trim();
+      const fields = bodySpot.read();
+      const triggerFields = triggerSpot.read();
+      const kind = SPOT_ELEMENT_KINDS[kindDrop.get_selected()] as SpotElementKind;
+      const useExisting = triggerDrop.get_selected() > 0;
+      const trigger: AddPanelSpec["trigger"] = useExisting
+        ? { kind: "existing", slot: freeSlots[triggerDrop.get_selected() - 1] ?? "" }
+        : {
+            kind: "new",
+            slot: slotIdEntry.get_text().trim(),
+            group: triggerFields.group,
+            surface: triggerFields.surface,
+            variant: triggerFields.variant,
+            ...(triggerFields.style === undefined ? {} : { style: triggerFields.style }),
+            ...(triggerFields.size === undefined ? {} : { size: triggerFields.size }),
+          };
+      const spec: AddPanelSpec = {
+        id,
+        label: panelLabel,
+        trigger,
+        elements: [
+          { kind: "section-header", text: panelLabel },
+          {
+            kind,
+            group: fields.group,
+            surface: fields.surface,
+            variant: fields.variant,
+            ...(fields.style === undefined ? {} : { style: fields.style }),
+            ...(fields.size === undefined ? {} : { size: fields.size }),
+            ...(fields.text === undefined ? {} : { text: fields.text }),
+            ...(fields.value === undefined ? {} : { value: fields.value }),
+          },
+        ],
+      };
+      resultHost.append(resultPanel(props.onPrepare(spec)));
+    }),
+  );
+  body.append(resultHost);
+  body.append(button("Cancel", ["wb-fbtn", "wb-ghost"], () => props.onCancel()));
   body.append(label(STRUCTURE_BOUNDARY, "wb-hint", true));
   return scrollable(body);
 }

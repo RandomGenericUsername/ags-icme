@@ -332,6 +332,7 @@ test("the workbench is a manifest-driven library-first bench", () => {
   const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
   const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
   const manager = stripComments(readText("ui", "workbench", "Manager.ts"));
+  const engine = stripComments(readText("lib", "workbench", "engine.ts"));
   const app = stripComments(readText("app.tsx"));
   const css = stripComments(readText("style.css"));
 
@@ -344,7 +345,14 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(manifests, /buildLibrary/, "the library view is a pure model");
   assert.match(manifests, /buildUsage/, "the consumer/panel/slot view is a pure model");
   assert.match(manifests, /prepareSlotEdit/, "the prepared manifest edit is a pure model");
-  assert.match(copy, /HELP_ACTIONS/, "the three plain-language actions are declared");
+  assert.match(manifests, /prepareAddSpot/, "a static spot is a pure prepared edit");
+  assert.match(manifests, /prepareAddPanel/, "a manifest-only panel is a pure prepared edit");
+  assert.match(manifests, /regenerateConsumerJson/, "the app JSON is regenerated with the platform reader");
+  assert.match(manifests, /regenerateConsumerRegistry/, "a host open flag is merged into the app registry");
+  assert.match(manifests, /addSpotEligibility/, "the add-spot honesty rule is pure");
+  assert.match(copy, /HELP_ACTIONS/, "the plain-language actions are declared");
+  assert.match(copy, /ADD_SPOT_LABEL/, "the add-spot action is named in plain language");
+  assert.match(copy, /ADD_PANEL_LABEL/, "the new-panel action is named in plain language");
   assert.match(copy, /STRUCTURE_BOUNDARY/, "the assignment boundary is declared");
   assert.match(copy, /NO_COMPATIBLE_SLOT/, "the no-compatible-spot toast is declared");
   assert.match(copy, /EMPTY_MANIFESTS/, "the empty manifest state is declared");
@@ -359,6 +367,9 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(workbench, /buildLibrary\(/, "the left pane is the library");
   assert.match(workbench, /buildUsage\(/, "the consumers tab is the usage view");
   assert.match(workbench, /slotInspector\(/, "a consumer slot opens the slot inspector");
+  assert.match(workbench, /prepareSpot\(/, "the bench prepares a static spot edit");
+  assert.match(workbench, /preparePanel\(/, "the bench prepares a manifest-only panel edit");
+  assert.match(workbench, /writePrepared\(/, "the prepared YAML/JSON edit is written uncommitted");
   assert.match(workbench, /groupInspector\(/, "a library group opens the group inspector");
   assert.match(workbench, /Manager\(\{/, "the drawing manager is the existing pane");
   assert.match(workbench, /slotsFromBarLayout\(/, "the descriptor still supplies the live slots");
@@ -371,12 +382,22 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(inspector, /groupsServing\(/, "only groups serving the slot surface are offered");
   assert.match(inspector, /Prepare manifest edit/, "the prepared edit is named");
   assert.match(inspector, /Open in library/, "the slot can open its group");
+  assert.match(inspector, /addSpotForm/, "a manifest-only panel can gain a spot");
+  assert.match(inspector, /addPanelForm/, "a consumer can gain a manifest-only panel");
+  assert.match(inspector, /APP_DRAWN_PANEL/, "the bespoke/app-drawn refusal is shown");
   assert.match(inspector, /STRUCTURE_BOUNDARY/, "the no-creation boundary is visible where assignment happens");
   assert.match(inspector, /system palette is used/, "the skin/surface picker is gone");
-  assert.doesNotMatch(inspector, /skin.*dropdown|surface.*dropdown/i, "no skin/surface selector is built");
+  const slotInspectorBody = inspector.slice(
+    inspector.indexOf("export function slotInspector"),
+    inspector.indexOf("const FORM_SURFACES"),
+  );
+  assert.doesNotMatch(slotInspectorBody, /skin.*dropdown|surface.*dropdown/i, "the slot inspector builds no skin/surface selector");
   assert.match(manager, /export function Manager\(/, "the manager is a pane, not a popover");
   assert.match(manager, /showDrawing\(/, "the manager opens a library drawing");
   assert.match(manager, /surface-owned \(read-only\)/, "COLOR_FOREGROUND is surface-owned");
+  assert.match(engine, /withOpacityPlaceholder/, "OPACITY_* insertion uses the shape writer");
+  assert.match(engine, /opacityAttrs/, "the add form offers the opacity attributes");
+  assert.doesNotMatch(engine, /OPACITY_BLOCKED/, "the retired OPACITY refusal is gone");
   assert.doesNotMatch(manager, /wiringWidget|WiringHint|consumerOf/, "the declaration wiring panel is gone");
   assert.doesNotMatch(manager, /Gtk\.Popover|popdown\(|popup\(\)/, "the manager does not pop up");
   assert.match(descriptor, /bar layout descriptor not found - start the bar/, "the honest missing notice is pinned");

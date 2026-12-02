@@ -281,12 +281,17 @@ export function parseYaml(text: string): YamlValue {
 // Writer
 // ---------------------------------------------------------------------------
 
+/**
+ * YAML 1.1 resolves these unquoted words to booleans/null (PyYAML does, even
+ * though our reader is stricter). A literal text value such as `Off` must be
+ * quoted or the app's PyYAML-generated JSON disagrees with ours.
+ */
+const YAML_11_WORDS = /^(?:y|yes|n|no|true|false|on|off|null|~)$/i;
+
 function quote(value: string): string {
   if (value === "") return '""';
   if (/^-?\d+(?:\.\d+)?$/.test(value)) return JSON.stringify(value);
-  if (value === "true" || value === "false" || value === "null" || value === "~") {
-    return JSON.stringify(value);
-  }
+  if (YAML_11_WORDS.test(value)) return JSON.stringify(value);
   if (/^[A-Za-z0-9_./@+-]+$/.test(value)) return value;
   return JSON.stringify(value);
 }

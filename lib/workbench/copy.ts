@@ -10,16 +10,26 @@ export const HELP_BUTTON_LABEL = "What can I do?";
 /** The compact help panel heading. */
 export const HELP_TITLE = "What you can do";
 
-/** The three things the bench can do, in the order the user meets them. */
+/** The four things the bench can do, in the order the user meets them. */
 export const HELP_ACTIONS: readonly string[] = [
   "Browse the icon library and edit an icon's colors or art (Library).",
   "See where an icon is used (Consumers).",
   "Change which icon an existing spot uses: open a spot in Consumers, then Assign. The app applies it on its next update.",
+  "Add a spot or a panel where the app draws them from its icon file: open Consumers, then Add a spot or New panel. The app applies that edit on its next build.",
 ];
 
-/** The one boundary sentence, shown where assignment happens (not a banner). */
+/** The label on the panel action. */
+export const ADD_SPOT_LABEL = "Add a spot...";
+/** The label on the new-panel action. */
+export const ADD_PANEL_LABEL = "New panel...";
+
+/**
+ * The one boundary sentence, shown where assignment and creation happen (not a
+ * banner). It stays honest: only a panel the app renders from its icon file
+ * can gain a spot from the bench.
+ */
 export const STRUCTURE_BOUNDARY =
-  "You can change the icon inside spots that already exist. Adding new panels or buttons is an app change, not a bench action.";
+  "You can change the icon inside spots that already exist. Where the app draws its panels from its icon file, you can also add a spot or a new panel; the app applies that edit on its next build. Other panels are drawn by the app, so changing them is an app change.";
 
 /** The toast when a group has no compatible existing spot on the surface. */
 export const NO_COMPATIBLE_SLOT = "No existing spot uses this icon on that surface.";
@@ -29,7 +39,7 @@ export const EMPTY_MANIFESTS = "No app manifests found. Run provisioning, then r
 
 /** The Consumers tab intro: where spots come from and how to change one. */
 export const CONSUMERS_INTRO =
-  "Open an app, then a panel, to see its spots. Pick a spot to change the icon it uses.";
+  "Open an app, then a panel, to see its spots. Pick a spot to change the icon it uses, or add a spot or panel where the app draws them from its icon file.";
 
 /** The Library tab intro, replacing the categories.yaml implementation detail. */
 export const LIBRARY_INTRO =

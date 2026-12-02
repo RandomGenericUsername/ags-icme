@@ -143,8 +143,8 @@ export function extractShapes(svgBody: string): ShapeInfo[] {
 /**
  * Rewrite one shape's painted attribute to `{{TOKEN}}` (the in-memory twin of
  * `itr template set-placeholder`). Returns null when the shape id is absent.
- * Only the paint attribute is touched; `fill-opacity`/`stroke-opacity` are a
- * different attribute and itr has no verb for them (the OPACITY_* block).
+ * Only the paint attribute is touched; opacity attributes are written by
+ * `withOpacityPlaceholder` (itr v0.6.0 authors those).
  */
 export function withPaintPlaceholder(
   svgBody: string,
@@ -157,6 +157,33 @@ export function withPaintPlaceholder(
   // silently override the group and change every sibling. Refuse instead.
   if (shape.inheritedFromGroup !== undefined) return null;
   const element = setAttr(shape.element, shape.paintAttr, `{{${token}}}`);
+  return svgBody.replace(shape.element, () => element);
+}
+
+/** The opacity attributes itr v0.6.0 can author on a shape. */
+export type OpacityAttr = "fill-opacity" | "stroke-opacity" | "opacity";
+
+export const OPACITY_ATTRS: readonly OpacityAttr[] = [
+  "fill-opacity",
+  "stroke-opacity",
+  "opacity",
+];
+
+/**
+ * Write `{{OPACITY_*}}` to one shape's opacity attribute (the in-memory twin of
+ * `itr template set-placeholder --attr`). A missing attribute is added to the
+ * opening tag; the shape's paint is never touched.
+ */
+export function withOpacityPlaceholder(
+  svgBody: string,
+  shapeId: number,
+  token: string,
+  attr: OpacityAttr,
+): string | null {
+  if (!OPACITY_ATTRS.includes(attr)) return null;
+  const shape = extractShapes(svgBody).find((entry) => entry.id === shapeId);
+  if (!shape) return null;
+  const element = setAttr(shape.element, attr, `{{${token}}}`);
   return svgBody.replace(shape.element, () => element);
 }
 

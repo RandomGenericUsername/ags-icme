@@ -16,7 +16,14 @@
 // row through the pinned itr manifest verbs (D5: Python owns YAML).
 
 import { substitute, tokenFamily } from "../substitute.ts";
-import { extractShapes, isWellFormedSvg, withPaintPlaceholder } from "../svg.ts";
+import {
+  extractShapes,
+  isWellFormedSvg,
+  OPACITY_ATTRS,
+  withOpacityPlaceholder,
+  withPaintPlaceholder,
+  type OpacityAttr,
+} from "../svg.ts";
 import {
   FALLBACK_PALETTE,
   PIN_ROLES,
@@ -135,6 +142,8 @@ export type WriteInstruction =
       templateRel: string;
       shapeIds: number[];
       token: string;
+      /** The opacity attribute (itr v0.6.0); omitted for a COLOR_* paint. */
+      attr?: OpacityAttr;
     }
   | { kind: "delete"; group: string; variant: string };
 
@@ -192,8 +201,12 @@ export interface AddPlaceholderArgs {
   /** null = the whole art (every shape); otherwise one shape id. */
   shapeId: number | null;
   token: string;
-  /** Optional palette role to pin the new token to (`primary`, `error`, …). */
+  /** Optional palette role to pin the new COLOR_* token to. */
   role?: string;
+  /** The opacity attribute for an OPACITY_* token (default `fill-opacity`). */
+  attr?: OpacityAttr;
+  /** The numeric OPACITY_* value to pin (default `1`). */
+  value?: string;
 }
 
 export interface AddPlaceholderResult {
@@ -385,8 +398,12 @@ export interface ManagerModel {
       targets: PlaceholderTarget[];
       tokenHint: string;
       note: string;
-      /** Non-empty when OPACITY_* insertion is blocked by the itr verb set. */
-      opacityBlocked: string;
+      /** The OPACITY_* names the form offers (itr v0.6.0 can author them). */
+      opacityTokens: readonly string[];
+      /** The attributes an OPACITY_* token can be written to. */
+      opacityAttrs: readonly OpacityAttr[];
+      /** The numeric OPACITY_* value filled in by default. */
+      opacityDefault: string;
     };
   };
 }
@@ -434,17 +451,17 @@ const TOKEN_NOTE =
   "A pin maps a placeholder to a palette role (the corpus color_mappings). " +
   "Leave it empty and the computed surface ink wins. OPACITY_* take numbers 0..1.";
 const ADD_PLACEHOLDER_NOTE =
-  "Add inserts the token into the shape's paint attribute (or every shape), " +
-  "then pins it to a role. Save rewrites the template first, then the mapping.";
-/**
- * itr v0.5.0 `template set-placeholder` rewrites one shape's fill/stroke paint
- * attribute. It has no verb for `fill-opacity` / `stroke-opacity`, so an
- * OPACITY_* token cannot be inserted from this repo: report it, do not guess.
- */
-const OPACITY_BLOCKED =
-  "blocked: itr template set-placeholder only rewrites a shape's fill/stroke " +
-  "paint attribute; it has no verb for fill-opacity/stroke-opacity. An " +
-  "OPACITY_* token must be added in the art by the itr/dotfiles-assets repos.";
+  "Add inserts a COLOR_* token into the shape's paint attribute, or an " +
+  "OPACITY_* token into the chosen opacity attribute (fill-opacity, " +
+  "stroke-opacity or opacity). A color token is pinned to a role; an opacity " +
+  "token takes a number from 0 to 1. Save rewrites the template first, then " +
+  "the mapping.";
+const OPACITY_TOKENS: readonly string[] = [
+  "OPACITY_DIM",
+  "OPACITY_SOFT",
+  "OPACITY_STRONG",
+  "OPACITY_FULL",
+];
 const STYLE_NAME = NAME_RE;
 const GROUP_NAME = NAME_RE;
 
@@ -467,7 +484,10 @@ export class Workbench {
   /** Pending token insertions into an existing template (template -> pin). */
   private stagedPlaceholders: Record<
     string,
-    Record<string, { token: string; shapeIds: number[]; templateRel: string; tpl: string }>
+    Record<
+      string,
+      { token: string; shapeIds: number[]; templateRel: string; tpl: string; attr?: OpacityAttr }
+    >
   > = {};
   private stagedOps: StagedOp[] = [];
   /** Final paths chosen by the last write plan (copy-on-write aware). */
@@ -1038,7 +1058,9 @@ export class Workbench {
           targets: this.placeholderTargets(target.group, target.variant),
           tokenHint: "COLOR_HIGHLIGHT",
           note: ADD_PLACEHOLDER_NOTE,
-          opacityBlocked: OPACITY_BLOCKED,
+          opacityTokens: OPACITY_TOKENS,
+          opacityAttrs: OPACITY_ATTRS,
+          opacityDefault: "0.5",
         },
       };
     }
@@ -1330,12 +1352,24 @@ export class Workbench {
     if (!/^[A-Z][A-Z0-9_]*$/.test(token) || !/^(COLOR|OPACITY)_/.test(token)) {
       return { ok: false, reason: "token must be COLOR_* or OPACITY_* (A-Z, 0-9, _)" };
     }
-    if (token.startsWith("OPACITY_")) {
-      return { ok: false, blocked: true, reason: OPACITY_BLOCKED };
+    const opacity = token.startsWith("OPACITY_");
+    const attr = opacity ? (args.attr ?? "fill-opacity") : undefined;
+    if (opacity && (attr === undefined || !OPACITY_ATTRS.includes(attr))) {
+      return { ok: false, reason: "an OPACITY_* token needs fill-opacity, stroke-opacity or opacity" };
+    }
+    if (!opacity && args.attr !== undefined) {
+      return { ok: false, reason: "a COLOR_* token is written to fill/stroke, not an opacity attribute" };
     }
     const role = String(args.role ?? "").trim();
-    if (role !== "" && !/^[a-z][a-z0-9_]*$/.test(role)) {
+    if (!opacity && role !== "" && !/^[a-z][a-z0-9_]*$/.test(role)) {
       return { ok: false, reason: `'${role}' is not a palette role name` };
+    }
+    const opacityValue = opacity ? String(args.value ?? "1").trim() : "";
+    if (opacity) {
+      const number = Number(opacityValue);
+      if (!Number.isFinite(number) || number < 0 || number > 1) {
+        return { ok: false, reason: "an OPACITY_* value must be a number from 0 to 1" };
+      }
     }
     const shapes = extractShapes(row.svg);
     const chosen =
@@ -1349,11 +1383,15 @@ export class Workbench {
     const shapeIds: number[] = [];
     const inherited: string[] = [];
     for (const shape of chosen) {
-      if (shape.inheritedFromGroup !== undefined) {
+      // Paint inherited from an ancestor <g> is refused (it would change every
+      // sibling); an opacity attribute is shape-local and is always writable.
+      if (!opacity && shape.inheritedFromGroup !== undefined) {
         inherited.push(`shape ${shape.id} inherits ${shape.paintAttr} from an ancestor <g>`);
         continue;
       }
-      const next = withPaintPlaceholder(tpl, shape.id, token);
+      const next = opacity
+        ? withOpacityPlaceholder(tpl, shape.id, token, attr as OpacityAttr)
+        : withPaintPlaceholder(tpl, shape.id, token);
       if (next === null) continue;
       tpl = next;
       shapeIds.push(shape.id);
@@ -1376,6 +1414,7 @@ export class Workbench {
       shapeIds,
       templateRel: row.template,
       tpl,
+      ...(attr === undefined ? {} : { attr }),
     };
     this.pushOp({
       kind: "placeholder",
@@ -1383,17 +1422,24 @@ export class Workbench {
       variant: args.variant,
       sentence:
         `${args.group} - inserted {{${token}}} at ` +
-        `${shapeIds.length === 1 ? `shape ${shapeIds[0]}` : `${shapeIds.length} shapes`}`,
+        `${shapeIds.length === 1 ? `shape ${shapeIds[0]}` : `${shapeIds.length} shapes`}` +
+        `${opacity ? ` (${attr})` : ""}`,
       yaml:
         `# ${row.template}\n` +
         shapeIds
           .map(
             (id) =>
-              `# itr template set-placeholder ${row.template} --shape ${id} --name ${token}`,
+              `# itr template set-placeholder ${row.template} --shape ${id} --name ${token}` +
+              `${opacity ? ` --attr ${attr}` : ""}`,
           )
           .join("\n"),
     });
-    if (role !== "") {
+    if (opacity) {
+      this.stagedTokens[args.group] ??= {};
+      this.stagedTokens[args.group][args.variant] ??= {};
+      this.stagedTokens[args.group][args.variant][token] = opacityValue;
+      this.pushTokensOp(args.group, args.variant);
+    } else if (role !== "") {
       this.stagedTokens[args.group] ??= {};
       this.stagedTokens[args.group][args.variant] ??= {};
       this.stagedTokens[args.group][args.variant][token] = role;
@@ -1956,6 +2002,7 @@ export class Workbench {
           templateRel: spec.templateRel,
           shapeIds: [...spec.shapeIds],
           token: spec.token,
+          ...(spec.attr === undefined ? {} : { attr: spec.attr }),
         });
       }
     }
@@ -2079,6 +2126,13 @@ export class Workbench {
           if (!isValidName(write.variant)) issues.push(`unsafe variant name '${write.variant}'`);
           if (!this.validateTemplateRel(write.templateRel, templateRoot, issues)) break;
           if (write.shapeIds.length === 0) issues.push(`placeholder '${write.token}' has no shapes`);
+          const opacity = tokenFamily(write.token) === "opacity";
+          if (opacity && (write.attr === undefined || !OPACITY_ATTRS.includes(write.attr))) {
+            issues.push(`opacity placeholder '${write.token}' needs a fill-opacity/stroke-opacity/opacity attribute`);
+          }
+          if (!opacity && write.attr !== undefined) {
+            issues.push(`placeholder '${write.token}' is not an opacity token but names an opacity attribute`);
+          }
           const users = (ownerIndex.get(write.templateRel) ?? []).filter(
             (user) => user !== `${write.group}/${write.variant}`,
           );

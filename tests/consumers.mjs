@@ -10,18 +10,26 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  addSpotEligibility,
+  APP_DRAWN_PANEL,
   buildLibrary,
   buildUsage,
+  consumerSupportsManifestPanels,
   findUsageSlot,
   groupsServing,
   iconGroupLookup,
+  isManifestOnlyPanel,
   lintManifests,
   loadConsumerManifests,
   manifestId,
   manifestYaml,
+  prepareAddPanel,
+  prepareAddSpot,
   prepareSlotEdit,
   readCategories,
   readManifestText,
+  regenerateConsumerJson,
+  regenerateConsumerRegistry,
   usageByGroup,
 } from "../lib/workbench/manifests.ts";
 import { parseYaml } from "../lib/workbench/yaml.ts";
@@ -250,6 +258,58 @@ check("the usage view has every consumer", MANIFEST_USAGE.map((entry) => entry.i
     const result = prepareSlotEdit(bar, "bar-audio", "microphone", LIBRARY_CORPUS);
     return result.ok && result.prepared.manifest.slots.length === bar.slots.length && result.prepared.manifest.panels.length === bar.panels.length;
   })(), true);
+}
+
+// ---- new static spots and manifest-only panels ---------------------------
+{
+  const bar = byId("bar");
+  const panel = bar.panels.find((entry) => entry.id === "panel-wifi-popup");
+  const refusal = addSpotEligibility(panel);
+  check("a bespoke panel is not addable", [refusal.ok, refusal.bespoke, refusal.reason], [false, true, APP_DRAWN_PANEL]);
+  const appDrawn = addSpotEligibility(bar.panels.find((entry) => entry.id === "panel-settings"));
+  check("an app-drawn panel is not addable", [appDrawn.ok, appDrawn.bespoke, appDrawn.reason], [false, false, APP_DRAWN_PANEL]);
+  ok("capture draws its own panels", !consumerSupportsManifestPanels(usageById("capture")));
+  ok("the bar hosts manifest panels", consumerSupportsManifestPanels(usageById("bar")));
+  const withPanel = prepareAddPanel(
+    bar,
+    {
+      id: "panel-quick",
+      label: "Quick controls",
+      trigger: { kind: "new", slot: "bar-quick", group: "settings", surface: "wallpaper", variant: "default" },
+      elements: [{ kind: "section-header", text: "Quick controls" }],
+    },
+    LIBRARY_CORPUS,
+    MANIFEST_LOAD.registries.bar,
+  );
+  ok("a manifest-only panel prepares", withPanel.ok);
+  if (withPanel.ok) {
+    const created = withPanel.prepared.manifest.panels.find((entry) => entry.id === "panel-quick");
+    ok("the new panel is host-managed", isManifestOnlyPanel(created));
+    check("the new trigger slot was created", withPanel.prepared.manifest.slots.find((entry) => entry.id === "bar-quick").group, "settings");
+    check("the registry gains the derived open flag", JSON.parse(withPanel.prepared.registryJson).states.includes("panel-quickOpen"), true);
+    check("the prepared JSON is the reader's regeneration", withPanel.prepared.json, regenerateConsumerJson(withPanel.prepared.yaml));
+    const withSpot = prepareAddSpot(
+      withPanel.prepared.manifest,
+      "panel-quick",
+      { kind: "row", group: "wifi", surface: "dark-glass", variant: "high-badge", text: "Wi-Fi" },
+      LIBRARY_CORPUS,
+    );
+    ok("a static spot prepares on the new panel", withSpot.ok);
+    if (withSpot.ok) {
+      check("the spot adds no slot", withSpot.prepared.manifest.slots.length, withPanel.prepared.manifest.slots.length);
+      check("the spot adds no panel", withSpot.prepared.manifest.panels.length, withPanel.prepared.manifest.panels.length);
+    }
+  }
+  check(
+    "the registry merge is sorted and deterministic",
+    regenerateConsumerRegistry(bar, MANIFEST_LOAD.registries.bar),
+    `${JSON.stringify({
+      states: [...new Set(MANIFEST_LOAD.registries.bar.states)].sort(),
+      values: [...MANIFEST_LOAD.registries.bar.values],
+      conditions: [...MANIFEST_LOAD.registries.bar.conditions],
+      actions: [...MANIFEST_LOAD.registries.bar.actions],
+    }, null, 2)}\n`,
+  );
 }
 
 // ---- manifest text --------------------------------------------------------

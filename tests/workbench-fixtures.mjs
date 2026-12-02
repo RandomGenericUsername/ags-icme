@@ -38,16 +38,27 @@ import {
   triggerNodeBySlot,
 } from "../lib/workbench/descriptor.ts";
 import {
+  addSpotEligibility,
+  APP_DRAWN_PANEL,
   buildUsage,
+  consumerSupportsManifestPanels,
   findUsageSlot,
   groupsServing,
+  isManifestOnlyPanel,
   lintManifests,
   loadConsumerManifests,
+  manifestYaml,
+  prepareAddPanel,
+  prepareAddSpot,
   prepareSlotEdit,
+  regenerateConsumerJson,
 } from "../lib/workbench/manifests.ts";
 import { STRUCTURE_BOUNDARY } from "../lib/workbench/copy.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
-import { manifestSetSurfaceStyleArgv } from "../lib/workbench/manifest-verbs.ts";
+import {
+  manifestSetSurfaceStyleArgv,
+  templateSetPlaceholderArgv,
+} from "../lib/workbench/manifest-verbs.ts";
 import * as descriptorModule from "../lib/workbench/descriptor.ts";
 import {
   BAR_LAYOUT,
@@ -624,15 +635,21 @@ await fixture("placeholder", async () => {
     workbench.tokenFields("volume", "lowest", "wallpaper").some((field) => field.token === "COLOR_HIGHLIGHT"),
     "the saved placeholder is missing from the editor",
   );
-  const blocked = bench().addPlaceholder({
+  const opacityBench = bench();
+  const opacity = opacityBench.addPlaceholder({
     group: "volume",
     variant: "lowest",
     shapeId: 1,
     token: "OPACITY_EXTRA",
-    role: "primary",
+    attr: "fill-opacity",
+    value: "0.4",
   });
-  assert(blocked.ok === false && blocked.blocked === true, "OPACITY insertion must be a blocking finding");
-  return "COLOR_* inserted at shape 1 then pinned to primary: render truth, template -> pin plan, save joins it; OPACITY_* names the itr gap";
+  assert(opacity.ok, `OPACITY insertion refused: ${opacity.reason}`);
+  assert(
+    opacityBench.writeInstructions().map((write) => write.kind).join(",") === "placeholder,pin",
+    "an OPACITY insertion must rewrite the template then pin its numeric value",
+  );
+  return "COLOR_* inserted at shape 1 then pinned to primary: render truth, template -> pin plan, save joins it; OPACITY_* now inserts too (itr v0.6.0)";
 });
 
 
@@ -762,8 +779,12 @@ await fixture("manifest-honest", () => {
   ]);
   assert(brokenProjection.manifests.some((entry) => entry.id === "bar"), "a broken projection hid the tag fallback");
   assert(brokenProjection.notices.some((notice) => notice.startsWith("bar.yaml:")), "the broken projection is not named");
-  assert(STRUCTURE_BOUNDARY.includes("Adding new panels or buttons is an app change"), "the assignment boundary is missing");
-  return "registry lint is notice-only; no slot/panel creation API; malformed projection falls back to the app tag";
+  assert(
+    STRUCTURE_BOUNDARY.includes("you can also add a spot or a new panel") &&
+      STRUCTURE_BOUNDARY.includes("Other panels are drawn by the app"),
+    "the assignment/creation boundary is missing",
+  );
+  return "registry lint is notice-only; no engine slot/panel creation API; malformed projection falls back to the app tag";
 });
 
 // ---- fixture 16: projection-fallback (precedence + derived fields) -------
@@ -784,6 +805,256 @@ await fixture("projection-fallback", () => {
   const groups = new Set(usage.flatMap((consumer) => consumer.panels.flatMap((panel) => panel.slots.map((slot) => slot.group))));
   assert(groups.size === 19, `projection usage groups: ${groups.size}`);
   return "projection preferred (derived fields ignored); tag fallback per app; 17 slots / 19 referenced groups";
+});
+
+// ---- fixture 17: new-panel (manifest-only panel + new trigger slot) -----
+await fixture("new-panel", () => {
+  const bar = MANIFEST_LOAD.manifests.find((entry) => entry.id === "bar");
+  assert(bar !== undefined, "the bar manifest is missing");
+  const prepared = prepareAddPanel(
+    bar,
+    {
+      id: "panel-quick",
+      label: "Quick controls",
+      trigger: {
+        kind: "new",
+        slot: "bar-quick",
+        group: "settings",
+        surface: "wallpaper",
+        variant: "default",
+        size: 28,
+      },
+      elements: [
+        { kind: "section-header", text: "Quick controls" },
+        { kind: "icon", group: "volume", surface: "dark-glass", variant: "muted" },
+      ],
+    },
+    LIBRARY_CORPUS,
+    MANIFEST_LOAD.registries.bar,
+  );
+  assert(prepared.ok, `new panel refused: ${prepared.ok ? "" : prepared.reason}`);
+  const manifest = prepared.prepared.manifest;
+  assert(manifest.slots.length === 18, `new trigger slot missing: ${manifest.slots.length}`);
+  assert(manifest.panels.length === 11, `new panel missing: ${manifest.panels.length}`);
+  const slot = manifest.slots.find((entry) => entry.id === "bar-quick");
+  assert(slot?.group === "settings" && slot.surface === "wallpaper", "the trigger slot fields moved");
+  const panel = manifest.panels.find((entry) => entry.id === "panel-quick");
+  assert(panel !== undefined, "the new panel is missing");
+  assert(panel.trigger.open === "panel-quickOpen", `derived open flag: ${panel.trigger.open}`);
+  assert(isManifestOnlyPanel(panel), "the new panel is not manifest-only");
+  assert(panel.elements.map((entry) => entry.kind).join(",") === "section-header,icon", "panel elements moved");
+  assert(prepared.prepared.yaml.includes("panel-quickOpen"), "the prepared YAML has no derived open flag");
+  const json = JSON.parse(prepared.prepared.json);
+  assert(json.slots.length === 18 && json.panels.length === 11, "the regenerated JSON is stale");
+  assert(json.panels.some((entry) => entry.id === "panel-quick"), "the JSON lost the new panel");
+  const registry = JSON.parse(prepared.prepared.registryJson);
+  assert(registry.states.includes("panel-quickOpen"), "the registry lost the host-managed open flag");
+  assert(
+    registry.states.join(",") === [...registry.states].sort().join(","),
+    "the merged registry is not sorted",
+  );
+  const existing = prepareAddPanel(
+    bar,
+    {
+      id: "panel-extra",
+      label: "Extra",
+      trigger: { kind: "existing", slot: "bar-btop" },
+      elements: [{ kind: "icon", group: "volume", surface: "dark-glass", variant: "muted" }],
+    },
+    LIBRARY_CORPUS,
+  );
+  assert(existing.ok, `existing-trigger panel refused: ${existing.ok ? "" : existing.reason}`);
+  assert(existing.prepared.manifest.slots.length === 17, "an existing trigger must not add a bar slot");
+  assert(
+    existing.prepared.manifest.panels.find((entry) => entry.id === "panel-extra")?.trigger.open ===
+      "panel-extraOpen",
+    "an existing-trigger panel is not host-managed",
+  );
+  const used = prepareAddPanel(
+    bar,
+    {
+      id: "panel-clash",
+      label: "Clash",
+      trigger: { kind: "existing", slot: "bar-settings" },
+      elements: [{ kind: "icon", group: "volume", surface: "dark-glass", variant: "muted" }],
+    },
+    LIBRARY_CORPUS,
+  );
+  assert(!used.ok && used.reason.includes("already opens another panel"), "a used trigger slot was accepted");
+  const duplicate = prepareAddPanel(
+    bar,
+    {
+      id: "panel-settings",
+      label: "Duplicate",
+      trigger: { kind: "existing", slot: "bar-btop" },
+      elements: [{ kind: "icon", group: "volume", surface: "dark-glass", variant: "muted" }],
+    },
+    LIBRARY_CORPUS,
+  );
+  assert(!duplicate.ok && duplicate.reason.includes("already exists"), "a duplicate panel id was accepted");
+  return "new manifest-only panel + new bar trigger slot: derived panel-quickOpen, YAML + JSON + merged registry; an existing free slot adds no slot and a used slot is refused";
+});
+
+// ---- fixture 18: add-spot (static slot on a manifest-only panel) --------
+await fixture("add-spot", () => {
+  const bar = MANIFEST_LOAD.manifests.find((entry) => entry.id === "bar");
+  const withPanel = prepareAddPanel(
+    bar,
+    {
+      id: "panel-quick",
+      label: "Quick controls",
+      trigger: {
+        kind: "new",
+        slot: "bar-quick",
+        group: "settings",
+        surface: "wallpaper",
+        variant: "default",
+      },
+      elements: [
+        { kind: "section-header", text: "Quick controls" },
+        { kind: "icon", group: "volume", surface: "dark-glass", variant: "muted" },
+      ],
+    },
+    LIBRARY_CORPUS,
+  );
+  assert(withPanel.ok, `panel fixture refused: ${withPanel.ok ? "" : withPanel.reason}`);
+  const prepared = prepareAddSpot(
+    withPanel.prepared.manifest,
+    "panel-quick",
+    {
+      kind: "row",
+      group: "wifi",
+      surface: "dark-glass",
+      variant: "high-badge",
+      text: "Wi-Fi",
+      position: 1,
+    },
+    LIBRARY_CORPUS,
+  );
+  assert(prepared.ok, `new spot refused: ${prepared.ok ? "" : prepared.reason}`);
+  const panel = prepared.prepared.manifest.panels.find((entry) => entry.id === "panel-quick");
+  assert(panel.elements.map((entry) => entry.id).join(",") === "panel-quick-header,panel-quick-row,panel-quick-icon", "the spot was not inserted at the position");
+  const row = panel.elements[1];
+  assert(row.kind === "row" && row.group === "wifi" && row.variant === "high-badge" && row.surface === "dark-glass", "the static slot fields moved");
+  assert(prepared.prepared.manifest.slots.length === withPanel.prepared.manifest.slots.length, "a spot added a top-level slot");
+  assert(prepared.prepared.manifest.panels.length === withPanel.prepared.manifest.panels.length, "a spot added a panel");
+  assert(prepared.prepared.yaml.includes("panel-quick-row"), "the prepared YAML has no new spot");
+  assert(JSON.parse(prepared.prepared.json).panels.some((entry) => entry.id === "panel-quick"), "the regenerated JSON lost the panel");
+  assert(
+    regenerateConsumerJson(prepared.prepared.yaml) === prepared.prepared.json,
+    "the prepared JSON is not the platform reader's regeneration",
+  );
+  const appended = prepareAddSpot(
+    prepared.prepared.manifest,
+    "panel-quick",
+    { kind: "button", group: "settings", surface: "dark-glass", variant: "default", text: "Done" },
+    LIBRARY_CORPUS,
+  );
+  assert(appended.ok, `append refused: ${appended.ok ? "" : appended.reason}`);
+  const appendedPanel = appended.prepared.manifest.panels.find((entry) => entry.id === "panel-quick");
+  assert(appendedPanel.elements.at(-1).id === "panel-quick-button", "a spot did not append at the end");
+  const incompatible = prepareAddSpot(
+    withPanel.prepared.manifest,
+    "panel-quick",
+    { kind: "icon", group: "ui", surface: "dark-glass", variant: "search" },
+    LIBRARY_CORPUS,
+  );
+  assert(!incompatible.ok && incompatible.reason.includes("serves"), "an incompatible surface was accepted");
+  return "static row spot inserted before the panel's icon; no slot/panel added; YAML + regenerated JSON; another spot appends; an unserved group is refused";
+});
+
+// ---- fixture 19: regenerate-json (YAML 1.1 safety + platform reader) ----
+await fixture("regenerate-json", () => {
+  const bar = MANIFEST_LOAD.manifests.find((entry) => entry.id === "bar");
+  const yaml = manifestYaml(bar);
+  assert(yaml.includes('text: "Off"'), "the YAML 1.1 word Off must be quoted for PyYAML");
+  const json = regenerateConsumerJson(yaml);
+  assert(regenerateConsumerJson(yaml) === json, "JSON regeneration is not deterministic");
+  assert(json.endsWith("\n"), "the generated JSON has no trailing newline");
+  const reloaded = loadConsumerManifests([{ file: "bar.yaml", text: json, id: "bar" }]);
+  assert(reloaded.manifests.length === 1, "the platform reader rejected the generated JSON");
+  const interval = reloaded.manifests[0].panels
+    .find((entry) => entry.id === "panel-wifi-speedtest")
+    .elements.find((entry) => entry.id === "panel-wifi-speedtest-interval");
+  assert(interval.options.at(-1).text === "Off", `Off became ${interval.options.at(-1).text}`);
+  const again = regenerateConsumerJson(manifestYaml(reloaded.manifests[0]));
+  assert(again === json, "a YAML -> JSON -> YAML round-trip is not byte-stable");
+  return "manifest YAML -> icon-consumer.json is deterministic, reader-valid and preserves the literal Off (the PyYAML 1.1 trap)";
+});
+
+// ---- fixture 20: opacity-placeholder (itr v0.6.0 argv + fake writer) ----
+await fixture("opacity-placeholder", async () => {
+  const workbench = bench(FALLBACK_PALETTE);
+  const added = workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: "OPACITY_DIM",
+    attr: "stroke-opacity",
+    value: "0.35",
+  });
+  assert(added.ok, `opacity add refused: ${added.reason}`);
+  assert((added.shapeIds ?? []).join(",") === "1", "the opacity add touched the wrong shape");
+  const plan = workbench.writeInstructions();
+  assert(
+    plan.map((write) => write.kind).join(",") === "placeholder,pin",
+    `opacity plan order: ${plan.map((write) => write.kind).join(",")}`,
+  );
+  assert(
+    plan[0].kind === "placeholder" && plan[0].attr === "stroke-opacity" && plan[0].token === "OPACITY_DIM",
+    `opacity write wrong: ${JSON.stringify(plan[0])}`,
+  );
+  const argv = templateSetPlaceholderArgv({
+    path: "/tmp/volume.svg",
+    shapeId: 1,
+    name: "OPACITY_DIM",
+    attr: "stroke-opacity",
+  });
+  assert(
+    argv.join(" ") ===
+      "template set-placeholder /tmp/volume.svg --shape 1 --name OPACITY_DIM --attr stroke-opacity",
+    `opacity argv wrong: ${argv.join(" ")}`,
+  );
+  const rendered = workbench.render("volume", "lowest", "wallpaper");
+  assert(rendered.includes('stroke-opacity="0.35"'), "the opacity pin did not reach the rendered bytes");
+  let written = null;
+  const saved = await workbench.save({
+    async apply(next) {
+      written = next;
+    },
+  });
+  assert(saved.ok, `opacity save failed: ${saved.error}`);
+  assert(
+    written !== null &&
+      written.writes[0].kind === "placeholder" &&
+      written.writes[0].attr === "stroke-opacity",
+    "the fake writer did not receive the opacity attribute",
+  );
+  return "OPACITY_DIM -> stroke-opacity via the itr v0.6.0 argv; preview, plan and fake-writer payload agree";
+});
+
+// ---- fixture 21: bespoke-refusal (no dead add flow) ---------------------
+await fixture("bespoke-refusal", () => {
+  const bar = MANIFEST_LOAD.manifests.find((entry) => entry.id === "bar");
+  const bespoke = bar.panels.find((entry) => entry.id === "panel-wifi-popup");
+  const be = addSpotEligibility(bespoke);
+  assert(be.ok === false && be.bespoke === true, "a bespoke panel is offered as addable");
+  assert(be.reason === APP_DRAWN_PANEL, `bespoke reason: ${be.reason}`);
+  const refused = prepareAddSpot(
+    bar,
+    "panel-wifi-popup",
+    { kind: "icon", group: "volume", surface: "dark-glass", variant: "muted" },
+    LIBRARY_CORPUS,
+  );
+  assert(!refused.ok && refused.reason === APP_DRAWN_PANEL, "prepareAddSpot accepted a bespoke panel");
+  const appDrawn = bar.panels.find((entry) => entry.id === "panel-settings");
+  const ae = addSpotEligibility(appDrawn);
+  assert(ae.ok === false && ae.bespoke === false, "an app-drawn panel is offered as addable");
+  assert(ae.reason === APP_DRAWN_PANEL, `app-drawn reason: ${ae.reason}`);
+  const capture = MANIFEST_USAGE.find((entry) => entry.id === "capture");
+  assert(!consumerSupportsManifestPanels(capture), "capture is offered a new manifest panel");
+  assert(consumerSupportsManifestPanels(MANIFEST_USAGE.find((entry) => entry.id === "bar")), "the bar lost its manifest host");
+  return "bespoke and app-drawn panels say the app draws them; capture has no panel host; no add flow silently does nothing";
 });
 
 const passed = results.filter((entry) => entry.ok).length;

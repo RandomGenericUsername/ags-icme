@@ -12,11 +12,14 @@ import {
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
+  templateSetPlaceholderArgv,
   type ManifestDeleteArgs,
   type ManifestGroupArgs,
   type ManifestStyleArgs,
   type ManifestSurfaceStyleArgs,
   type ManifestVariantArgs,
+  type TemplatePlaceholderAttr,
+  type TemplateSetPlaceholderArgs,
 } from "./workbench/manifest-verbs.ts";
 
 
@@ -180,16 +183,17 @@ export function templateSetPlaceholder(
   path: string,
   shapeId: number,
   name: string,
+  attr?: TemplatePlaceholderAttr,
+  value?: string,
 ): Promise<TemplateAnalyzeResult> {
-  return runJson<TemplateAnalyzeResult>([
-    "template",
-    "set-placeholder",
+  const args: TemplateSetPlaceholderArgs = {
     path,
-    "--shape",
-    String(shapeId),
-    "--name",
+    shapeId,
     name,
-  ]);
+    ...(attr === undefined ? {} : { attr }),
+    ...(value === undefined ? {} : { value }),
+  };
+  return runJson<TemplateAnalyzeResult>(templateSetPlaceholderArgv(args));
 }
 
 export interface RegisterArgs {

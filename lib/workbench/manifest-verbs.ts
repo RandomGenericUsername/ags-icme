@@ -109,3 +109,42 @@ export function manifestSetSurfaceStyleArgv(args: ManifestSurfaceStyleArgs): str
   else if (args.style !== undefined) argv.push("--style", args.style);
   return argv;
 }
+
+/** The shape attributes `itr template set-placeholder` can author (v0.6.0). */
+export type TemplatePlaceholderAttr =
+  | "fill"
+  | "stroke"
+  | "fill-opacity"
+  | "stroke-opacity"
+  | "opacity";
+
+export interface TemplateSetPlaceholderArgs {
+  path: string;
+  shapeId: number;
+  /** `COLOR_*` / `OPACITY_*` (or any other name the art uses). */
+  name: string;
+  /** Explicit attribute; omitted keeps itr's inferred paint attribute. */
+  attr?: TemplatePlaceholderAttr;
+  /** A numeric opacity literal instead of a name (itr v0.6.0). */
+  value?: string;
+}
+
+/**
+ * `itr template set-placeholder` (itr v0.6.0). An OPACITY_* name is written
+ * with `--attr fill-opacity|stroke-opacity|opacity`; the COLOR_* path stays
+ * the inferred `fill`/`stroke` write with no `--attr`.
+ */
+export function templateSetPlaceholderArgv(args: TemplateSetPlaceholderArgs): string[] {
+  const argv = [
+    "template",
+    "set-placeholder",
+    args.path,
+    "--shape",
+    String(args.shapeId),
+    "--name",
+    args.name,
+  ];
+  if (args.attr !== undefined) argv.push("--attr", args.attr);
+  if (args.value !== undefined) argv.push("--value", args.value);
+  return argv;
+}

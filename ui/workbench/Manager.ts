@@ -607,16 +607,26 @@ export function Manager(props: ManagerProps): ManagerView {
     const shapeDrop = Gtk.DropDown.new_from_strings(shapeOptions);
     shapeDrop.set_selected(0);
     body.append(shapeDrop);
-    // COLOR_* only: OPACITY_* insertion is an itr verb gap, and the
-    // foreground/join role is surface-owned (doc 118 §3) - never offer it.
-    const addTokens = ["COLOR_ACCENT", "COLOR_CAUTION", "COLOR_BADGE_BG", "COLOR_ON_BADGE", "COLOR_HIGHLIGHT", "COLOR_CROSS"];
+    // COLOR_* pins a role; OPACITY_* writes fill-opacity/stroke-opacity/
+    // opacity with a number (itr v0.6.0). The foreground/join role stays
+    // surface-owned (doc 118 §3) - never offer it.
+    const colorTokens = ["COLOR_ACCENT", "COLOR_CAUTION", "COLOR_BADGE_BG", "COLOR_ON_BADGE", "COLOR_HIGHLIGHT", "COLOR_CROSS"];
+    const addTokens = [...colorTokens, ...add.opacityTokens];
     const tokenDrop = Gtk.DropDown.new_from_strings(addTokens);
     body.append(tokenDrop);
+    body.append(label("Color role (COLOR tokens)", "wb-hint"));
     const roleOptions = PIN_ROLES.filter((role) => role !== "" && role !== "on_backdrop");
     const roleDrop = Gtk.DropDown.new_from_strings(roleOptions);
     const defaultRole = roleOptions.indexOf("on_surface");
     roleDrop.set_selected(defaultRole >= 0 ? defaultRole : 0);
     body.append(roleDrop);
+    body.append(label("Opacity attribute (OPACITY tokens)", "wb-hint"));
+    const attrDrop = Gtk.DropDown.new_from_strings([...add.opacityAttrs]);
+    attrDrop.set_selected(0);
+    body.append(attrDrop);
+    body.append(label("Opacity value 0..1", "wb-hint"));
+    const valueEntry = new Gtk.Entry({ text: add.opacityDefault, css_classes: ["wb-input"] });
+    body.append(valueEntry);
     const addError = label("", "wb-note", true);
     body.append(addError);
     body.append(
@@ -624,13 +634,17 @@ export function Manager(props: ManagerProps): ManagerView {
         const selected = shapeDrop.get_selected();
         const target = selected > 0 ? add.targets[selected - 1] : undefined;
         const token = addTokens[tokenDrop.get_selected()] ?? "";
-        const role = roleOptions[roleDrop.get_selected()] ?? "";
+        const opacity = token.startsWith("OPACITY_");
+        const role = opacity ? "" : (roleOptions[roleDrop.get_selected()] ?? "");
+        const attr = add.opacityAttrs[attrDrop.get_selected()] ?? add.opacityAttrs[0];
         const result = props.engine.addPlaceholder({
           group: tokens.group,
           variant: tokens.variant,
           shapeId: selected > 0 ? (target?.id ?? null) : null,
           token,
-          role,
+          ...(opacity
+            ? { attr, value: valueEntry.get_text() }
+            : { role }),
         });
         if (!result.ok) {
           addError.set_label(result.reason ?? "add refused");
@@ -642,7 +656,6 @@ export function Manager(props: ManagerProps): ManagerView {
       }),
     );
     body.append(note(add.note));
-    body.append(note(add.opacityBlocked));
     // live preview: every field change re-renders the save-truth bytes
     refresh();
   }

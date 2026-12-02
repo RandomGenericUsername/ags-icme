@@ -128,7 +128,7 @@ function stepLabel(write: WriteInstruction): string {
     case "pin":
       return `${write.group}/${write.variant}/${write.token}`;
     case "placeholder":
-      return `${write.group}/${write.variant}/${write.token}`;
+      return `${write.group}/${write.variant}/${write.token}${write.attr === undefined ? "" : `@${write.attr}`}`;
     case "delete":
       return `${write.group}/${write.variant}`;
     default: {
@@ -213,7 +213,7 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
             }
             backupFile(path);
             for (const shapeId of write.shapeIds) {
-              await templateSetPlaceholder(path, shapeId, write.token);
+              await templateSetPlaceholder(path, shapeId, write.token, write.attr);
             }
             const [ok, bytes] = GLib.file_get_contents(path);
             const edited = ok ? new TextDecoder().decode(bytes) : "";

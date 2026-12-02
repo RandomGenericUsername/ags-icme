@@ -586,8 +586,153 @@ export function findUsageSlot(
 export interface PreparedManifest {
   manifest: ConsumerManifest;
   yaml: string;
-  /** The top-level slot id whose `group` changed. */
+  /**
+   * `icon-consumer.json` regenerated from the YAML with the platform reader
+   * (the app's `consumer-check` compares this file).
+   */
+  json?: string;
+  /**
+   * `consumer-registry.json` with any host-managed open flag merged into
+   * `states`, when the app ships one. Code maps stay the app's.
+   */
+  registryJson?: string;
+  /** The top-level slot id (assignment) or the edited element/panel id. */
   slotId: string;
+  /** What the edit does, for the drawer/inspector sentence. */
+  change?: "slot" | "spot" | "panel";
+  /** The panel the edit belongs to, when one does. */
+  panelId?: string;
+}
+
+/** The standard element kinds a panel may gain from the bench. */
+export const SPOT_ELEMENT_KINDS = [
+  "icon",
+  "row",
+  "slider",
+  "switch",
+  "icon-toggle",
+  "button",
+  "empty",
+  "footer-row",
+] as const;
+
+export type SpotElementKind = (typeof SPOT_ELEMENT_KINDS)[number];
+
+/** The kinds that require a live `value` function name. */
+const VALUE_ELEMENT_KINDS = new Set<SpotElementKind>(["slider", "switch", "icon-toggle"]);
+
+/** The kinds whose glyph is mandatory. */
+const GLYPH_ELEMENT_KINDS = new Set<SpotElementKind>([
+  "icon",
+  "row",
+  "slider",
+  "icon-toggle",
+  "footer-row",
+]);
+
+export type SpotSurface = Surface;
+
+/** A static icon binding a panel element can carry (one `variant`, no `state`). */
+export interface StaticSpotSpec {
+  group: string;
+  surface: SpotSurface;
+  /** A literal corpus variant name. */
+  variant: string;
+  style?: string;
+  size?: number;
+  text?: string;
+  /** A registered value function name (required by slider/switch/icon-toggle). */
+  value?: string;
+  condition?: string;
+  action?: string;
+}
+
+export interface AddSpotSpec extends StaticSpotSpec {
+  kind: SpotElementKind;
+  /** Explicit element id; generated from the panel id otherwise. */
+  id?: string;
+  /** Insert before this top-level element index (0-based); end by default. */
+  position?: number;
+}
+
+/** One standard element in a newly prepared panel. */
+export type NewPanelElementSpec =
+  | { kind: "section-header"; id?: string; text: string; condition?: string }
+  | { kind: "hero"; id?: string; text?: string; value: string; condition?: string }
+  | (AddSpotSpec & { kind: SpotElementKind });
+
+export type NewPanelTriggerSpec =
+  | { kind: "existing"; slot: string }
+  | {
+      kind: "new";
+      slot: string;
+      group: string;
+      surface: SpotSurface;
+      variant: string;
+      style?: string;
+      size?: number;
+    };
+
+export interface AddPanelSpec {
+  id: string;
+  label: string;
+  trigger: NewPanelTriggerSpec;
+  /** Standard elements, in order. At least one is required. */
+  elements: readonly NewPanelElementSpec[];
+  parent?: string;
+  visibleWhen?: string;
+}
+
+/** The honest line for a panel the bench cannot add to. */
+export const APP_DRAWN_PANEL = "This panel is drawn by the app; adding a spot is an app change.";
+/** The honest line for an app that draws its own panels. */
+export const APP_DRAWN_CONSUMER = "This app draws its own panels; adding a panel is an app change.";
+
+/** Whether a panel is rendered by the generic manifest host (bar v0.9.0). */
+export function isManifestOnlyPanel(panel: ConsumerPanel): boolean {
+  return panel.trigger.open === `${panel.id}Open`;
+}
+
+/** The first bespoke component a panel declares, recursively. */
+export function panelComponent(panel: ConsumerPanel): string | undefined {
+  const walk = (elements: readonly ConsumerElement[]): string | undefined => {
+    for (const element of elements) {
+      if (element.kind === "component") return element.component;
+      if (element.kind === "disclosure") {
+        const found = walk(element.elements);
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  return walk(panel.elements);
+}
+
+/**
+ * Whether the bench may add a spot to this panel. Only a manifest-only panel
+ * with no `component` elements is rendered from the manifest by the host; every
+ * other panel is app-drawn and a spot there is an app change.
+ */
+export function addSpotEligibility(
+  panel: ConsumerPanel,
+): { ok: true } | { ok: false; bespoke: boolean; reason: string } {
+  const component = panelComponent(panel);
+  if (component !== undefined) {
+    return { ok: false, bespoke: true, reason: APP_DRAWN_PANEL };
+  }
+  if (!isManifestOnlyPanel(panel)) {
+    return { ok: false, bespoke: false, reason: APP_DRAWN_PANEL };
+  }
+  return { ok: true };
+}
+
+/**
+ * Whether a consumer can host a new manifest-only panel. The bar v0.9.0 ships
+ * the generic host; another app qualifies once it already declares a
+ * manifest-only panel (the same host seam). Other apps draw their own panels.
+ */
+export function consumerSupportsManifestPanels(consumer: UsageConsumer): boolean {
+  return consumer.id === "bar" || consumer.manifest.panels.some(isManifestOnlyPanel);
 }
 
 function clone<T>(value: T): T {
@@ -637,9 +782,16 @@ export function prepareSlotEdit(
       };
     }
     (slot as { group: string }).group = group;
+    const yaml = manifestHeader(next) + toYaml(next as unknown as YamlValue);
     return {
       ok: true,
-      prepared: { manifest: next, yaml: manifestHeader(next) + toYaml(next as unknown as YamlValue), slotId: slot.id },
+      prepared: {
+        manifest: next,
+        yaml,
+        json: regenerateConsumerJson(yaml),
+        slotId: slot.id,
+        change: "slot",
+      },
     };
   }
 
@@ -664,12 +816,327 @@ export function prepareSlotEdit(
       };
     }
     (element as { group?: string }).group = group;
+    const yaml = manifestHeader(next) + toYaml(next as unknown as YamlValue);
     return {
       ok: true,
-      prepared: { manifest: next, yaml: manifestHeader(next) + toYaml(next as unknown as YamlValue), slotId: element.id },
+      prepared: {
+        manifest: next,
+        yaml,
+        json: regenerateConsumerJson(yaml),
+        slotId: element.id,
+        change: "slot",
+      },
     };
   }
   return { ok: false, reason: `slot ${JSON.stringify(targetId)} is not in consumer ${JSON.stringify(manifest.id)}` };
+}
+
+// ---------------------------------------------------------------------------
+// New spots and panels (the static, manifest-rendered slice)
+// ---------------------------------------------------------------------------
+
+function allElementIds(elements: readonly ConsumerElement[], out: Set<string> = new Set()): Set<string> {
+  for (const element of elements) {
+    out.add(element.id);
+    if (element.kind === "disclosure") allElementIds(element.elements, out);
+  }
+  return out;
+}
+
+function usedIdSet(manifest: ConsumerManifest): Set<string> {
+  const used = new Set<string>();
+  for (const slot of manifest.slots) used.add(slot.id);
+  for (const panel of manifest.panels) {
+    used.add(panel.id);
+    allElementIds(panel.elements, used);
+  }
+  for (const script of manifest.scripts ?? []) used.add(script.id);
+  return used;
+}
+
+function freeIdFrom(used: Set<string>, base: string): string {
+  if (!used.has(base)) return base;
+  let index = 2;
+  while (used.has(`${base}-${index}`)) index += 1;
+  return `${base}-${index}`;
+}
+
+function validateStaticSpot(spec: StaticSpotSpec, corpus: Corpus, where: string): string | null {
+  const group = corpus[spec.group];
+  if (group === undefined) return `${where}: group ${JSON.stringify(spec.group)} is not in the library`;
+  if (!group.serves.includes(spec.surface)) {
+    return `${where}: group ${JSON.stringify(spec.group)} serves [${group.serves.join(", ")}], not ${spec.surface}`;
+  }
+  if (!Object.prototype.hasOwnProperty.call(group.variants, spec.variant)) {
+    return `${where}: group ${JSON.stringify(spec.group)} has no drawing ${JSON.stringify(spec.variant)}`;
+  }
+  if (spec.style !== undefined && !group.styles.includes(spec.style)) {
+    return `${where}: group ${JSON.stringify(spec.group)} does not declare style ${JSON.stringify(spec.style)} (declared: [${group.styles.join(", ")}])`;
+  }
+  if (spec.size !== undefined && (!Number.isInteger(spec.size) || spec.size <= 0)) {
+    return `${where}: size must be a positive whole number`;
+  }
+  return null;
+}
+
+function buildSpotElement(
+  spec: AddSpotSpec,
+  manifest: ConsumerManifest,
+  panelId: string,
+  reserved?: Set<string>,
+): ConsumerElement {
+  const used = reserved ?? usedIdSet(manifest);
+  const base = spec.id ?? freeIdFrom(used, `${panelId}-${spec.kind}`);
+  used.add(base);
+  const element: Record<string, unknown> = {
+    kind: spec.kind,
+    id: base,
+    group: spec.group,
+    surface: spec.surface,
+    variant: spec.variant,
+  };
+  if (spec.style !== undefined) element.style = spec.style;
+  if (spec.size !== undefined) element.size = spec.size;
+  if (spec.text !== undefined) element.text = spec.text;
+  if (spec.value !== undefined) element.value = spec.value;
+  if (spec.condition !== undefined) element.condition = spec.condition;
+  if (spec.action !== undefined) element.action = spec.action;
+  return element as unknown as ConsumerElement;
+}
+
+function validateSpotKind(spec: AddSpotSpec): string | null {
+  if (!(SPOT_ELEMENT_KINDS as readonly string[]).includes(spec.kind)) {
+    return `unknown element kind ${JSON.stringify(spec.kind)}`;
+  }
+  if (VALUE_ELEMENT_KINDS.has(spec.kind) && (spec.value === undefined || spec.value.trim() === "")) {
+    return `${spec.kind} needs a live value name from the app's registry`;
+  }
+  if (GLYPH_ELEMENT_KINDS.has(spec.kind) && (spec.variant === undefined || spec.variant.trim() === "")) {
+    return `${spec.kind} needs a drawing (variant)`;
+  }
+  return null;
+}
+
+/** The platform reader + corpus lint, applied to a draft manifest. */
+function finalizePrepared(
+  draft: ConsumerManifest,
+  corpus: Corpus,
+  options: {
+    change: PreparedManifest["change"];
+    targetId: string;
+    panelId?: string;
+    registry?: ConsumerRegistry;
+  },
+): { ok: true; prepared: PreparedManifest } | { ok: false; reason: string } {
+  const draftYaml = manifestHeader(draft) + toYaml(draft as unknown as YamlValue);
+  let validated: ConsumerManifest;
+  try {
+    validated = readManifestText(draftYaml);
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+  const issues = lintConsumerManifest(validated, iconGroupLookup(corpus));
+  if (issues.length > 0) {
+    return { ok: false, reason: issues.map((issue) => issue.message).join("; ") };
+  }
+  const yaml = manifestHeader(validated) + toYaml(validated as unknown as YamlValue);
+  const json = regenerateConsumerJson(yaml);
+  const registryJson =
+    options.registry === undefined ? undefined : regenerateConsumerRegistry(validated, options.registry);
+  return {
+    ok: true,
+    prepared: {
+      manifest: validated,
+      yaml,
+      json,
+      ...(registryJson === undefined ? {} : { registryJson }),
+      slotId: options.targetId,
+      change: options.change,
+      ...(options.panelId === undefined ? {} : { panelId: options.panelId }),
+    },
+  };
+}
+
+/**
+ * Append a static spot (one literal `variant`, never a `state`) to a
+ * manifest-only standard panel. A bespoke or app-drawn panel is refused with
+ * the honest line; the edit is uncommitted and returns the YAML + JSON.
+ */
+export function prepareAddSpot(
+  manifest: ConsumerManifest,
+  panelId: string,
+  spec: AddSpotSpec,
+  corpus: Corpus,
+): { ok: true; prepared: PreparedManifest } | { ok: false; reason: string } {
+  const panel = manifest.panels.find((entry) => entry.id === panelId);
+  if (panel === undefined) return { ok: false, reason: `panel ${JSON.stringify(panelId)} is not in consumer ${JSON.stringify(manifest.id)}` };
+  const eligibility = addSpotEligibility(panel);
+  if (!eligibility.ok) return { ok: false, reason: eligibility.reason };
+  const kindIssue = validateSpotKind(spec);
+  if (kindIssue !== null) return { ok: false, reason: kindIssue };
+  const spotIssue = validateStaticSpot(spec, corpus, `panel ${JSON.stringify(panelId)}`);
+  if (spotIssue !== null) return { ok: false, reason: spotIssue };
+
+  const next = clone(manifest);
+  const target = next.panels.find((entry) => entry.id === panelId);
+  if (target === undefined) return { ok: false, reason: `panel ${JSON.stringify(panelId)} is not in consumer ${JSON.stringify(manifest.id)}` };
+  const element = buildSpotElement(spec, next, panelId);
+  const position = spec.position ?? target.elements.length;
+  if (!Number.isInteger(position) || position < 0 || position > target.elements.length) {
+    return { ok: false, reason: `position must be between 0 and ${target.elements.length}` };
+  }
+  const elements = [...target.elements];
+  elements.splice(position, 0, element);
+  (target as { elements: readonly ConsumerElement[] }).elements = elements;
+  return finalizePrepared(next, corpus, {
+    change: "spot",
+    targetId: element.id,
+    panelId,
+  });
+}
+
+/**
+ * Create a manifest-only standard panel. The trigger is an existing free bar
+ * slot or a new static bar slot created in the same edit; the open flag is the
+ * host-derived `<panelId>Open`, so bar v0.9.0 renders and opens the panel with
+ * no app code. A bespoke panel (any `component`) is refused.
+ */
+export function prepareAddPanel(
+  manifest: ConsumerManifest,
+  spec: AddPanelSpec,
+  corpus: Corpus,
+  registry?: ConsumerRegistry,
+): { ok: true; prepared: PreparedManifest } | { ok: false; reason: string } {
+  const next = clone(manifest);
+  const panelId = String(spec.id ?? "").trim();
+  const label = String(spec.label ?? "").trim();
+  if (panelId === "") return { ok: false, reason: "a panel needs an id" };
+  if (label === "") return { ok: false, reason: "a panel needs a label" };
+  if (next.panels.some((entry) => entry.id === panelId)) {
+    return { ok: false, reason: `panel ${JSON.stringify(panelId)} already exists` };
+  }
+  if (spec.elements.length === 0) return { ok: false, reason: "a panel needs at least one element" };
+
+  const open = `${panelId}Open`;
+  if (next.panels.some((panel) => panel.trigger.open === open)) {
+    return { ok: false, reason: `open flag ${JSON.stringify(open)} is already used` };
+  }
+
+  const slots = [...next.slots];
+  if (spec.trigger.kind === "existing") {
+    const triggerSlot = slots.find((slot) => slot.id === spec.trigger.slot);
+    if (triggerSlot === undefined) {
+      return { ok: false, reason: `trigger slot ${JSON.stringify(spec.trigger.slot)} is not declared` };
+    }
+    if (next.panels.some((panel) => panel.trigger.slot === triggerSlot.id)) {
+      return { ok: false, reason: `slot ${JSON.stringify(triggerSlot.id)} already opens another panel` };
+    }
+  } else {
+    const trigger = spec.trigger;
+    const triggerIssue = validateStaticSpot(trigger, corpus, "new trigger spot");
+    if (triggerIssue !== null) return { ok: false, reason: triggerIssue };
+    if (slots.some((slot) => slot.id === trigger.slot)) {
+      return { ok: false, reason: `slot ${JSON.stringify(trigger.slot)} already exists` };
+    }
+    const slot: Record<string, unknown> = {
+      id: trigger.slot,
+      group: trigger.group,
+      surface: trigger.surface,
+      variant: trigger.variant,
+    };
+    if (trigger.style !== undefined) slot.style = trigger.style;
+    if (trigger.size !== undefined) slot.size = trigger.size;
+    slots.push(slot as unknown as ConsumerSlot);
+  }
+  (next as { slots: readonly ConsumerSlot[] }).slots = slots;
+
+  const elements: ConsumerElement[] = [];
+  const reserved = usedIdSet(next);
+  for (const entry of spec.elements) {
+    if (entry.kind === "section-header") {
+      if (entry.text.trim() === "") return { ok: false, reason: "a section header needs text" };
+      const id = entry.id ?? freeIdFrom(reserved, `${panelId}-header`);
+      reserved.add(id);
+      const element: Record<string, unknown> = {
+        kind: "section-header",
+        id,
+        text: entry.text,
+      };
+      if (entry.condition !== undefined) element.condition = entry.condition;
+      elements.push(element as unknown as ConsumerElement);
+      continue;
+    }
+    if (entry.kind === "hero") {
+      if (entry.value.trim() === "") return { ok: false, reason: "a hero needs a live value name" };
+      const id = entry.id ?? freeIdFrom(reserved, `${panelId}-hero`);
+      reserved.add(id);
+      const element: Record<string, unknown> = {
+        kind: "hero",
+        id,
+        value: entry.value,
+      };
+      if (entry.text !== undefined) element.text = entry.text;
+      if (entry.condition !== undefined) element.condition = entry.condition;
+      elements.push(element as unknown as ConsumerElement);
+      continue;
+    }
+    const kindIssue = validateSpotKind(entry);
+    if (kindIssue !== null) return { ok: false, reason: kindIssue };
+    const spotIssue = validateStaticSpot(entry, corpus, `panel ${JSON.stringify(panelId)}`);
+    if (spotIssue !== null) return { ok: false, reason: spotIssue };
+    elements.push(buildSpotElement(entry, next, panelId, reserved));
+  }
+
+  const panel: ConsumerPanel = {
+    id: panelId,
+    label,
+    trigger: { slot: spec.trigger.slot, open },
+    ...(spec.parent === undefined ? {} : { parent: spec.parent }),
+    ...(spec.visibleWhen === undefined ? {} : { visibleWhen: spec.visibleWhen }),
+    elements,
+  };
+  const panels = [...next.panels, panel];
+  (next as { panels: readonly ConsumerPanel[] }).panels = panels;
+  return finalizePrepared(next, corpus, {
+    change: "panel",
+    targetId: panelId,
+    panelId,
+    ...(registry === undefined ? {} : { registry }),
+  });
+}
+
+/**
+ * Regenerate `icon-consumer.json` from the prepared YAML with the SAME
+ * platform reader the app uses, so its `consumer-check` stays current. The
+ * platform reader is the normaliser; the JSON is deterministic.
+ */
+export function regenerateConsumerJson(yaml: string): string {
+  return `${JSON.stringify(readManifestText(yaml), null, 2)}\n`;
+}
+
+/**
+ * Merge a manifest-only panel's host-derived open flags into the app's
+ * existing registry. Code maps stay the app's; this only adds the one state the
+ * generic host owns.
+ */
+export function regenerateConsumerRegistry(
+  manifest: ConsumerManifest,
+  registry: ConsumerRegistry,
+): string {
+  const states = new Set(registry.states);
+  for (const panel of manifest.panels) {
+    if (isManifestOnlyPanel(panel)) states.add(panel.trigger.open);
+  }
+  return `${JSON.stringify(
+    {
+      states: [...states].sort(),
+      values: [...registry.values],
+      conditions: [...registry.conditions],
+      actions: [...registry.actions],
+    },
+    null,
+    2,
+  )}\n`;
 }
 
 /** One authored manifest as the bench shows it (doc 118, no derived fields). */

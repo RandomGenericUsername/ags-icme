@@ -28,25 +28,36 @@ import {
   type BarLayoutDescriptor,
 } from "../../lib/workbench/descriptor.ts";
 import {
+  addSpotEligibility,
+  APP_DRAWN_CONSUMER,
+  APP_DRAWN_PANEL,
   buildLibrary,
   buildUsage,
+  consumerSupportsManifestPanels,
   findUsageSlot,
   groupsServing,
   labelForId,
   lintManifests,
   loadConsumerManifests,
   manifestYaml,
+  prepareAddPanel,
+  prepareAddSpot,
   prepareSlotEdit,
   readCategories,
   usageByGroup,
+  type AddPanelSpec,
+  type AddSpotSpec,
   type LibraryGroup,
   type LibrarySection,
   type ManifestFile,
+  type PreparedManifest,
   type Taxonomy,
   type UsageConsumer,
   type UsageSlot,
 } from "../../lib/workbench/manifests.ts";
 import {
+  ADD_PANEL_LABEL,
+  ADD_SPOT_LABEL,
   CONSUMERS_INTRO,
   EMPTY_LIBRARY,
   EMPTY_MANIFESTS,
@@ -60,7 +71,14 @@ import {
   SAVE_PROMOTION_NOTE,
 } from "../../lib/workbench/copy.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
-import { emptyInspector, groupInspector, slotInspector, type AssignResult } from "./Inspector.ts";
+import {
+  addPanelForm,
+  addSpotForm,
+  emptyInspector,
+  groupInspector,
+  slotInspector,
+  type AssignResult,
+} from "./Inspector.ts";
 import { Manager } from "./Manager.ts";
 import { createWorkbenchWriter } from "./save-gio.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
@@ -356,6 +374,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   let selectedConsumer = "bar";
   let search = "";
   let showingManager = false;
+  let form: { kind: "spot"; consumer: string; panel: string } | { kind: "panel"; consumer: string } | null = null;
 
   const notice = new Gtk.Label({ css_classes: ["wb-notice"], xalign: 0, wrap: true, visible: false });
   let corpusError: string | null = null;
@@ -395,6 +414,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     button.connect("clicked", () => {
       tab = id;
       showingManager = false;
+      form = null;
       render();
     });
     tabButtons.set(id, button);
@@ -778,6 +798,27 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         const trigger = panel.trigger === undefined ? "" : ` - opens from ${panel.trigger.slot}`;
         title.append(new Gtk.Label({ label: `${slots.length} slots${trigger}`, xalign: 0, css_classes: ["wb-inv-where"] }));
         header.append(title);
+        const manifestPanel = consumer.manifest.panels.find((entry) => entry.id === panel.id);
+        const eligibility = manifestPanel === undefined ? null : addSpotEligibility(manifestPanel);
+        if (eligibility?.ok === true) {
+          const add = new Gtk.Button({
+            label: ADD_SPOT_LABEL,
+            css_classes: ["wb-axisbtn", "wb-ghost"],
+            tooltip_text: "Add a spot to this panel",
+          });
+          add.connect("clicked", () => {
+            form = { kind: "spot", consumer: consumer.id, panel: panel.id };
+            render();
+          });
+          header.append(add);
+        } else {
+          const drawn = new Gtk.Label({
+            label: "app-drawn",
+            css_classes: ["wb-inv-where"],
+            tooltip_text: eligibility?.ok === false ? eligibility.reason : APP_DRAWN_PANEL,
+          });
+          header.append(drawn);
+        }
         const panelBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2 });
         for (const slot of slots) panelBox.append(slotRow(consumer, panel.label, slot));
         addExpander(consumerBox, `${consumer.id}:${panel.id}`, header, panelBox, true);
@@ -799,6 +840,22 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         }),
       );
       consumerHeader.append(title);
+      if (consumerSupportsManifestPanels(consumer)) {
+        const newPanel = new Gtk.Button({
+          label: ADD_PANEL_LABEL,
+          css_classes: ["wb-axisbtn", "wb-ghost"],
+          tooltip_text: "Create a panel from standard parts",
+        });
+        newPanel.connect("clicked", () => {
+          form = { kind: "panel", consumer: consumer.id };
+          render();
+        });
+        consumerHeader.append(newPanel);
+      } else {
+        consumerHeader.append(
+          new Gtk.Label({ label: "app-drawn", css_classes: ["wb-inv-where"], tooltip_text: APP_DRAWN_CONSUMER }),
+        );
+      }
       addExpander(host, consumer.id, consumerHeader, consumerBox, true);
     }
     if (consumers.length === 0) host.append(label(EMPTY_MANIFESTS, "wb-hint", true));
@@ -879,12 +936,14 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     selectedStyle = style;
     selectedSurface = surface;
     showingManager = false;
+    form = null;
     render();
   }
 
   function selectSlot(consumer: string, slot: string): void {
     selectedSlot = { consumer, slot };
     selectedConsumer = consumer;
+    form = null;
     render();
   }
 
@@ -892,6 +951,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     selectedGroup = group;
     selectedStyle = style;
     selectedSurface = surface;
+    form = null;
     manager.showDrawing(group, state, style, surface);
     showManager();
     renderTree();
@@ -916,31 +976,133 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     showToast(NO_COMPATIBLE_SLOT);
   }
 
+  /** The build-time code names the app registry declares. */
+  function registryValues(consumerId: string): readonly string[] {
+    return manifestLoad.registries[consumerId]?.values ?? [];
+  }
+
+  /**
+   * Write the prepared edit to the app checkout (uncommitted): the authored
+   * YAML, plus the generated `icon-consumer.json` and any merged
+   * `consumer-registry.json` when the app ships them. Never commits or tags.
+   */
+  function writePrepared(consumerId: string, prepared: PreparedManifest): AssignResult {
+    const source = manifestLoad.sources[consumerId];
+    if (source?.checkout === undefined) {
+      return {
+        ok: true,
+        yaml: prepared.yaml,
+        ...(prepared.json === undefined ? {} : { json: prepared.json }),
+        ...(prepared.registryJson === undefined ? {} : { registryJson: prepared.registryJson }),
+      };
+    }
+    const yamlPath = `${source.checkout}/icon-consumer.yaml`;
+    const jsonPath = `${source.checkout}/icon-consumer.json`;
+    const registryPath = `${source.checkout}/consumer-registry.json`;
+    try {
+      if (!GLib.file_set_contents(yamlPath, prepared.yaml)) throw new Error("write refused");
+      let wroteJson: string | undefined;
+      if (prepared.json !== undefined && GLib.file_test(jsonPath, GLib.FileTest.EXISTS)) {
+        if (!GLib.file_set_contents(jsonPath, prepared.json)) throw new Error(`could not write ${jsonPath}`);
+        wroteJson = prepared.json;
+      }
+      let wroteRegistry: string | undefined;
+      if (prepared.registryJson !== undefined && GLib.file_test(registryPath, GLib.FileTest.EXISTS)) {
+        if (!GLib.file_set_contents(registryPath, prepared.registryJson)) {
+          throw new Error(`could not write ${registryPath}`);
+        }
+        wroteRegistry = prepared.registryJson;
+      }
+      return {
+        ok: true,
+        yaml: prepared.yaml,
+        ...(wroteJson === undefined ? {} : { json: wroteJson }),
+        ...(wroteRegistry === undefined ? {} : { registryJson: wroteRegistry }),
+        path: yamlPath,
+      };
+    } catch (error) {
+      return {
+        ok: true,
+        yaml: prepared.yaml,
+        ...(prepared.json === undefined ? {} : { json: prepared.json }),
+        ...(prepared.registryJson === undefined ? {} : { registryJson: prepared.registryJson }),
+        message: `could not write ${yamlPath}: ${String(error)}`,
+      };
+    }
+  }
+
   function prepareAssignment(group: string): AssignResult {
     if (selectedSlot === null) return { ok: false, message: "No spot selected." };
     const lookup = findUsageSlot(consumers, selectedSlot.consumer, selectedSlot.slot);
     if (lookup === null) return { ok: false, message: "The selected spot is no longer in the app's manifest." };
     const prepared = prepareSlotEdit(lookup.consumer.manifest, lookup.slot.id, group, engine.groups);
     if (!prepared.ok) return { ok: false, message: prepared.reason };
-    const source = manifestLoad.sources[lookup.consumer.id];
-    if (source?.checkout !== undefined) {
-      const path = `${source.checkout}/icon-consumer.yaml`;
-      try {
-        const ok = GLib.file_set_contents(path, prepared.prepared.yaml);
-        if (!ok) throw new Error("write refused");
-        return { ok: true, yaml: prepared.prepared.yaml, path };
-      } catch (error) {
-        return {
-          ok: true,
-          yaml: prepared.prepared.yaml,
-          message: `could not write ${path}: ${String(error)}`,
-        };
-      }
-    }
-    return { ok: true, yaml: prepared.prepared.yaml };
+    return writePrepared(lookup.consumer.id, prepared.prepared);
+  }
+
+  function prepareSpot(consumerId: string, panelId: string, spec: AddSpotSpec): AssignResult {
+    const consumer = consumers.find((entry) => entry.id === consumerId);
+    if (consumer === undefined) return { ok: false, message: "That app is no longer loaded." };
+    const prepared = prepareAddSpot(consumer.manifest, panelId, spec, engine.groups);
+    if (!prepared.ok) return { ok: false, message: prepared.reason };
+    return writePrepared(consumerId, prepared.prepared);
+  }
+
+  function preparePanel(consumerId: string, spec: AddPanelSpec): AssignResult {
+    const consumer = consumers.find((entry) => entry.id === consumerId);
+    if (consumer === undefined) return { ok: false, message: "That app is no longer loaded." };
+    const prepared = prepareAddPanel(
+      consumer.manifest,
+      spec,
+      engine.groups,
+      manifestLoad.registries[consumerId],
+    );
+    if (!prepared.ok) return { ok: false, message: prepared.reason };
+    return writePrepared(consumerId, prepared.prepared);
   }
 
   function showInspector(): void {
+    const active = form;
+    if (active !== null && tab === "consumers") {
+      const consumer = consumers.find((entry) => entry.id === active.consumer);
+      if (consumer === undefined) {
+        form = null;
+      } else if (active.kind === "spot") {
+        const panel = consumer.panels.find((entry) => entry.id === active.panel);
+        if (panel === undefined) {
+          form = null;
+        } else {
+          showNode(
+            addSpotForm({
+              consumer,
+              panel,
+              corpus: engine.groups,
+              values: registryValues(consumer.id),
+              onPrepare: (spec) => prepareSpot(consumer.id, panel.id, spec),
+              onCancel: () => {
+                form = null;
+                render();
+              },
+            }),
+          );
+          return;
+        }
+      } else {
+        showNode(
+          addPanelForm({
+            consumer,
+            corpus: engine.groups,
+            values: registryValues(consumer.id),
+            onPrepare: (spec) => preparePanel(consumer.id, spec),
+            onCancel: () => {
+              form = null;
+              render();
+            },
+          }),
+        );
+        return;
+      }
+    }
     if (tab === "manifest") {
       const consumer = consumers.find((entry) => entry.id === selectedConsumer) ?? consumers[0];
       const text = consumer === undefined ? EMPTY_MANIFESTS : manifestYaml(consumer.manifest);
@@ -972,6 +1134,10 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
             selectGroup(group, found?.styles[0] ?? "default", surface);
           },
           onPrepare: (group) => prepareAssignment(group),
+          onAddSpot: (panelId) => {
+            form = { kind: "spot", consumer: lookup.consumer.id, panel: panelId };
+            render();
+          },
         }),
       );
       return;

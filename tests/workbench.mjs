@@ -732,17 +732,43 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
   );
 }
 {
-  const workbench = bench();
+  const workbench = bench(FALLBACK_PALETTE);
   const result = workbench.addPlaceholder({
     group: "volume",
     variant: "lowest",
     shapeId: 1,
     token: "OPACITY_EXTRA",
-    role: "primary",
+    attr: "fill-opacity",
+    value: "0.4",
   });
-  check("OPACITY insertion is a blocking finding", [result.ok, result.blocked], [false, true]);
-  check("the blocked reason names the itr attribute gap", result.reason.includes("fill-opacity"), true);
-  check("a blocked insertion stages nothing", workbench.stagedCount(), 0);
+  check("OPACITY insertion is supported (itr v0.6.0)", result.ok, true);
+  check("the opacity write names its attribute", workbench.writeInstructions()[0].attr, "fill-opacity");
+  check("the opacity insertion stages a template rewrite then a pin", workbench.writeInstructions().map((write) => write.kind), [
+    "placeholder",
+    "pin",
+  ]);
+  check(
+    "the opacity pin reaches the preview",
+    workbench.render("volume", "lowest", "wallpaper").includes('fill-opacity="0.4"'),
+    true,
+  );
+  const badAttr = workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: "COLOR_HIGHLIGHT",
+    attr: "fill-opacity",
+  });
+  check("a COLOR token cannot be written to an opacity attribute", badAttr.ok, false);
+  const badValue = bench().addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: "OPACITY_EXTRA",
+    attr: "fill-opacity",
+    value: "1.5",
+  });
+  check("an out-of-range opacity value is refused", badValue.ok, false);
 }
 {
   const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });

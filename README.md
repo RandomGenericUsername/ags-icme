@@ -138,6 +138,21 @@ consumers and the prepared manifest edit beside it. The retired
   **Prepare manifest edit**, and **Open in library**. The prepared full
   `icon-consumer.yaml` is written to the app checkout when one is discoverable
   (uncommitted) and is always copyable; the slot id and state never change.
+- **Add a spot / New panel** - a panel the app renders from its manifest
+  (a manifest-only panel with no `component` elements) offers **Add a spot**:
+  pick an element kind, a static slot (surface-compatible group, literal
+  `variant`, optional `style`/`size`), and a position; the prepared edit
+  appends the element. **New panel** creates a manifest-only standard panel:
+  id/label, a trigger from a free bar slot or a new static bar slot created in
+  the same edit, and standard elements. The panel's open flag is derived
+  (`<panelId>Open`), so bar v0.9.0's generic host renders and opens it without
+  app code. A bespoke panel (any `component` element) and an app that draws its
+  own panels say the honest line instead of offering a flow that does nothing:
+  "This panel is drawn by the app; adding a spot is an app change." The
+  prepared edit writes the authored `icon-consumer.yaml` plus the generated
+  `icon-consumer.json` (regenerated with the same platform reader) and merges
+  the host open flag into `consumer-registry.json` when the app ships those
+  files; it never commits or tags.
 - **Manifest** - the selected consumer's authored `icon-consumer.yaml`, exactly
   the shape the app and the engine read. It is not a second declaration.
 - **Manifest source** - the engine projection at `<spine>/icon-consumers/
@@ -153,19 +168,23 @@ consumers and the prepared manifest edit beside it. The retired
 - **What can I do?** - an always-available toolbar button opens a short panel:
   browse the icon library and edit an icon's colors or art (Library); see where
   an icon is used (Consumers); change which icon an existing spot uses (open a
-  spot in Consumers, then Assign; the app applies it on its next update).
-- **No new structure** - you can change the icon inside spots that already
-  exist. Adding new panels or buttons is an app change, not a bench action; the
-  boundary is shown where assignment happens, not as a banner. When no app
+  spot in Consumers, then Assign; the app applies it on its next update); add a
+  spot or a panel where the app draws them from its icon file (Consumers, then
+  Add a spot or New panel; the app applies that edit on its next build).
+- **The boundary** - you can always change the icon inside an existing spot.
+  Where a panel is rendered from the app's icon file, you can also add a spot
+  or a new panel; a panel drawn by the app still needs an app change, and the
+  honest line is shown where the action would be, not as a banner. When no app
   manifests are found the bench says "No app manifests found. Run provisioning,
   then reopen."
 - **Drawing manager** - the v0.15 behavior is kept: `COLOR_*` pins a palette
   role, `OPACITY_*` takes 0..1, every row names its origin
   (group default / variant pin / staged), the preview is the save-truth bytes,
   and **add placeholder** inserts a `COLOR_*` token at one shape or the whole
-  art. `COLOR_FOREGROUND` (and `COLOR_JOIN`) is surface-owned and read-only -
-  its ink is baked per surface by the skin, so it is never offered as a role
-  pin. Import/staging/save are the existing engine paths.
+  art, or an `OPACITY_*` token into `fill-opacity`, `stroke-opacity` or
+  `opacity` (itr v0.6.0). `COLOR_FOREGROUND` (and `COLOR_JOIN`) is surface-owned
+  and read-only - its ink is baked per surface by the skin, so it is never
+  offered as a role pin. Import/staging/save are the existing engine paths.
 - **Corpus** - the groups, styles, state tables and art are the authoring
   checkout's real `icons.yaml`, not a mockup subset. Structure (`surface`,
   `serves`, `styles`, `surface_styles`, `bar_mappings.states`, each row's
@@ -189,8 +208,9 @@ consumers and the prepared manifest edit beside it. The retired
   per-variant placeholder editor (`COLOR_*` pins a
   palette role, `OPACITY_*` takes 0..1, preview is the save-truth bytes) plus
   the **add placeholder** action (insert a `COLOR_*` token at one shape or the
-  whole art, then pin it; the save plan rewrites the template first and then
-  writes the mapping), guarded delete, and the import tile. Picking a style
+  whole art and pin it, or write an `OPACITY_*` token to the chosen opacity
+  attribute with a 0..1 value; the save plan rewrites the template first and
+  then writes the mapping), guarded delete, and the import tile. Picking a style
   stages `surface_styles[<slot surface>] = style`; picking the style the
   surface already renders is a no-op, and `use default` stages `--unset`
   (absent entry = `styles[0]`).
@@ -205,19 +225,20 @@ consumers and the prepared manifest edit beside it. The retired
   regenerate; Discard reverts. Corpus promotion (commit + tag + pin bump)
   stays a manual git step: the tool never writes a pin or a tag. Browsing
   never mutates the live desktop.
-- **Save verbs** (D5: Python owns YAML, itr v0.4.0; surface styles itr v0.5.0) -
-  every staged row is one pinned CLI verb: a new style or a newly selected style
-  axis entry -> `itr manifest add-style`; a surface style pick ->
-  `itr manifest set-surface-style` (`--style`, or `--unset` for the default);
-  a style-art or imported row -> the template file plus
-  `itr manifest add-variant` (`--state`, `--style`, `--mapping`); a new
+- **Save verbs** (D5: Python owns YAML, itr v0.4.0; surface styles itr v0.5.0;
+  opacity placeholders itr v0.6.0) - every staged row is one pinned CLI verb:
+  a new style or a newly selected style axis entry -> `itr manifest add-style`;
+  a surface style pick -> `itr manifest set-surface-style` (`--style`, or
+  `--unset` for the default); a style-art or imported row -> the template file
+  plus `itr manifest add-variant` (`--state`, `--style`, `--mapping`); a new
   category -> `itr manifest add-group` followed by `add-variant` per loaded
   state; a delete -> `itr manifest delete-variant`; a placeholder pin stays
   `itr mapping set`; inserting a placeholder into existing art ->
-  `itr template set-placeholder` per chosen shape, before the pin. OPACITY_*
-  insertion is a documented blocking gap: itr v0.5.0 has no verb for
-  `fill-opacity`/`stroke-opacity`, so the action refuses and names the gap
-  instead of writing a wrong paint value. The plan is ordered groups -> styles
+  `itr template set-placeholder` per chosen shape, before the pin. A `COLOR_*`
+  insertion keeps the inferred `fill`/`stroke` write; an `OPACITY_*` insertion
+  passes `--attr fill-opacity|stroke-opacity|opacity` and `--name OPACITY_*`
+  (itr v0.6.0), so no paint value is ever written into an opacity attribute.
+  The plan is ordered groups -> styles
   -> surface styles -> variant rows -> deletes -> template files -> placeholder
   rewrites -> pins: the verbs that can refuse run before any template byte is
   overwritten, every intermediate file is a valid manifest (a bare category is
@@ -241,12 +262,15 @@ consumers and the prepared manifest edit beside it. The retired
 `lib/workbench/` is pure (node-testable): `layout.ts` (the slot address/types),
 `descriptor.ts` (the emitted artifact reader + slot derivation),
 `manifests.ts` (the platform manifest/registry loader, lint, categories,
-library and consumer/panel/slot views, and the prepared slot edit),
-`yaml.ts` (the small block/flow YAML reader+writer), `manifest-read.ts` (the
+library and consumer/panel/slot views, the prepared slot edit, the static
+spot/panel preparation, the add-spot eligibility rule, and JSON/registry
+regeneration through the platform reader), `yaml.ts` (the small block/flow
+YAML reader+writer), `manifest-read.ts` (the
 schema_major 2 row reader: surface, serves, styles, surface_styles, state
 table, per-row state/style), `corpus.ts` (the corpus model built from those
 rows plus the CLI's art table),
-`manifest-verbs.ts` (pure argv builders for `itr manifest ...`), `art.ts`
+`manifest-verbs.ts` (pure argv builders for `itr manifest ...` and
+`itr template set-placeholder`), `art.ts`
 (surface contract, token-role fallbacks, the dashed empty placeholder),
 `serialize.ts` (import normalisation/parsing), `import.ts` (the token/ladder
 proposal), `show-cache.ts` (the mtime-keyed show cache key + in-memory TTL
@@ -254,7 +278,7 @@ cache) and `engine.ts` (staging, manager models, the typed save plan).
 `lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
 view plus the GJS write executor and the XDG disk cache.
 
-The executable acceptance contract is the sixteen-fixture suite adapted from
+The executable acceptance contract is the twenty-one-fixture suite adapted from
 the validated mockup:
 
 ```sh
@@ -262,7 +286,9 @@ node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity, corpus,
                                     # placeholder, library, library-drawing,
                                     # consumers, slot-assign, manifest-honest,
-                                    # projection-fallback - 16/16
+                                    # projection-fallback, new-panel, add-spot,
+                                    # regenerate-json, opacity-placeholder,
+                                    # bespoke-refusal - 21/21
 node tests/workbench.mjs            # engine + corpus-reader unit suite
 node tests/consumers.mjs            # manifest loader/lint/library/usage/assign
 ```
@@ -287,9 +313,17 @@ placeholder origin; `consumers` pins consumer -> panels -> slots (bar strip 17,
 10 panels, capture scripts as read-only); `slot-assign` proves the prepared
 edit changes only the slot's group, refuses a group that does not serve the
 surface and never adds slots/panels; `manifest-honest` pins the registry
-notice, the absence of a creation API and the malformed-projection fallback;
-`projection-fallback` proves the projection wins, derived fields are ignored
-and the installed tag supplies unprojected apps. `tests/consumers.mjs` pins the
+notice, the absence of an engine creation API and the malformed-projection
+fallback; `projection-fallback` proves the projection wins, derived fields are
+ignored and the installed tag supplies unprojected apps. `new-panel` proves a
+manifest-only panel plus a new static bar slot, its derived `<panelId>Open`
+flag, the merged registry and the regenerated JSON; `add-spot` proves a static
+spot inserted at a position with no slot/panel added; `regenerate-json` proves
+the YAML -> JSON path is deterministic and preserves the literal `Off` (the
+PyYAML 1.1 trap); `opacity-placeholder` proves the `OPACITY_*` insertion uses
+the itr v0.6.0 `--attr` argv through the fake writer; `bespoke-refusal` proves
+bespoke and app-drawn panels show the honest line and no dead flow is offered.
+`tests/consumers.mjs` pins the
 loader's malformed/duplicate edges, projection precedence, categories,
 library and usage models, the registry lint and the assignment rules. The
 fixture file's header records the two honest adaptations: the mockup was a
