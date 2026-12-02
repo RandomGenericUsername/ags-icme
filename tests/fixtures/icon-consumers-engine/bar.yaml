@@ -1,0 +1,22 @@
+version: 1
+id: bar
+surfaces:
+- dark-glass
+- wallpaper
+groups:
+- battery
+- settings-panel
+- tray
+categories:
+- label: Bar
+  context: bar
+  groups:
+  - battery
+  - tray
+- label: Panels
+  context: panel
+  opens_from:
+  - bar-settings
+  - bar-network
+  groups:
+  - settings-panel

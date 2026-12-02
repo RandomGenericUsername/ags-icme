@@ -1,0 +1,12 @@
+version: 1
+id: clipboard
+surfaces:
+- solid
+groups:
+- ui
+categories:
+- label: Clipboard window
+  context: window
+  surface: solid
+  groups:
+  - ui

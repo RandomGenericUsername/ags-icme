@@ -180,6 +180,27 @@ check("the reader reads a mapping sequence", parseConsumerYaml("categories:\n  -
   ok("the platform reader rejects a scalar categories list", threw);
 }
 
+// ---- provisioning's PyYAML block style -----------------------------------
+// The engine composes the files with PyYAML, which emits a block sequence at
+// the SAME indentation as its key. This is valid YAML and the reader must take
+// it; the fixtures above use the indented style the apps hand-author.
+{
+  const dir = path.join(import.meta.dirname, "fixtures", "icon-consumers-engine");
+  const read = (name) => fs.readFileSync(path.join(dir, name), "utf8");
+  const clipboard = parseConsumerDocument(read("clipboard.yaml"));
+  check("PyYAML style: single declaration id", clipboard.map((entry) => entry.id), ["clipboard"]);
+  check("PyYAML style: surfaces sequence at the key indent", clipboard[0].surfaces, ["solid"]);
+  check("PyYAML style: category surface", clipboard[0].categories[0].surface, "solid");
+  const bar = parseConsumerDocument(read("bar.yaml"));
+  check("PyYAML style: opens_from sequence at the child indent", bar[0].categories[1].opens_from, [
+    "bar-settings",
+    "bar-network",
+  ]);
+  check("PyYAML style: groups sequence at the child indent", bar[0].categories[0].groups, ["battery", "tray"]);
+  const list = parseConsumerDocument(read("list.yaml"));
+  check("PyYAML style: list document consumers", list.map((entry) => entry.id), ["capture", "wlogout"]);
+}
+
 // ---- the platform lint is the one surface check --------------------------
 check("the lint lookup keeps every corpus group", Object.keys(iconGroupLookup(V12_CORPUS)).length, 23);
 

@@ -1,0 +1,25 @@
+version: 1
+consumers:
+- version: 1
+  id: capture
+  surfaces:
+  - dark-glass
+  groups:
+  - capture-tool
+  categories:
+  - label: Capture tool
+    context: window
+    groups:
+    - capture-tool
+- version: 1
+  id: wlogout
+  surfaces:
+  - wallpaper
+  groups:
+  - wlogout
+  categories:
+  - label: Logout menu
+    context: overlay
+    surface: wallpaper
+    groups:
+    - wlogout

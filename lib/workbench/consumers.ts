@@ -107,23 +107,42 @@ function isItem(line: YamlLine): boolean {
   return line.content === "-" || line.content.startsWith("- ");
 }
 
+/**
+ * The value of a mapping entry whose key sits at `keyIndent`.
+ *
+ * A block sequence may sit at the SAME indentation as its key — that is
+ * PyYAML's default when provisioning composes the declarations:
+ *
+ *   surfaces:
+ *   - solid
+ *
+ * so an empty value followed by an item at `keyIndent` is a sequence, not a
+ * null. A deeper indent is the usual nested block; a same-indent non-item is
+ * the next key (null value).
+ */
+function parseEntryValue(
+  lines: YamlLine[],
+  index: number,
+  keyIndent: number,
+  raw: string,
+): [unknown, number] {
+  if (raw !== "") return [scalar(raw), index];
+  if (index >= lines.length) return [null, index];
+  const next = lines[index];
+  if (next.indent > keyIndent) return parseBlock(lines, index, next.indent);
+  if (next.indent === keyIndent && isItem(next)) return parseSequence(lines, index, keyIndent);
+  return [null, index];
+}
+
 function parseMap(lines: YamlLine[], start: number, indent: number): [Record<string, unknown>, number] {
   const out: Record<string, unknown> = {};
   let index = start;
   while (index < lines.length && lines[index].indent === indent && !isItem(lines[index])) {
     const entry = keyValue(lines[index].content);
     index += 1;
-    if (entry.value === "") {
-      if (index < lines.length && lines[index].indent > indent) {
-        const [value, next] = parseBlock(lines, index, lines[index].indent);
-        out[entry.key] = value;
-        index = next;
-      } else {
-        out[entry.key] = null;
-      }
-    } else {
-      out[entry.key] = scalar(entry.value);
-    }
+    const [value, next] = parseEntryValue(lines, index, indent, entry.value);
+    out[entry.key] = value;
+    index = next;
   }
   return [out, index];
 }
@@ -162,17 +181,9 @@ function parseSequenceItem(
     const childIndent = lines[cursor].indent;
     const entry = keyValue(lines[cursor].content);
     cursor += 1;
-    if (entry.value === "") {
-      if (cursor < lines.length && lines[cursor].indent > childIndent) {
-        const [value, next] = parseBlock(lines, cursor, lines[cursor].indent);
-        out[entry.key] = value;
-        cursor = next;
-      } else {
-        out[entry.key] = null;
-      }
-    } else {
-      out[entry.key] = scalar(entry.value);
-    }
+    const [value, next] = parseEntryValue(lines, cursor, childIndent, entry.value);
+    out[entry.key] = value;
+    cursor = next;
   }
   return [out, cursor];
 }
