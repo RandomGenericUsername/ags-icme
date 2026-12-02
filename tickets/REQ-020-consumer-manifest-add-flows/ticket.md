@@ -2,7 +2,7 @@
 id: REQ-020
 title: "Add a spot and a manifest-only panel from the consumer manifest"
 kind: requirement
-status: in-progress
+status: done
 lane: direct
 links:
   openspec: dotfiles-v3/docs/118-icon-consumer-manifest.md
@@ -55,10 +55,30 @@ a generic manifest panel host, `itr v0.6.0` authors opacity placeholders, and
 
 ## Evidence
 
-- Planning commit: TBD.
-- Implementation commit: TBD.
-- Gates: TBD.
-- Release: annotated tag `v0.18.0`; composition pin `icme: v0.18.0`.
+- Planning commit: `159d0c4` (`tickets(REQ-020): plan the consumer-manifest add
+  flows`).
+- Implementation commit: `cbd3eba` (`feat(REQ-020): add spots and
+  manifest-only panels from the bench`).
+- `CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts
+  AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform make gates`
+  exit 0: `21 / 21 PASS`; `all checks passed`; `0 errors in the ags-icme tree`;
+  bundle 2362964 bytes.
+- New fixtures: `new-panel` (new manifest-only panel + new static bar slot,
+  derived `panel-quickOpen`, merged registry, regenerated JSON); `add-spot`
+  (row inserted at position 1, no slot/panel added); `regenerate-json`
+  (deterministic YAML -> JSON, literal `Off` preserved); `opacity-placeholder`
+  (`OPACITY_DIM` -> `stroke-opacity` via the itr v0.6.0 argv, preview + plan +
+  fake-writer agree); `bespoke-refusal` (bespoke and app-drawn panels show the
+  honest line).
+- Prepared-edit shape: `icon-consumer.yaml` (uncommitted) + `icon-consumer.json`
+  regenerated with `readConsumerManifest` + `consumer-registry.json` merged
+  with the host open flag when present; no commit/tag.
+- Opacity argv: `template set-placeholder <path> --shape 1 --name OPACITY_DIM
+  --attr stroke-opacity` (pinned by the fixture).
+- Upstream tuple: `ags-bar v0.9.0` (manifest panel host), `itr v0.6.0`
+  (opacity authoring), `ags-platform v1.9.0` (manifest/registry readers).
+- Release: annotated tag `v0.18.0` (tag object `b75b88a`, commit `cbd3eba`);
+  composition pin `icme: v0.18.0`.
 
 ## Deferred
 
