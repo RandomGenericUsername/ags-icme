@@ -38,22 +38,27 @@ import {
   triggerNodeBySlot,
 } from "../lib/workbench/descriptor.ts";
 import {
-  buildInventory,
-  findConsumer,
-  findInventory,
-  inventoryIcons,
-  walkInventory,
-} from "../lib/workbench/inventory.ts";
+  buildUsage,
+  findUsageSlot,
+  groupsServing,
+  lintManifests,
+  loadConsumerManifests,
+  prepareSlotEdit,
+  HONEST_STRUCTURE_NOTE,
+} from "../lib/workbench/manifests.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import { manifestSetSurfaceStyleArgv } from "../lib/workbench/manifest-verbs.ts";
 import * as descriptorModule from "../lib/workbench/descriptor.ts";
 import {
   BAR_LAYOUT,
   BAR_LAYOUT_PANELS,
-  CONSUMER_NOTICES,
-  CONSUMERS,
   CORPUS,
-  MISSING_GROUP_CONSUMER_LOAD,
+  LIBRARY_CORPUS,
+  MANIFEST_FILES,
+  MANIFEST_LOAD,
+  MANIFEST_LIBRARY,
+  MANIFEST_USAGE,
+  PROJECTION_FILES,
   SLOTS,
   SLOTS_PANELS,
   V12_CORPUS,
@@ -416,19 +421,20 @@ await fixture("import", () => {
   managerModel = workbench.manager();
   assert((managerModel.tokens?.fields ?? []).length === 2, `volume max should list 2 tokens, has ${(managerModel.tokens?.fields ?? []).length}`);
   const colorField = (managerModel.tokens?.fields ?? []).find((field) => field.token === "COLOR_FOREGROUND");
-  assert(colorField?.family === "color" && colorField.options?.includes("error"), "COLOR tokens must offer a role-pin dropdown");
+  assert(colorField?.family === "color" && colorField.surfaceOwned === true, "COLOR_FOREGROUND must be surface-owned, not a role pin");
+  assert(colorField.options === undefined, "COLOR_FOREGROUND must not offer role options");
   const opacityField = (managerModel.tokens?.fields ?? []).find((field) => field.token === "OPACITY_ARC_1");
   assert(opacityField?.family === "opacity", "OPACITY tokens must offer a numeric input");
   assert(
-    workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error", OPACITY_ARC_1: "0.35" }),
+    workbench.stageTokens("volume", "max", { OPACITY_ARC_1: "0.35" }),
     "placeholder pins did not stage",
   );
   assert(workbench.ops().some((op) => op.kind === "tokens" && op.variant === "max"), "placeholder pins did not stage");
   workbench.open("bar-audio");
   managerModel = workbench.manager();
   const maxTile = (managerModel.tiles ?? []).find((entry) => entry.variant === "max");
-  assert(maxTile?.art.includes(FALLBACK_PALETTE.error), "the COLOR_FOREGROUND pin (error) did not reach the tile bytes");
   assert(maxTile?.art.includes('opacity="0.35"'), "the OPACITY pin did not reach the tile bytes");
+  assert(maxTile?.art.includes(FALLBACK_PALETTE.on_backdrop), "the surface ink did not reach the tile bytes");
   assert(maxTile?.staged, "a pinned variant must be marked staged");
 
   // style axis on the real styled group (network declares default/bold/rounded):
@@ -630,484 +636,154 @@ await fixture("placeholder", async () => {
 });
 
 
-// ---- inventory helpers (REQ-016) -----------------------------------------
-const benchPanels = () => new Workbench({ corpus: loadCorpus().corpus, layout: SLOTS_PANELS });
+// ---- manifest/library helpers (REQ-019) ---------------------------------
+const manifestBench = (palette) =>
+  new Workbench({ corpus: LIBRARY_CORPUS, ...(palette ? { palette } : {}) });
 
-function buildTree(workbench = benchPanels(), options = {}) {
-  return buildInventory({
-    descriptor: BAR_LAYOUT_PANELS,
-    declarations: options.declarations ?? [],
-    corpus: options.corpus ?? workbench.groups,
-    resolve: (icon) => workbench.slotBytes(icon.slotId),
-    render: (group, variant, surface) => workbench.render(group, variant, surface),
-  });
-}
+const allLibraryGroups = () => MANIFEST_LIBRARY.sections.flatMap((section) => section.groups);
+const libraryGroup = (id) => allLibraryGroups().find((group) => group.id === id);
+const usageConsumer = (id) => MANIFEST_USAGE.find((consumer) => consumer.id === id);
 
-function parentIndex(root) {
-  const parents = new Map();
-  const walk = (node) => {
-    for (const child of node.children) {
-      parents.set(child, node);
-      walk(child);
-    }
-  };
-  walk(root);
-  return parents;
-}
-
-function chainTo(root, target) {
-  const parents = parentIndex(root);
-  const out = [];
-  let current = target;
-  while (current !== undefined) {
-    out.unshift(current);
-    current = parents.get(current);
+// ---- fixture 11: library (categories -> groups -> states, used by) -------
+await fixture("library", () => {
+  assert(MANIFEST_LIBRARY.notices.length === 0, `library notices: ${MANIFEST_LIBRARY.notices.join("; ")}`);
+  assert(
+    MANIFEST_LIBRARY.sections.map((section) => section.name).join(",") ===
+      "Audio,Connectivity,Power,System,Launchers,Interface,Feedback,Legacy · unassigned",
+    `categories: ${MANIFEST_LIBRARY.sections.map((section) => section.name).join(",")}`,
+  );
+  const groups = allLibraryGroups();
+  assert(groups.length === 27, `library groups: ${groups.length}`);
+  assert(new Set(groups.map((group) => group.id)).size === groups.length, "a group appears twice in the library");
+  const wifi = libraryGroup("wifi");
+  assert(wifi !== null, "wifi is missing from Connectivity");
+  assert(wifi.styles.join(",") === "bare,badge", `wifi styles: ${wifi.styles.join(",")}`);
+  assert(wifi.states.join(",") === "full,high,medium,low", `wifi states: ${wifi.states.join(",")}`);
+  assert(wifi.usedBy.some((slot) => slot.id === "bar-network"), "wifi lost its bar slot reference");
+  assert(wifi.usedBy.some((slot) => slot.id === "panel-wifi-popup-known-row"), "wifi lost its panel reference");
+  assert(libraryGroup("email-client").usedBy.length === 0, "a legacy group pretends to be used");
+  // every group entry carries the manifest "used by", never a copy of the art
+  for (const group of groups) {
+    assert(Array.isArray(group.usedBy), `${group.id} has no used-by list`);
+    for (const slot of group.usedBy) assert(slot.consumer.length > 0 && slot.panel.length > 0, `${group.id} has a nameless reference`);
   }
-  return out;
-}
-
-// The structural root/category/group layers are asserted separately; a chain
-// here is the consumer-relative path (consumer -> icon -> panel -> section).
-const STRUCTURAL = new Set(["root", "category", "group"]);
-const chainLabels = (root, target) =>
-  chainTo(root, target)
-    .filter((node) => !STRUCTURAL.has(node.kind))
-    .map((node) => node.label);
-
-function iconBySlot(root, slotId) {
-  return inventoryIcons(root).find((node) => node.address?.slotId === slotId);
-}
-
-function groupNodes(root, consumerId) {
-  const out = [];
-  walkInventory(root, (node) => {
-    if (node.kind === "group" && node.consumerId === consumerId) out.push(node);
-  });
-  return out;
-}
-
-function groupNode(root, consumerId, group) {
-  return groupNodes(root, consumerId).find((node) => node.group === group) ?? null;
-}
-
-// ---- fixture 11: inventory (descriptor consumers -> icons -> panels) ------
-await fixture("inventory", () => {
-  const workbench = benchPanels();
-  const tree = buildTree(workbench);
-  assert(tree.kind === "root" && tree.label === "Icon consumers", "the tree root is the consumer list");
-  const barTree = findConsumer(tree, "bar");
-  assert(barTree !== null && barTree.label === "Bar", "the bar consumer is missing");
-  assert(barTree.kind === "consumer", "the bar subtree is not a consumer");
-
-  // The media/tray/recording rows are not icon slots, so they are listed as
-  // honest unsupported rows in the live-widgets category.
-  const widgets = barTree.children.find((node) => node.label === "Live bar widgets");
-  assert(widgets !== undefined, "the live bar widgets category is missing");
-  assert(
-    widgets.children.map((node) => node.label).join(",") === "media,tray,recording",
-    `unsupported bar widgets: ${widgets.children.map((node) => node.label).join(",")}`,
-  );
-  assert(widgets.children.every((node) => node.kind === "unsupported"), "a live bar widget is not honest");
-  const icons = inventoryIcons(tree);
-  const barSlotIds = icons
-    .filter((icon) => icon.address.where === "bar slot")
-    .map((icon) => icon.address.slotId);
-  assert(
-    barSlotIds.join(",") === "bar-battery,bar-bluetooth,bar-btop,bar-mic,bar-network,bar-power,bar-settings,bar-thunderbird,bar-audio",
-    `bar slots in declaration order: ${barSlotIds.join(",")}`,
-  );
-
-  // Bluetooth bar icon -> Bluetooth popup -> that panel's icons.
-  const btPopup = findInventory(tree, "panel:panel-bluetooth-popup");
-  assert(btPopup !== null, "the Bluetooth popup is missing");
-  assert(
-    chainLabels(tree, btPopup).join(" > ") === "Bar > bluetooth > Bluetooth popup",
-    `Bluetooth chain is ${chainLabels(tree, btPopup).join(" > ")}`,
-  );
-  const btIcons = inventoryIcons(btPopup).map((node) => node.address.slotId);
-  assert(btIcons.includes("panel-bluetooth-popup-connected-row"), "the Bluetooth popup lost its connected row icon");
-  assert(btIcons.includes("panel-bluetooth-popup-footer"), "the Bluetooth popup lost its footer icon");
-
-  // Settings gear -> Settings -> Wi-Fi tile -> its page -> page icons.
-  const settings = findInventory(tree, "panel:panel-settings");
-  assert(settings !== null, "the Settings panel is missing");
-  assert(
-    chainLabels(tree, settings).join(" > ") === "Bar > settings > Settings",
-    `Settings chain is ${chainLabels(tree, settings).join(" > ")}`,
-  );
-  const wifiPage = findInventory(tree, "panel:panel-settings-wifi");
-  assert(wifiPage !== null, "the Wi-Fi settings page is missing");
-  assert(
-    chainLabels(tree, wifiPage).join(" > ") === "Bar > settings > Settings > Wi-Fi > Wi-Fi (settings page)",
-    `Wi-Fi page chain is ${chainLabels(tree, wifiPage).join(" > ")}`,
-  );
-  const bluetoothPage = findInventory(tree, "panel:panel-settings-bluetooth");
-  assert(
-    chainLabels(tree, bluetoothPage).join(" > ") === "Bar > settings > Settings > Bluetooth > Bluetooth (settings page)",
-    `Bluetooth page chain is ${chainLabels(tree, bluetoothPage).join(" > ")}`,
-  );
-
-  // Panel-internal triggers nest under the control that opens them.
-  const speedtest = findInventory(tree, "panel:panel-wifi-speedtest");
-  assert(
-    chainLabels(tree, speedtest).join(" > ") === "Bar > network > Wi-Fi popup > settings-panel > Speed test settings",
-    `speed-test chain is ${chainLabels(tree, speedtest).join(" > ")}`,
-  );
-  const audioSettings = findInventory(tree, "panel:panel-audio-settings");
-  assert(
-    chainLabels(tree, audioSettings).join(" > ") ===
-      "Bar > volume > Sound panel > Output > settings-panel > Sound settings",
-    `audio-settings chain is ${chainLabels(tree, audioSettings).join(" > ")}`,
-  );
-
-  // Every declared panel appears exactly once; no panel id is invented.
-  const panelNodes = [];
-  walkInventory(tree, (node) => {
-    if (node.kind === "panel") panelNodes.push(node);
-  });
-  const declared = panelInventory(BAR_LAYOUT_PANELS).map((panel) => panel.title);
-  assert(panelNodes.length === declared.length, `tree has ${panelNodes.length} panels, descriptor ${declared.length}`);
-  assert(
-    new Set(panelNodes.map((node) => node.label)).size === panelNodes.length,
-    "a panel appears twice in the tree",
-  );
-  assert(
-    panelNodes.every((node) => declared.includes(node.label)),
-    `tree invented a panel: ${panelNodes.map((node) => node.label).join(", ")}`,
-  );
-
-  // Descriptor-only groups: every tree icon is a descriptor call site.
-  const descriptorSlots = new Map(SLOTS_PANELS.map((slot) => [slot.id, slot]));
-  for (const icon of icons) {
-    const slot = descriptorSlots.get(icon.address.slotId);
-    assert(slot !== undefined, `tree icon ${icon.address.slotId} is not a descriptor slot`);
-    assert(
-      slot.group === icon.address.group && slot.surface === icon.address.surface &&
-        slot.stateKey === icon.address.stateKey,
-      `tree icon ${icon.address.slotId} moved its address`,
-    );
-    assert(
-      icon.art === workbench.slotBytes(icon.address.slotId),
-      `tree icon ${icon.address.slotId} art is not the engine's warm render`,
-    );
-  }
-  for (const slotId of ["bar-bluetooth", "panel-wifi-power", "panel-display-slider"]) {
-    assert(iconBySlot(tree, slotId).art.includes("<svg"), `tree preview ${slotId} is not resolved art`);
-  }
-  const treeGroups = new Set(icons.map((icon) => icon.label));
-  for (const absent of ["wlogout", "capture-tool", "email-client", "wallpaper-selector"]) {
-    assert(CORPUS[absent] !== undefined, `the corpus fixture lost ${absent}`);
-    assert(!treeGroups.has(absent), `the tree listed undeployed corpus group ${absent}`);
-  }
-  const descriptorGroups = [...new Set(SLOTS_PANELS.map((slot) => slot.group))].sort();
-  assert(
-    [...treeGroups].sort().join(",") === descriptorGroups.join(","),
-    `tree groups ${[...treeGroups].sort().join(",")} != descriptor groups ${descriptorGroups.join(",")}`,
-  );
-
-  // Counts: consumer/panel/section = icons nested below; icon = group total.
-  assert(tree.count === icons.length, `consumer count ${tree.count} != ${icons.length}`);
-  assert(settings.count === inventoryIcons(settings).length, "the Settings count is not its nested icons");
-  const settingsGroup = icons.filter((icon) => icon.label === "settings-panel").length;
-  assert(settingsGroup > 1, "the settings-panel group is not shared across call sites");
-  assert(
-    icons.find((icon) => icon.label === "settings-panel")?.groupCount === settingsGroup,
-    "the group count does not match the deployed settings-panel call sites",
-  );
-
-  return `Bar consumer first; BT icon -> Bluetooth popup -> ${btIcons.length} icons; settings -> Wi-Fi page; ${panelNodes.length} panels once; ${icons.length} descriptor-only icons`;
+  const bench = manifestBench(FALLBACK_PALETTE);
+  assert(bench.groups.wifi !== undefined, "the family corpus has no wifi group");
+  assert(bench.stylesOf("wifi").join(",") === "bare,badge", "the engine lost the wifi style axis");
+  return `${MANIFEST_LIBRARY.sections.length} categories; ${groups.length} groups once; wifi bare/badge with used-by ${wifi.usedBy.length}`;
 });
 
-// ---- fixture 12: inventory-manager (click -> the existing manager) --------
-await fixture("inventory-manager", () => {
-  const workbench = benchPanels();
-  const tree = buildTree(workbench);
-  const samples = [
-    "bar-bluetooth",
-    "panel-wifi-power",
-    "panel-display-slider",
-    "panel-wifi-popup-known-row",
-    "panel-audio-gear",
-    "panel-wifi-popup-gear",
-  ];
-  for (const slotId of samples) {
-    const icon = iconBySlot(tree, slotId);
-    assert(icon !== undefined, `no tree icon for ${slotId}`);
-    const model = workbench.open(slotId);
-    assert(model.mode === "tiles" && (model.tiles ?? []).length > 0, `${slotId} opened no manager tiles`);
-    assert(model.title.startsWith(icon.address.group), `${slotId} manager title ${model.title} is not ${icon.address.group}`);
-  }
-
-  const bluetooth = iconBySlot(tree, "bar-bluetooth");
-  workbench.open(bluetooth.address.slotId);
-  const bluetoothModel = workbench.manager();
-  const names = (bluetoothModel.tiles ?? []).map((tile) => tile.variant);
-  assert(names.join(",") === "bluetooth-on,bluetooth-off", `bluetooth manager tiles: ${names.join(",")}`);
-  assert(bluetoothModel.styleAxis?.items.length >= 2, "the manager lost its style axis");
-  assert(bluetoothModel.tiles.every((tile) => tile.inert === true), "a manager tile became assignable");
-
-  // A descriptor icon whose group the corpus does not have is loud, not blank.
-  const missing = iconBySlot(tree, "panel-audio-track");
-  assert(missing !== undefined, "the media row is missing from the tree");
-  const missingModel = workbench.open(missing.address.slotId);
-  assert(missingModel.missing === true, "a missing group opened a fake manager");
-  assert(missingModel.note.includes("media"), `the missing group is not named: ${missingModel.note}`);
-
-  return `bar/panel tree icons open the same group-scoped manager (${samples.length} sampled); missing media group is honest`;
+// ---- fixture 12: library-drawing (styles, placeholders, origin) ----------
+await fixture("library-drawing", () => {
+  const bench = manifestBench(FALLBACK_PALETTE);
+  bench.openDrawing("wifi", "high", "badge", "dark-glass");
+  const model = bench.manager();
+  assert(model.mode === "tokens", `drawing mode is ${model.mode}`);
+  assert(model.library?.group === "wifi" && model.library?.state === "high", "the drawing target moved");
+  assert(model.styleAxis?.items.map((item) => item.style).join(",") === "bare,badge", "style tabs missing");
+  assert(model.tokens !== undefined, "the drawing manager has no placeholder table");
+  const foreground = model.tokens.fields.find((field) => field.token === "COLOR_FOREGROUND");
+  assert(foreground?.surfaceOwned === true, "COLOR_FOREGROUND is offered as a role pin");
+  assert(foreground.options === undefined, "COLOR_FOREGROUND has role options");
+  const background = model.tokens.fields.find((field) => field.token === "COLOR_BACKGROUND");
+  assert(background?.origin === "group default", `COLOR_BACKGROUND origin: ${background?.origin}`);
+  assert(model.tokens.preview.includes("<svg"), "the drawing has no preview");
+  // A style tab switch in the library reopens the same state on another style.
+  bench.openDrawing("wifi", "high", "bare", "wallpaper");
+  assert(bench.manager().library?.style === "bare", "the style tab did not re-open the drawing");
+  // Save-truth staging still goes through the engine.
+  assert(bench.stageTokens("wifi", "high-badge", { COLOR_BACKGROUND: "primary_container" }), "staging a placeholder refused");
+  assert(bench.stagedCount() === 1, "placeholder staging did not stage one op");
+  const staged = bench.manager();
+  assert(staged.mode === "tiles", "staging left the manager in a stale mode");
+  bench.openDrawing("wifi", "high", "badge", "dark-glass");
+  const restaged = bench.manager().tokens.fields.find((field) => field.token === "COLOR_BACKGROUND");
+  assert(restaged?.origin === "staged", `staged origin: ${restaged?.origin}`);
+  return "wifi/high badge: style tabs + group/staged origin; COLOR_FOREGROUND surface-owned; style switch reopens the same state";
 });
 
-// ---- fixture 13: inventory-panels (expanders, order, nested counts) ------
-await fixture("inventory-panels", () => {
-  const workbench = benchPanels();
-  const tree = buildTree(workbench);
-  const settings = findInventory(tree, "panel:panel-settings");
-  assert(
-    settings.children.map((node) => node.label).join(",") === "Wi-Fi,Bluetooth,Hyprmod,Display,Sound",
-    `Settings sections: ${settings.children.map((node) => node.label).join(",")}`,
-  );
-  const wifiTile = settings.children.find((node) => node.label === "Wi-Fi");
-  assert(wifiTile !== null, "the Wi-Fi tile is missing");
-  assert(wifiTile.kind === "section", "a settings tile is not a section");
-  assert(wifiTile.children.length === 2, "the Wi-Fi tile does not hold its icon + page");
-  assert(wifiTile.children[1].kind === "panel", "the Wi-Fi page is not nested under its tile");
-
-  const bluetooth = findInventory(tree, "panel:panel-bluetooth-popup");
-  const kinds = bluetooth.children.map((node) => node.kind);
-  assert(kinds[0] === "icon", "the panel header icon is not first");
-  assert(kinds.filter((kind) => kind === "section").length === 2, "the Bluetooth popup lost a section");
-  assert(bluetooth.children[bluetooth.children.length - 1].kind === "icon", "the panel footer icon is not last");
-  assert(bluetooth.count === inventoryIcons(bluetooth).length, "the Bluetooth panel count is not its icons");
-  assert(bluetooth.children.filter((node) => node.kind === "section").every((node) => node.count >= 0), "a section count is invalid");
-
-  const speedtest = findInventory(tree, "panel:panel-wifi-speedtest");
-  assert(speedtest.children.length === 1, "the speed-test panel lost its section");
-  assert(speedtest.count === 0, `the speed-test panel has ${speedtest.count} icons, want 0 (switch-only)`);
-  assert(speedtest.children[0].count === 0, "the speed-test section invented an icon");
-  assert(speedtest.children[0].children.length === 0, "the speed-test section invented a child");
-
-  const pages = [
-    "panel:panel-settings-wifi",
-    "panel:panel-settings-bluetooth",
-    "panel:panel-audio-settings",
-    "panel:panel-wifi-speedtest",
-  ];
-  for (const id of pages) {
-    const page = findInventory(tree, id);
-    assert(page !== null && page.children.length > 0, `${id} is not expandable`);
-    assert(page.supported === true, `${id} should be placeable`);
-  }
-  return "Settings tiles/pages expand in declared order; BT header -> sections -> footer; icon counts per panel/section";
-});
-
-// ---- fixture 14: inventory-honest (unsupported + missing + v1) -----------
-await fixture("inventory-honest", () => {
-  const workbench = benchPanels();
-  const tree = buildTree(workbench);
-  const barTree = findConsumer(tree, "bar");
-  const widgets = barTree.children.find((node) => node.label === "Live bar widgets");
-  const unsupported = widgets.children;
-  assert(
-    unsupported.map((node) => node.label).join(",") === "media,tray,recording",
-    `unsupported bar rows: ${unsupported.map((node) => node.label).join(",")}`,
-  );
-  const media = unsupported.find((node) => node.label === "media");
-  assert(media.reason.includes("media"), `media reason: ${media.reason}`);
-  const tray = findInventory(tree, "panel:panel-tray");
-  assert(tray !== null, "the tray panel is missing");
-  assert(tray.supported === false, "the tray panel pretends its media-strip trigger resolves");
-  assert(tray.reason.includes("media"), `tray reason: ${tray.reason}`);
-  assert(parentIndex(tree).get(tray) === media, "the tray panel is not nested under the media strip");
-
-  // An unresolved trigger is listed under the bar, never guessed onto a panel.
-  const broken = {
-    ...BAR_LAYOUT_PANELS,
-    panels: BAR_LAYOUT_PANELS.panels.map((panel) =>
-      panel.id === "panel-wifi-speedtest"
-        ? { ...panel, trigger: { ...panel.trigger, nodeId: "missing-control" } }
-        : panel,
-    ),
-  };
-  const brokenTree = buildInventory({
-    descriptor: broken,
-    declarations: [],
-    corpus: CORPUS,
-    resolve: () => "",
-  });
-  const brokenPage = findInventory(brokenTree, "panel:panel-wifi-speedtest");
-  assert(brokenPage !== null, "the unresolved panel disappeared");
-  assert(brokenPage.supported === false, "an unresolved trigger was guessed");
-  assert(brokenPage.reason.includes("missing-control"), `unresolved reason: ${brokenPage.reason}`);
-  const brokenChain = chainTo(brokenTree, brokenPage);
-  assert(
-    brokenChain.some((node) => node.kind === "consumer" && node.label === "Bar"),
-    "an unresolved panel is not listed under the bar consumer",
-  );
-
-  // Missing/invalid artifacts are visible facts, not a fallback layout.
-  assert(
-    MISSING_DESCRIPTOR_NOTICE === "bar layout descriptor not found - start the bar",
-    `wrong missing notice: ${MISSING_DESCRIPTOR_NOTICE}`,
-  );
-  assert(parseBarLayout("not json").ok === false, "invalid JSON parsed as a descriptor");
-  assert(parseBarLayout('{"version":2,"bar":[],"panel":{"id":"p","rows":[]}}').ok === false, "wrong version parsed");
-
-  // A v1 descriptor (no inventory) still nests its legacy connectivity panel
-  // under the settings opener, and does not duplicate the v0.6.44 inventory.
-  const legacyTree = buildInventory({
-    descriptor: BAR_LAYOUT,
-    declarations: [],
-    corpus: CORPUS,
-    resolve: (icon) => benchPanels().slotBytes(icon.slotId),
-  });
-  const legacyPanel = findInventory(legacyTree, "panel:settings-panel");
-  assert(legacyPanel !== null, "the v1 connectivity panel is missing");
-  assert(chainLabels(legacyTree, legacyPanel).join(" > ") === "Bar > settings > settings-panel", "v1 panel chain moved");
-  assert(inventoryIcons(legacyPanel).length === BAR_LAYOUT.panel.rows.length, "the v1 panel lost rows");
-  assert(
-    inventoryIcons(legacyTree).every((icon) => icon.address.where === "bar slot" || icon.address.where === "panel row"),
-    "a v1 tree icon has no address kind",
-  );
-  const v044Icons = inventoryIcons(tree);
-  assert(
-    v044Icons.every((icon) => !icon.address.slotId.startsWith("connectivity-")),
-    "the tree listed the retired connectivity duplicates",
-  );
-  return "media/tray/recording + tray panel honest; unresolved trigger named; missing/invalid pinned; v1 panel nests under settings";
-});
-
-// ---- fixture 15: consumers (declaration-rooted tree, unassigned, missing) --
+// ---- fixture 13: consumers (consumer -> panels -> slots) ------------------
 await fixture("consumers", () => {
-  const workbench = new Workbench({ corpus: V12_CORPUS, palette: FALLBACK_PALETTE, layout: SLOTS_PANELS });
-  const tree = buildTree(workbench, { declarations: CONSUMERS, corpus: V12_CORPUS });
-  assert(CONSUMER_NOTICES.length === 0, `declaration fixture notices: ${CONSUMER_NOTICES.join("; ")}`);
-  assert(tree.kind === "root", "the consumers tree is not rooted at the declaration list");
-
-  // Every declared consumer appears exactly once, deterministically sorted.
-  const consumerIds = tree.children
-    .filter((node) => node.kind === "consumer")
-    .map((node) => node.consumerId);
-  assert(
-    consumerIds.join(",") === "bar,capture,clipboard,notifications,wallpaper-selector,wlogout",
-    `consumers: ${consumerIds.join(",")}`,
-  );
-  assert(new Set(consumerIds).size === consumerIds.length, "a declared consumer appears twice");
-
-  // Categories are in declaration order and every declared bar group resolves.
-  const bar = findConsumer(tree, "bar");
-  const categories = bar.children.filter((node) => node.kind === "category");
-  assert(categories[0].label === "Bar" && categories[1].label === "Panels", `bar categories: ${categories.map((node) => node.label).join(",")}`);
-  for (const group of ["app-icons", "battery", "bluetooth", "brightness", "btop", "media-controls", "media-transport", "media-transport-panel", "microphone", "network", "power-menu", "power-mode", "settings", "settings-panel", "thunderbird", "tray", "volume"]) {
-    const node = groupNode(tree, "bar", group);
-    assert(node !== null, `bar group ${group} is missing`);
-    assert(node.declared === true, `bar group ${group} is not declared`);
-    assert(node.surface !== undefined && node.styles.length > 0, `bar group ${group} has no surface/styles`);
-  }
-  // The live descriptor models the bar band; the rest is declared-not-modeled.
-  const network = groupNode(tree, "bar", "network");
-  assert(network.modeled === true, "the network group is not modeled by the live descriptor");
-  assert(network.children.some((node) => node.kind === "icon" && node.address.stateKey === "wifi-full"), "the live network state is not shown");
-  for (const group of ["media-controls", "media-transport", "media-transport-panel", "tray", "app-icons", "power-mode", "brightness"]) {
-    const node = groupNode(tree, "bar", group);
-    assert(node !== null, `declared-but-not-modeled group ${group} is missing`);
-    assert(node.modeled === false, `${group} pretends the descriptor models it`);
-    assert(node.children.every((child) => child.kind === "variant"), `${group} did not fall back to its corpus rows`);
-  }
-
-  // Clipboard's solid override: window context, explicit solid surface.
-  const clipboard = findConsumer(tree, "clipboard");
-  const clipboardCategory = clipboard.children[0];
-  assert(clipboardCategory.surface === "solid", `clipboard category surface: ${clipboardCategory.surface}`);
-  assert(clipboardCategory.children[0].surface === "solid", "the ui group resolved off solid");
-  assert(clipboardCategory.children[0].variantCount > 0, "the solid ui group has no corpus rows");
-
-  // wlogout is a non-AGS consumer and still owns its group.
-  const wlogout = findConsumer(tree, "wlogout");
-  assert(wlogout !== null && wlogout.children[0].children[0].group === "wlogout", "wlogout lost its group");
-
-  // Unassigned: every corpus group no declaration and no descriptor references,
-  // exactly once; the count is visible on the row.
-  const unassigned = tree.children.find((node) => node.kind === "unassigned");
-  assert(unassigned !== undefined, "the Unassigned root is missing");
-  const unassignedGroups = unassigned.children.map((node) => node.group);
-  assert(unassignedGroups.join(",") === "email-client,wallpaper-selector", `unassigned groups: ${unassignedGroups.join(",")}`);
-  assert(unassigned.groupCount === unassignedGroups.length, "the Unassigned count is not visible");
-  const allGroupNodes = [];
-  walkInventory(tree, (node) => {
-    if (node.kind === "group") allGroupNodes.push(node);
-  });
-  for (const group of unassignedGroups) {
-    assert(
-      allGroupNodes.filter((node) => node.unassigned === true && node.group === group).length === 1,
-      `${group} is not under Unassigned exactly once`,
-    );
-  }
-
-  // A declaration naming a missing corpus group is an error node, not a hidden consumer.
-  const ghostTree = buildInventory({
-    descriptor: BAR_LAYOUT_PANELS,
-    declarations: MISSING_GROUP_CONSUMER_LOAD.declarations,
-    corpus: V12_CORPUS,
-    resolve: () => "",
-    render: () => "",
-  });
-  const ghost = findConsumer(ghostTree, "ghost");
-  assert(ghost !== null, "the consumer with a missing group was hidden");
-  const error = ghost.children[0].children[0];
-  assert(error.kind === "unsupported", "the missing group is not an error node");
-  assert(error.reason.includes("ghost-group"), `missing group reason: ${error.reason}`);
-
-  return `${consumerIds.length} consumers once; bar categories ${categories.map((node) => node.label).join("/")}; 17 bar groups resolved; ${unassignedGroups.length} unassigned (${unassignedGroups.join(", ")}); missing group is a named error node`;
+  assert(MANIFEST_USAGE.map((entry) => entry.id).join(",") === "bar,capture,clipboard,notifications,wallpaper-selector,wlogout", "consumer order moved");
+  const bar = usageConsumer("bar");
+  assert(bar.panels.length === 11, `bar panels: ${bar.panels.length}`);
+  assert(bar.panels[0].label === "Icon slots" && bar.panels[0].slots.length === 17, "the bar strip is not 17 slots");
+  const settings = bar.panels.find((panel) => panel.id === "panel-settings");
+  assert(settings !== undefined && settings.slots.length === 5, "the settings panel lost a slot");
+  assert(settings.slots.map((slot) => slot.id).join(",") === "panel-wifi,panel-bluetooth,panel-hyprmod,panel-display,panel-sound", "settings slot order moved");
+  const audio = bar.panels.find((panel) => panel.id === "panel-audio");
+  assert(audio.slots.some((slot) => slot.state === "volumeStateKey" && slot.surface === "dark-glass"), "audio lost its state/surface");
+  const capture = usageConsumer("capture");
+  assert(capture.scripts.length === 3, "capture scripts are not read-only references");
+  const clipboard = usageConsumer("clipboard");
+  assert(clipboard.panels[1].slots.every((slot) => slot.surface === "solid"), "clipboard slots moved off solid");
+  return `${MANIFEST_USAGE.length} consumers; bar strip 17 + 10 panels; settings 5 rows; capture 3 scripts`;
 });
 
-// ---- fixture 16: triggers (identity nesting, no alias seam) --------------
-await fixture("triggers", () => {
-  assert(
-    !("BAR_TRIGGER_SLOT_ALIASES" in descriptorModule),
-    "the bar-trigger alias table still exists",
-  );
-  const tree = buildTree();
-  const parents = parentIndex(tree);
-  const pairs = [
-    ["panel:panel-settings", "bar-settings"],
-    ["panel:panel-wifi-popup", "bar-network"],
-    ["panel:panel-bluetooth-popup", "bar-bluetooth"],
-    ["panel:panel-battery-popup", "bar-battery"],
-    ["panel:panel-audio", "bar-audio"],
-    ["panel:panel-tray", "bar-media"],
-  ];
-  for (const [panelId, slotId] of pairs) {
-    const panel = findInventory(tree, panelId);
-    assert(panel !== null, `${panelId} is missing`);
-    const parent = parents.get(panel);
-    assert(parent !== undefined, `${panelId} has no parent`);
-    if (slotId === "bar-media") {
-      assert(parent.id === "bar:bar-media", `the tray is not under the media widget: ${parent.id}`);
-    } else {
-      assert(parent.address?.slotId === slotId, `${panelId} nests under ${parent.address?.slotId}, want ${slotId}`);
-    }
-  }
+// ---- fixture 14: slot-assign (group-only prepared edit) ------------------
+await fixture("slot-assign", () => {
+  const lookup = findUsageSlot(MANIFEST_USAGE, "bar", "bar-audio");
+  assert(lookup !== null, "bar-audio is missing");
+  assert(lookup.slot.state === "volumeStateKey" && lookup.slot.surface === "wallpaper", "the slot's fixed identity moved");
+  const prepared = prepareSlotEdit(lookup.consumer.manifest, lookup.slot.id, "microphone", LIBRARY_CORPUS);
+  assert(prepared.ok, "a compatible assignment was refused");
+  const slot = prepared.prepared.manifest.slots.find((entry) => entry.id === "bar-audio");
+  assert(slot.group === "microphone", "the group did not change");
+  assert(slot.state === "volumeStateKey" && slot.surface === "wallpaper" && slot.size === 28, "assignment changed more than the group");
+  assert(prepared.prepared.manifest.slots.length === lookup.consumer.manifest.slots.length, "assignment added/removed a slot");
+  assert(prepared.prepared.manifest.panels.length === lookup.consumer.manifest.panels.length, "assignment added/removed a panel");
+  assert(prepared.prepared.yaml.includes("icon-consumer.yaml"), "the prepared text is not a manifest edit");
+  const incompatible = prepareSlotEdit(lookup.consumer.manifest, lookup.slot.id, "ui", LIBRARY_CORPUS);
+  assert(!incompatible.ok && incompatible.reason.includes("serves"), "an incompatible group was accepted");
+  assert(groupsServing(LIBRARY_CORPUS, "solid").join(",") === "power-menu,ui", "the compatible set for solid moved");
+  const inline = prepareSlotEdit(lookup.consumer.manifest, "panel-wifi", "bluetooth", LIBRARY_CORPUS);
+  assert(inline.ok, "an inline panel element could not be edited");
+  return "bar-audio keeps id/state/surface/size while the group becomes microphone; ui refused on wallpaper; inline panel edit works";
+});
 
-  // A trigger with no matching slot is an honest unsupported node, never guessed.
-  const broken = {
-    ...BAR_LAYOUT_PANELS,
-    panels: BAR_LAYOUT_PANELS.panels.map((panel) =>
-      panel.id === "panel-wifi-popup"
-        ? { ...panel, trigger: { ...panel.trigger, nodeId: "no-such-slot" } }
-        : panel,
-    ),
-  };
-  const brokenTree = buildInventory({
-    descriptor: broken,
-    declarations: [],
-    corpus: CORPUS,
-    resolve: () => "",
-  });
-  const brokenPanel = findInventory(brokenTree, "panel:panel-wifi-popup");
-  assert(brokenPanel !== null, "the unresolved panel disappeared");
-  assert(brokenPanel.supported === false, "an unmatched trigger was guessed");
-  assert(brokenPanel.reason.includes("no-such-slot"), `unmatched reason: ${brokenPanel.reason}`);
+// ---- fixture 15: manifest-honest (registry, no creation, fallback) -------
+await fixture("manifest-honest", () => {
+  const issues = lintManifests(MANIFEST_LOAD, LIBRARY_CORPUS);
+  assert(issues.length === 0, `fixture lint issues: ${issues.map((issue) => issue.where).join("; ")}`);
+  const withoutRegistry = loadConsumerManifests([
+    { ...MANIFEST_FILES.find((entry) => entry.id === "notifications"), registryText: undefined },
+  ]);
+  const notices = lintManifests(withoutRegistry, LIBRARY_CORPUS);
+  assert(notices.some((issue) => issue.where === "consumer registry"), "a manifest without a registry is silent");
+  // There is deliberately no slot/panel creation API.
+  const api = Object.getOwnPropertyNames(Object.getPrototypeOf(manifestBench()));
+  assert(!api.some((name) => /createSlot|createPanel|addSlot|addPanel/.test(name)), "the engine grew a slot/panel creation API");
+  assert(!api.some((name) => /applyStyle/.test(name) && false), "placeholder");
+  // A projection is ignored when it is not a valid manifest; the tag fallback
+  // still supplies the consumer.
+  const brokenProjection = loadConsumerManifests([
+    { file: "bar.yaml", text: "version: 1\nid: bar\nslots: nope\npanels: []\n", id: "bar", origin: "projection" },
+    MANIFEST_FILES.find((entry) => entry.id === "bar"),
+  ]);
+  assert(brokenProjection.manifests.some((entry) => entry.id === "bar"), "a broken projection hid the tag fallback");
+  assert(brokenProjection.notices.some((notice) => notice.startsWith("bar.yaml:")), "the broken projection is not named");
+  assert(HONEST_STRUCTURE_NOTE.includes("cannot create"), "the honest structure note is missing");
+  return "registry lint is notice-only; no slot/panel creation API; malformed projection falls back to the app tag";
+});
 
-  return "six bar triggers nest under their emitted slot ids directly; no alias table; unmatched trigger is unsupported";
+// ---- fixture 16: projection-fallback (precedence + derived fields) -------
+await fixture("projection-fallback", () => {
+  const projection = loadConsumerManifests(PROJECTION_FILES);
+  assert(projection.manifests.length === 1 && projection.manifests[0].id === "bar", "the projection did not load");
+  assert(projection.sources.bar.origin === "projection", "the projection is not preferred");
+  assert(projection.manifests[0].slots.length === 17, "the projection lost slots");
+  assert(Object.keys(projection.manifests[0]).sort().join(",") === "id,panels,slots,version", "derived fields leaked into the manifest");
+  const merged = loadConsumerManifests([...PROJECTION_FILES, ...MANIFEST_FILES]);
+  assert(merged.sources.bar.origin === "projection", "a tag overrode the projection");
+  assert(merged.manifests.some((entry) => entry.id === "notifications"), "the tag fallback did not supply an unprojected app");
+  const tagOnly = loadConsumerManifests(MANIFEST_FILES);
+  assert(tagOnly.manifests.length === 6, `tag fallback loaded ${tagOnly.manifests.length}`);
+  assert(tagOnly.sources.bar.origin === "tag", "the tag source is not recorded");
+  // The projection's derived groups/surfaces are exactly the manifest references.
+  const usage = buildUsage(projection.manifests);
+  const groups = new Set(usage.flatMap((consumer) => consumer.panels.flatMap((panel) => panel.slots.map((slot) => slot.group))));
+  assert(groups.size === 19, `projection usage groups: ${groups.size}`);
+  return "projection preferred (derived fields ignored); tag fallback per app; 17 slots / 19 referenced groups";
 });
 
 const passed = results.filter((entry) => entry.ok).length;

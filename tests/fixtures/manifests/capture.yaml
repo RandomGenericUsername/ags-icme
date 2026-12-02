@@ -1,0 +1,51 @@
+# ags-capture-tool/icon-consumer.yaml — the capture app's consumer manifest
+# (doc 118 §4).
+#
+# ONE authored manifest: the capture window's panel, the five slots the AGS UI
+# binds, and the `scripts:` section for the preserved Python notifier's three
+# rendered variants. The AGS app reads this file through the build-generated
+# `icon-consumer.json` (no YAML parser ships) and `consumer-registry.json` names
+# the code seam. `scripts/gen-icon-consumer.mjs` converts + validates it with
+# `make consumer`; `make consumer-check` fails on drift.
+#
+# `capture-tool` is a single-surface group (`dark-glass`) in the corpus, shared
+# by the AGS UI and the Python notifier. The AGS slots are LITERAL variants:
+#   * camera/video  — the rail's Screenshot/Recording tabs (18 px)
+#   * pause/play    — the recording cluster's one toggle, two variants (16 px)
+#   * stop          — the cluster's stop button (16 px)
+# The app picks the pause/play slot by state; the manifest does not carry that
+# logic.
+#
+# The Python notifier (bin/capture-tool) is NOT an AGS consumer: it draws the
+# three tinted variants through the runtime-emitted manifest and keeps its own
+# constants. The `scripts:` section DECLARES that usage for the engine/bench; it
+# does not make the Python read this file.
+#
+# The trigger seam: the capture window is toggled by the `capture-ui` launcher
+# and the app holds `captureOpen` while a capture surface is up; the trigger
+# names the rail's camera slot and that open flag.
+version: 1
+id: capture
+
+slots:
+  - { id: capture-camera, group: capture-tool, surface: dark-glass, variant: camera, size: 18 }
+  - { id: capture-video, group: capture-tool, surface: dark-glass, variant: video, size: 18 }
+  - { id: capture-pause, group: capture-tool, surface: dark-glass, variant: pause, size: 16 }
+  - { id: capture-play, group: capture-tool, surface: dark-glass, variant: play, size: 16 }
+  - { id: capture-stop, group: capture-tool, surface: dark-glass, variant: stop, size: 16 }
+
+panels:
+  - id: capture-window
+    label: Capture window
+    trigger: { slot: capture-camera, open: captureOpen }
+    elements:
+      - { kind: icon, id: capture-window-camera, slot: capture-camera }
+      - { kind: icon, id: capture-window-video, slot: capture-video }
+      - { kind: icon, id: capture-window-pause, slot: capture-pause }
+      - { kind: icon, id: capture-window-play, slot: capture-play }
+      - { kind: icon, id: capture-window-stop, slot: capture-stop }
+
+scripts:
+  - { id: notify-camera, group: capture-tool, variant: camera-accent }
+  - { id: notify-video, group: capture-tool, variant: video-accent }
+  - { id: notify-warning, group: capture-tool, variant: warning-caution }

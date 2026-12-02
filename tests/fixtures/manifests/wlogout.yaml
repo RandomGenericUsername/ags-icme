@@ -1,0 +1,9 @@
+# tests/fixtures/manifests/wlogout.yaml - the non-AGS consumer, script-only.
+version: 1
+id: wlogout
+slots: []
+panels: []
+scripts:
+  - { id: wlogout-lock, group: wlogout, variant: lock }
+  - { id: wlogout-logout, group: wlogout, variant: logout }
+  - { id: wlogout-suspend, group: wlogout, variant: suspend }

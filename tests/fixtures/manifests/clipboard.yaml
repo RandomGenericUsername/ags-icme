@@ -1,0 +1,27 @@
+# ags-clipboard/icon-consumer.yaml — the clipboard window's consumer manifest
+# (dotfiles-v3 doc 118 §4, REQ-149).
+#
+# ONE authored manifest. The app reads it through the build-generated
+# `icon-consumer.json` (`make consumer`), resolves every `ui` glyph through a
+# slot lookup and ships `consumer-registry.json` as the code seam. The manifest
+# owns structure + icon bindings + the NAMES of code functions; the app owns the
+# logic and registers those names (`lib/consumer-registry.ts`).
+#
+# `ui` serves exactly one surface — `solid` — so both slots declare it. The kind
+# glyph is dynamic: `kindKey` is the registered state function that maps an item
+# kind (text/image/link/code/color/emoji) to the matching `ui` variant. The
+# search glyph is a literal variant slot.
+version: 1
+id: clipboard
+
+slots:
+  - { id: clipboard-kinds, group: ui, surface: solid, state: kindKey, size: 18 }
+  - { id: clipboard-search, group: ui, surface: solid, variant: search, size: 18 }
+
+panels:
+  - id: clipboard-window
+    label: Clipboard history
+    trigger: { slot: clipboard-search, open: clipboardOpen }
+    elements:
+      - { kind: icon, id: clipboard-kind-icon, slot: clipboard-kinds }
+      - { kind: icon, id: clipboard-search-icon, slot: clipboard-search }

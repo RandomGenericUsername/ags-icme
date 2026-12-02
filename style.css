@@ -750,3 +750,28 @@ window#icon-color-mapping-editor-window {
 .wb-resrow:hover { background-color: alpha(@on_surface, 0.06); }
 .wb-res-empty { color: @tertiary; font-size: 12px; padding: 8px 10px; }
 .wb-hint { color: @on_surface_variant; font-size: 10.5px; padding: 8px 10px; }
+
+/* Library-first bench chrome (REQ-019). */
+.wb-top { padding: 10px 14px 6px; }
+.wb-tabs { padding: 0 14px; border-bottom: 1px solid alpha(@on_surface, 0.09); }
+.wb-tab { background: none; border: none; box-shadow: none; border-radius: 0; color: @on_surface_variant; font-size: 12px; padding: 7px 12px; border-bottom: 2px solid transparent; }
+.wb-tab.wb-sel { color: @primary; border-bottom-color: @primary; background: none; }
+.wb-toolbar { padding: 8px 14px; }
+.wb-toolbar entry { background-color: alpha(@on_surface, 0.05); border: 1px solid alpha(@on_surface, 0.09); border-radius: 8px; color: @on_surface; }
+.wb-cat { color: @on_surface_variant; font-size: 10px; letter-spacing: 0.14em; font-weight: 700; padding: 9px 8px 3px; }
+.wb-badge { border-radius: 999px; padding: 1px 7px; font-size: 9.5px; }
+.wb-badge-used { color: @primary; background-color: alpha(@primary, 0.12); }
+.wb-badge-idle { color: @on_surface_variant; background-color: alpha(@on_surface, 0.07); }
+.wb-chip { border-radius: 6px; padding: 1px 5px; font-size: 9.5px; color: @on_surface_variant; background-color: alpha(@on_surface, 0.07); }
+.wb-chip-wallpaper { color: @primary; background-color: alpha(@primary, 0.12); }
+.wb-chip-dark-glass { color: @on_surface; background-color: alpha(#000000, 0.32); }
+.wb-chip-solid { color: @tertiary; background-color: alpha(@tertiary, 0.12); }
+.wb-script { color: @on_surface_variant; }
+.wb-inspector { padding: 12px 14px 18px; }
+.wb-ins-head { padding-bottom: 6px; }
+.wb-ins-title { color: @on_surface; font-size: 14px; font-weight: 700; }
+.wb-ins-name { color: @on_surface; font-size: 12px; }
+.wb-ins-meta { color: @on_surface_variant; font-size: 10.5px; }
+.wb-ins-row { padding: 5px 0; border-bottom: 1px solid alpha(@on_surface, 0.06); }
+.wb-code { font-family: monospace; font-size: 10.5px; color: @on_surface_variant; background-color: alpha(@on_surface, 0.04); border-radius: 9px; padding: 10px 11px; }
+.wb-tok-origin { color: @on_surface_variant; font-size: 9.5px; }

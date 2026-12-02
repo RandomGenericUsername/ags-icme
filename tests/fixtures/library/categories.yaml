@@ -1,0 +1,57 @@
+# categories.yaml — the icon library taxonomy (display grouping only).
+#
+# This is NOT a group map and NOT a consumer mapping. It answers "which shelf
+# does this icon concept sit on in the library?"; a group still lives exactly
+# once in `icons.yaml` and the categories carry no path, surface or consumer
+# destination. `make validate-icons` requires every group in `icons.yaml` to
+# appear in exactly one category here (or under an explicit `Uncategorized`
+# category), and rejects a category that names a group the corpus does not have.
+#
+# `Legacy · unassigned` is the reviewed home for dead-but-kept art: the groups
+# are retained so the corpus does not lose a drawing, but no live consumer
+# resolves them today.
+
+categories:
+  - name: Audio
+    groups:
+      - media
+      - microphone
+      - volume
+  - name: Connectivity
+    groups:
+      - bluetooth
+      - bluetooth-signal
+      - ethernet
+      - wifi
+      - wifi-radio
+      - wifi-status
+  - name: Power
+    groups:
+      - battery
+      - power-menu
+      - power-mode
+      - wlogout
+  - name: System
+    groups:
+      - brightness
+      - btop
+      - hyprmod
+      - settings
+      - wallpaper-progress
+  - name: Launchers
+    groups:
+      - app-icons
+      - thunderbird
+  - name: Interface
+    groups:
+      - capture-tool
+      - password
+      - tray
+      - ui
+  - name: Feedback
+    groups:
+      - info
+  - name: Legacy · unassigned
+    groups:
+      - email-client
+      - wallpaper-selector

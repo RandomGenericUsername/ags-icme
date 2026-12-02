@@ -9,7 +9,6 @@ import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../l
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, deriveSlots } from "../lib/workbench/layout.ts";
 import { panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
-import { buildInventory, findInventory, inventoryIcons, walkInventory } from "../lib/workbench/inventory.ts";
 import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
@@ -201,38 +200,6 @@ check(
     "the legacy panel rows are call sites",
     SLOTS_PANELS.filter((slot) => slot.id.startsWith("connectivity-")).length,
     5,
-  );
-
-  // The inventory (REQ-016) is the consumer tree: every panel nests under the
-  // control its trigger names; the tray's media strip is honestly unsupported.
-  const tree = buildInventory({
-    descriptor: BAR_LAYOUT_PANELS,
-    declarations: [],
-    corpus: CORPUS,
-    resolve: () => "",
-  });
-  const panelsInTree = [];
-  walkInventory(tree, (node) => {
-    if (node.kind === "panel") panelsInTree.push(node);
-  });
-  check("every panel is in the tree once", panelsInTree.length, 10);
-  check("the tree excludes the retired connectivity rows", inventoryIcons(tree).some((icon) => icon.address.slotId.startsWith("connectivity-")), false);
-  check("tree icons are descriptor slots", inventoryIcons(tree).length, 33);
-  check(
-    "the Bluetooth popup nests under the bar Bluetooth icon",
-    findInventory(tree, "panel:panel-bluetooth-popup") !== null,
-    true,
-  );
-  check(
-    "the settings Wi-Fi page nests under the Wi-Fi tile",
-    findInventory(tree, "panel:panel-settings-wifi") !== null,
-    true,
-  );
-  check("the tray panel is unsupported", findInventory(tree, "panel:panel-tray")?.supported, false);
-  check(
-    "the tray panel names its media-strip trigger",
-    findInventory(tree, "panel:panel-tray")?.reason.includes("media"),
-    true,
   );
 
   const panelBench = new Workbench({ corpus: CORPUS, layout: SLOTS_PANELS });

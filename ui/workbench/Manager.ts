@@ -11,7 +11,6 @@ import { Gtk } from "ags/gtk4";
 import type { ManagerModel, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
 import { PIN_ROLES } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
-import { wiringHint, type WiringHint } from "../../lib/workbench/consumers.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 export interface ManagerProps {
@@ -21,16 +20,16 @@ export interface ManagerProps {
   pickSvgFiles(): Promise<string[]>;
   /** Clear the selection (the manager's close glyph). */
   onClear?(): void;
-  /** The consumer that declares a group, or null when it is unassigned. */
-  consumerOf?(group: string): string | null;
+  /** Open the prepared-assignment panel for this group. */
+  onAssign?(group: string, surface: Surface): void;
 }
 
 export interface ManagerView {
   widget: Gtk.Widget;
   /** Select a slot and render its group-scoped manager. */
   show(slotId: string): void;
-  /** Show the read-only wiring hint for a group with no consumer. */
-  showWiring(hint: WiringHint): void;
+  /** Open one library drawing (group/state/style/surface). */
+  showDrawing(group: string, state: string, style: string, surface: Surface): void;
   rerender(): void;
   /** Show the "pick an icon" notice. */
   clear(): void;
@@ -101,7 +100,6 @@ export function Manager(props: ManagerProps): ManagerView {
   });
   host.append(scroll);
   let selectedSlot: string | null = null;
-  let wiring: WiringHint | null = null;
 
   function showEmpty(): void {
     scroll.set_child(
@@ -118,10 +116,6 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   function rerender(): void {
-    if (wiring !== null) {
-      scroll.set_child(wiringWidget(wiring));
-      return;
-    }
     if (selectedSlot === null) {
       showEmpty();
       return;
@@ -131,58 +125,20 @@ export function Manager(props: ManagerProps): ManagerView {
 
   function show(slotId: string): void {
     if (props.engine.slot(slotId) === undefined) return;
-    wiring = null;
     selectedSlot = slotId;
     props.engine.open(slotId);
     rerender();
   }
 
-  function showWiring(hint: WiringHint): void {
-    selectedSlot = null;
-    wiring = hint;
+  function showDrawing(group: string, state: string, style: string, surface: Surface): void {
+    const model = props.engine.openDrawing(group, state, style, surface);
+    selectedSlot = model.slotId;
     rerender();
   }
 
   function clear(): void {
     selectedSlot = null;
-    wiring = null;
     showEmpty();
-  }
-
-  function hintFor(group: string, surface: Surface): WiringHint {
-    const names = props.engine.groups[group]
-      ? Object.keys(props.engine.groups[group].variants)
-      : [];
-    return wiringHint(group, surface, names);
-  }
-
-  /** The read-only "wire a consumer" block (Unassigned groups and undeclared slots). */
-  function wiringWidget(hint: WiringHint): Gtk.Widget {
-    const card = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-wire"] });
-    card.append(label(`Wire a consumer - ${hint.group}`, "wb-wire-title"));
-    card.append(
-      note(
-        `group "${hint.group}" is not declared by any consumer. The snippets are ` +
-          `informational: this bench never writes into an app repo - a save touches only the corpus.`,
-      ),
-    );
-    card.append(section("Next steps"));
-    for (const step of hint.steps) card.append(label(step, "wb-wire-step", true));
-    card.append(section("Declaration entry"));
-    card.append(
-      label(
-        `${hint.consumerId} icon-consumers.yaml (surface ${hint.surface}, context ${hint.context})`,
-        "wb-wire-meta",
-        true,
-      ),
-    );
-    card.append(code(hint.declaration));
-    card.append(section("Call site"));
-    card.append(label("state-key form", "wb-wire-meta", true));
-    card.append(code(hint.stateCall));
-    card.append(label("variant form", "wb-wire-meta", true));
-    card.append(code(hint.variantCall));
-    return card;
   }
 
   function build(model: ManagerModel): Gtk.Widget {
@@ -221,16 +177,18 @@ export function Manager(props: ManagerProps): ManagerView {
     root.append(body);
 
     const activeGroup = groupOf(model);
-    if (props.consumerOf !== undefined && props.consumerOf(activeGroup) === null) {
-      body.append(wiringWidget(hintFor(activeGroup, model.surface)));
-    }
-
     if (model.surfaceNote) body.append(note(model.surfaceNote));
     if (model.styleAxis) {
       body.append(section("Style - how this surface is drawn"));
       const axis = new Gtk.Box({ spacing: 6, css_classes: ["wb-axis"] });
       for (const item of model.styleAxis.items) {
         const button = flatButton(item.style + (item.staged ? " *" : ""), ["wb-axisbtn"], () => {
+          if (model.library !== undefined) {
+            props.engine.openDrawing(model.library.group, model.library.state, item.style, model.library.surface);
+            props.onChanged();
+            rerender();
+            return;
+          }
           if (!props.engine.applyStyle(groupOf(model), item.style, model.surface)) {
             props.onToast(`${item.style} cannot render on ${model.surface}`);
             return;
@@ -279,7 +237,7 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   function groupOf(model: ManagerModel): string {
-    return props.engine.slot(model.slotId)?.group ?? "";
+    return model.library?.group ?? props.engine.slot(model.slotId)?.group ?? "";
   }
 
   // ---- tiles (inspection only) -------------------------------------------
@@ -482,7 +440,9 @@ export function Manager(props: ManagerProps): ManagerView {
     for (const field of fields) {
       const row = new Gtk.Box({ spacing: 6, css_classes: ["wb-tokrow"] });
       row.append(label(`{{${field.token}}}`, "wb-tok-name"));
-      if (field.family === "opacity") {
+      if (field.surfaceOwned === true) {
+        row.append(label("surface-owned (read-only)", "wb-tok-origin"));
+      } else if (field.family === "opacity") {
         const input = entry("0.5");
         input.set_text(field.value);
         input.set_hexpand(true);
@@ -492,6 +452,7 @@ export function Manager(props: ManagerProps): ManagerView {
         });
         values.set(field.token, field.value);
         row.append(input);
+        row.append(label(field.origin ?? "computed", "wb-tok-origin"));
       } else {
         const options = [...(field.options ?? [])];
         const dropdown = Gtk.DropDown.new_from_strings(options.map((option) => option || "(computed - no pin)"));
@@ -505,6 +466,7 @@ export function Manager(props: ManagerProps): ManagerView {
         });
         values.set(field.token, read());
         row.append(dropdown);
+        row.append(label(field.origin ?? "computed", "wb-tok-origin"));
       }
       box.append(row);
     }
@@ -612,12 +574,19 @@ export function Manager(props: ManagerProps): ManagerView {
     const rows = fieldRows(tokens.fields, values, refresh);
     body.append(rows);
     body.append(
-      flatButton("Stage these placeholders", ["wb-fbtn"], () => {
+      flatButton("Save staged placeholders", ["wb-fbtn"], () => {
         props.engine.stageTokens(tokens.group, tokens.variant, Object.fromEntries(values));
         props.onChanged();
         rerender();
       }),
     );
+    if (props.onAssign !== undefined) {
+      body.append(
+        flatButton("Assign this group to a slot...", ["wb-fbtn", "wb-ghost"], () => {
+          props.onAssign?.(tokens.group, model.surface);
+        }),
+      );
+    }
     body.append(
       flatButton("Cancel - stage nothing", ["wb-fbtn", "wb-ghost"], () => {
         props.engine.setMode("tiles");
@@ -638,11 +607,14 @@ export function Manager(props: ManagerProps): ManagerView {
     const shapeDrop = Gtk.DropDown.new_from_strings(shapeOptions);
     shapeDrop.set_selected(0);
     body.append(shapeDrop);
-    const tokenInput = entry(add.tokenHint);
-    body.append(tokenInput);
-    const roleOptions = PIN_ROLES.map((role) => (role === "" ? "(computed - no pin)" : role));
+    // COLOR_* only: OPACITY_* insertion is an itr verb gap, and the
+    // foreground/join role is surface-owned (doc 118 §3) - never offer it.
+    const addTokens = ["COLOR_ACCENT", "COLOR_CAUTION", "COLOR_BADGE_BG", "COLOR_ON_BADGE", "COLOR_HIGHLIGHT", "COLOR_CROSS"];
+    const tokenDrop = Gtk.DropDown.new_from_strings(addTokens);
+    body.append(tokenDrop);
+    const roleOptions = PIN_ROLES.filter((role) => role !== "" && role !== "on_backdrop");
     const roleDrop = Gtk.DropDown.new_from_strings(roleOptions);
-    const defaultRole = PIN_ROLES.indexOf("on_surface");
+    const defaultRole = roleOptions.indexOf("on_surface");
     roleDrop.set_selected(defaultRole >= 0 ? defaultRole : 0);
     body.append(roleDrop);
     const addError = label("", "wb-note", true);
@@ -651,12 +623,8 @@ export function Manager(props: ManagerProps): ManagerView {
       flatButton("Insert + pin", ["wb-fbtn", "wb-ghost"], () => {
         const selected = shapeDrop.get_selected();
         const target = selected > 0 ? add.targets[selected - 1] : undefined;
-        const token = tokenInput.get_text().trim().toUpperCase();
-        if (token === "") {
-          addError.set_label("name the token first (COLOR_HIGHLIGHT)");
-          return;
-        }
-        const role = PIN_ROLES[roleDrop.get_selected()] ?? "";
+        const token = addTokens[tokenDrop.get_selected()] ?? "";
+        const role = roleOptions[roleDrop.get_selected()] ?? "";
         const result = props.engine.addPlaceholder({
           group: tokens.group,
           variant: tokens.variant,
@@ -682,7 +650,7 @@ export function Manager(props: ManagerProps): ManagerView {
   return {
     widget: host,
     show,
-    showWiring,
+    showDrawing,
     rerender,
     clear,
     selected: () => selectedSlot,

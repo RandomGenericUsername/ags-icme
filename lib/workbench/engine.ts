@@ -316,6 +316,10 @@ export interface TokenField {
   value: string;
   /** COLOR_* role choices; absent for OPACITY_*. */
   options?: readonly string[];
+  /** Where the effective value comes from (the inspector's origin column). */
+  origin?: "group default" | "variant pin" | "staged" | "computed";
+  /** COLOR_FOREGROUND/COLOR_JOIN are surface-owned: no pin control. */
+  surfaceOwned?: boolean;
 }
 
 export interface ReuseHit {
@@ -327,6 +331,8 @@ export interface ManagerModel {
   mode: ManagerMode;
   width: number;
   slotId: string;
+  /** The library drawing this manager edits, when opened from the library. */
+  library?: { group: string; state: string; style: string; surface: Surface };
   title: string;
   where: string;
   stateKey: string;
@@ -474,6 +480,8 @@ export class Workbench {
   /** Blocked copy-on-write decisions the last plan found (preflight input). */
   private preflightNotes: string[] = [];
   private activeSlotId: string = DEFAULT_SLOT;
+  private librarySlot: Slot | null = null;
+  private drawing: { group: string; state: string; style: string; surface: Surface } | null = null;
   private mode: ManagerMode = "tiles";
   private importTarget: { group: string; surface: Surface; style?: string } | null = null;
   private proposal: ArtProposal = EMPTY_PROPOSAL;
@@ -570,7 +578,9 @@ export class Workbench {
   // -- reading (pure: never mutates) ---------------------------------------
 
   slot(slotId: string): Slot | undefined {
-    return this.slots.find((entry) => entry.id === slotId);
+    const slot = this.slots.find((entry) => entry.id === slotId);
+    if (slot !== undefined) return slot;
+    return this.librarySlot?.id === slotId ? this.librarySlot : undefined;
   }
 
   group(name: string): GroupDef | undefined {
@@ -613,7 +623,15 @@ export class Workbench {
   variantFor(groupName: string, stateKey: string, surface?: Surface): string | undefined {
     const group = this.groups[groupName];
     if (!group) return undefined;
+    if (this.drawing !== null && this.drawing.group === groupName && this.drawing.state === stateKey) {
+      return rowForState(group, stateKey, this.drawing.style);
+    }
     return rowForState(group, stateKey, this.styleOf(groupName, surface));
+  }
+
+  /** The drawing the library opened (null when the pane follows a call site). */
+  drawingTarget(): { group: string; state: string; style: string; surface: Surface } | null {
+    return this.drawing === null ? null : { ...this.drawing };
   }
 
   variantsOf(groupName: string): string[] {
@@ -778,6 +796,13 @@ export class Workbench {
   slotBytes(slotId: string): string {
     const slot = this.slot(slotId);
     if (!slot) return "";
+    if (this.librarySlot?.id === slotId && this.drawing !== null) {
+      const group = this.groups[this.drawing.group];
+      if (group === undefined) return "";
+      const variant = rowForState(group, this.drawing.state, this.drawing.style);
+      if (variant === undefined) return "";
+      return this.renderState(this.drawing.group, this.drawing.state, variant, this.drawing.surface, this.drawing.style);
+    }
     const variant = this.variantFor(slot.group, slot.stateKey, slot.surface);
     if (variant === undefined) return "";
     return this.render(slot.group, variant, slot.surface);
@@ -793,7 +818,33 @@ export class Workbench {
   // -- manager --------------------------------------------------------------
 
   open(slotId: string, mode: ManagerMode = "tiles"): ManagerModel {
-    if (this.slot(slotId)) this.activeSlotId = slotId;
+    if (this.slot(slotId)) {
+      this.activeSlotId = slotId;
+      if (this.librarySlot?.id !== slotId) {
+        this.drawing = null;
+        this.librarySlot = null;
+      }
+    }
+    this.mode = mode;
+    return this.manager();
+  }
+
+  /**
+   * Open one library drawing. The manager is group/state/style-scoped, not a
+   * call site: the pseudo-slot keeps the existing preview/token machinery and
+   * is never saved to a manifest.
+   */
+  openDrawing(
+    group: string,
+    state: string,
+    style: string,
+    surface: Surface,
+    mode: ManagerMode = "tokens",
+  ): ManagerModel {
+    const token = `library:${group}:${state}:${style}:${surface}`;
+    this.librarySlot = { id: token, group, surface, stateKey: state, where: "panel row", size: CHROME.panelIcon };
+    this.activeSlotId = token;
+    this.drawing = { group, state, style, surface };
     this.mode = mode;
     return this.manager();
   }
@@ -802,6 +853,7 @@ export class Workbench {
     this.mode = "tiles";
     this.importTarget = null;
     this.tokenTarget = null;
+    this.drawing = null;
   }
 
   activeSlot(): string {
@@ -829,13 +881,19 @@ export class Workbench {
       role: contract.role,
       sentence: contract.sentence,
     };
+    const library = this.drawing !== null ? { ...this.drawing } : undefined;
     const model: ManagerModel = {
       mode: this.mode,
       width: CHROME.managerWidth,
       slotId: slot.id,
-      title: group ? `${slot.group} - ${slot.where}` : `${slot.group} - not in the corpus`,
-      where: slot.where,
-      stateKey: slot.stateKey,
+      ...(library === undefined ? {} : { library }),
+      title: group
+        ? library === undefined
+          ? `${slot.group} - ${slot.where}`
+          : `${library.group} - ${library.state}`
+        : `${slot.group} - not in the corpus`,
+      where: library === undefined ? slot.where : `style ${library.style} - surface ${library.surface}`,
+      stateKey: library?.state ?? slot.stateKey,
       surface,
       ink,
     };
@@ -854,7 +912,7 @@ export class Workbench {
         `${slot.group} declares ${group.serves.join(" / ")} ink; this ${slot.where} asks for ` +
         `${surface} - the corpus has no row served on it.`;
     }
-    const slotStyle = this.styleOf(slot.group, surface);
+    const slotStyle = library?.style ?? this.styleOf(slot.group, surface);
     model.styleAxis = {
       items: this.stylesOf(slot.group).map((style) => ({
         style,
@@ -870,7 +928,10 @@ export class Workbench {
     if (this.mode === "tiles") {
       const style = slotStyle;
       const activeStyle = this.stagedStyles[slot.group]?.[style] ? style : undefined;
-      const liveVariant = this.variantFor(slot.group, slot.stateKey, surface);
+      const liveVariant =
+        library === undefined
+          ? this.variantFor(slot.group, slot.stateKey, surface)
+          : rowForState(group, library.state, library.style);
       // The grid is the SELECTED style's state rows, never every style's rows:
       // the style axis selects the set (BUG-003).
       model.tiles = this.tilesForStyle(slot.group, style).map(({ state, variant, hasRow }) => {
@@ -959,9 +1020,12 @@ export class Workbench {
     } else if (this.mode === "tokens") {
       const target = this.tokenTarget ?? {
         group: slot.group,
-        variant: this.variantFor(slot.group, slot.stateKey, surface) ?? "",
+        variant:
+          library === undefined
+            ? this.variantFor(slot.group, slot.stateKey, surface) ?? ""
+            : rowForState(group, library.state, library.style) ?? "",
         surface,
-        style: slotStyle,
+        style: library?.style ?? slotStyle,
       };
       model.tokens = {
         group: target.group,
@@ -999,6 +1063,11 @@ export class Workbench {
     if (tokenFamily(token) === "opacity") {
       return { token, family: "opacity", value: pinned !== "" ? pinned : fallback };
     }
+    // The foreground/join role is surface-owned (doc 118 §3): the row's ink is
+    // baked per surface and the UI must not offer a role pin for it.
+    if (token === "COLOR_FOREGROUND" || token === "COLOR_JOIN") {
+      return { token, family: "color", value: "", surfaceOwned: true };
+    }
     const options = [...PIN_ROLES];
     if (pinned !== "" && !options.includes(pinned)) options.push(pinned);
     return { token, family: "color", value: pinned, options };
@@ -1006,15 +1075,26 @@ export class Workbench {
 
   tokenFields(groupName: string, variant: string, surface: Surface, style?: string): TokenField[] {
     const template = this.artFor(groupName, variant, surface, style);
-    const pins = this.stagedTokens[groupName]?.[variant] ?? this.savedTokens[groupName]?.[variant] ?? {};
+    const staged = this.stagedTokens[groupName]?.[variant] ?? {};
+    const saved = this.savedTokens[groupName]?.[variant] ?? {};
     const row = this.groups[groupName]?.variants[variant];
     const groupPins = this.groups[groupName]?.groupPins ?? {};
     return tokenList(template).map((token) => {
-      const pinned = pins[token] ?? "";
-      if (tokenFamily(token) === "opacity") {
-        return this.fieldFor(token, pinned, row?.params[token] ?? groupPins[token] ?? "1");
-      }
-      return this.fieldFor(token, pinned, "");
+      const pinned = staged[token] ?? saved[token] ?? "";
+      const base =
+        tokenFamily(token) === "opacity"
+          ? this.fieldFor(token, pinned, row?.params[token] ?? groupPins[token] ?? "1")
+          : this.fieldFor(token, pinned, "");
+      if (base.surfaceOwned === true) return base;
+      const origin =
+        staged[token] !== undefined
+          ? "staged"
+          : row?.pins[token] !== undefined || row?.params[token] !== undefined
+            ? "variant pin"
+            : groupPins[token] !== undefined
+              ? "group default"
+              : "computed";
+      return { ...base, origin };
     });
   }
 
@@ -1048,8 +1128,8 @@ export class Workbench {
     this.tokenTarget = {
       group: slot.group,
       variant,
-      surface: slot.surface,
-      style: this.styleOf(slot.group, slot.surface),
+      surface: this.drawing?.surface ?? slot.surface,
+      style: this.drawing?.style ?? this.styleOf(slot.group, slot.surface),
     };
     this.mode = "tokens";
     return this.manager();

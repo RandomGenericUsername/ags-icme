@@ -23,7 +23,6 @@ import {
 import { readManifestRows, ManifestReadError } from "../lib/workbench/manifest-read.ts";
 import { extractShapes, isWellFormedSvg, withPaintPlaceholder } from "../lib/svg.ts";
 import { tokenizeForeground } from "../lib/workbench/serialize.ts";
-import { buildInventory, walkInventory } from "../lib/workbench/inventory.ts";
 import { malformedReason, parseBarLayout } from "../lib/workbench/descriptor.ts";
 import { CORPUS, ROWS, SLOTS } from "./corpus-fixture.mjs";
 
@@ -360,20 +359,6 @@ check("a normal icon is well-formed", isWellFormedSvg(SVG), true);
       },
     ],
   };
-  let inventory;
-  let threw = null;
-  try {
-    inventory = buildInventory({ descriptor: emitted, declarations: [], corpus: {}, resolve: () => "" });
-  } catch (error) {
-    threw = error;
-  }
-  ok("a malformed panel does not throw", threw === null);
-  const nodes = [];
-  walkInventory(inventory, (node) => nodes.push(node));
-  ok(
-    "a malformed panel becomes an unsupported node with a notice",
-    nodes.some((node) => node.kind === "unsupported" && (node.reason ?? "").includes("sections")),
-  );
   const parsed = parseBarLayout(JSON.stringify(emitted));
   check("the descriptor parses instead of rejecting", parsed.ok, true);
   ok("the malformed reason is preserved", malformedReason(parsed.value.panels[0]) !== undefined);

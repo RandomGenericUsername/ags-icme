@@ -72,8 +72,9 @@ another panel (`panel-wifi`, `panel-bluetooth`, `panel-audio-gear`,
 are identical to the emitted `bar[].slot` ids (`bar-settings`, `bar-network`,
 `bar-bluetooth`, `bar-battery`, `bar-audio`, `bar-media`); this fixture carries
 those v0.7.0 ids (Evidence: `ags-bar` v0.7.0 `bar/layout-table.ts` PANEL_TABLE
-`trigger.nodeId`). There is no alias table; `lib/workbench/inventory.ts` resolves
-a trigger directly and reports any trigger that resolves to no rendered control.
+`trigger.nodeId`). There is no alias table. The live descriptor is read for
+state/selection only since REQ-019; structure comes from the app manifests, and
+the descriptor's trigger ids remain the identity seam the bar emits.
 
 The fixture's panel shape/state is still the recorded v0.6.43 emitter output;
 only the six bar-level trigger ids were normalized to the v0.7.0 identity so the

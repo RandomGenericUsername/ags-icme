@@ -118,39 +118,48 @@ process.
 
 ## The Icon Workbench screen
 
-The window body is the workbench (REQ-149, `dotfiles-v3` slice 4b): one icon
-inventory, one manager pane, one footer. REQ-016 replaced the WYSIWYG desktop
-mirror with an inventory/hierarchy - re-drawing the desktop was more effort
-than the tool is worth.
+The window body is the workbench (doc 118 §8, REQ-019): library-first, with
+consumers and the prepared manifest edit beside it. The retired
+`icon-consumers.yaml` declarations are no longer read.
 
-- **Inventory** - the left pane is a tree of CONSUMERS -> declaration
-  categories -> resolved corpus groups -> live icon slots -> nested panels ->
-  their icons, plus an `Unassigned` root. Provisioning writes one
-  `<spine>/icon-consumers/<consumer>.yaml` per consumer; `lib/workbench/
-  consumers.ts` parses single declarations and list documents through the
-  platform's `readIconConsumerDeclaration`/`readIconConsumerList`, names a
-  malformed file or duplicate id in a notice, and skips it. `lib/workbench/
-  inventory.ts` builds the tree from those declarations and the warm corpus,
-  then refines the bar subtree with `ags-bar` v0.7.0's
-  `$XDG_STATE_HOME/ags/bar-layout.json`: every panel nests directly under the
-  emitted slot id its `trigger.nodeId` names (the trigger ids are the slot ids
-  now; there is no alias table), and each live row shows its current
-  state/selected art. A declared group the descriptor does not model (the
-  media/tray/app-icons/power-mode/brightness rows) stays visible as a
-  `declared by bar, not modeled by the live descriptor` row with its corpus
-  variants. A declaration that names a group the corpus lacks is a named error
-  node; the consumer is never hidden. A missing/unreadable descriptor still
-  leaves the declared consumers, the missing notice and `Unassigned`.
-- **Unassigned + wiring** - every corpus group no declaration and no descriptor
-  slot references is listed once under `Unassigned`, with the count visible.
-  Selecting one (or opening a live slot whose group has no consumer) shows the
-  read-only "Wire a consumer" panel: the exact declaration YAML entry and the
-  `iconByStateKey`/`iconByVariant` call-site pattern. The snippet is copyable
-  information; the bench never writes into an app repo and saves only the
-  corpus.
-- **Slots** - every icon call site is `(group, surface, state-key)`, derived
-  from the bar's emitted descriptor (`slotsFromBarLayout`); there is no
-  per-slot registry and no declared demo layout.
+- **Library** - the left pane starts from `categories.yaml` (the deployed
+  library taxonomy) and lists one entry per corpus group: states, styles and
+  the manifest slots that draw it ("used by"). Expanding a group shows its
+  **style tabs** (bare / badge) with the selected style's states; clicking a
+  state opens the drawing manager. A group absent from `categories.yaml` lands
+  under `Uncategorized`; a category naming a missing group is a notice. There
+  is no skin/surface picker: the palette is the system's and a group uses its
+  primary surface.
+- **Consumers** - apps are discovered from their manifests. A consumer has
+  panels, a panel has slots, and a slot binds a group on a surface with a
+  named state function or a literal variant. Selecting a slot opens the slot
+  inspector: consumer/panel/slot, surface, state/variant, the current group,
+  the compatible-group choice (only groups that serve the surface),
+  **Prepare manifest edit**, and **Open in library**. The prepared full
+  `icon-consumer.yaml` is written to the app checkout when one is discoverable
+  (uncommitted) and is always copyable; the slot id and state never change.
+- **Manifest** - the selected consumer's authored `icon-consumer.yaml`, exactly
+  the shape the app and the engine read. It is not a second declaration.
+- **Manifest source** - the engine projection at `<spine>/icon-consumers/
+  <id>.yaml` is preferred; when it is absent (or a projection is stale) the
+  installed app tag `<spine>/apps/<dir>/<tag>/icon-consumer.yaml` is the
+  fallback. `lib/workbench/manifests.ts` reads both through the platform
+  contract (`readConsumerManifest` / `readConsumerRegistry`), ignores the
+  projection's derived `groups`/`surfaces`, lints the corpus with
+  `lintConsumerManifest` and every code name with `lintConsumerNames`, and
+  reports malformed files/registries as notices. The live
+  `$XDG_STATE_HOME/ags/bar-layout.json` is still read for the current state and
+  selection, never for structure.
+- **No new structure** - slots and panels are authored in the app manifests;
+  this bench cannot create them (bar panel phase 2 is deferred). The honest
+  note is shown in both the Consumers view and the slot inspector.
+- **Drawing manager** - the v0.15 behavior is kept: `COLOR_*` pins a palette
+  role, `OPACITY_*` takes 0..1, every row names its origin
+  (group default / variant pin / staged), the preview is the save-truth bytes,
+  and **add placeholder** inserts a `COLOR_*` token at one shape or the whole
+  art. `COLOR_FOREGROUND` (and `COLOR_JOIN`) is surface-owned and read-only -
+  its ink is baked per surface by the skin, so it is never offered as a role
+  pin. Import/staging/save are the existing engine paths.
 - **Corpus** - the groups, styles, state tables and art are the authoring
   checkout's real `icons.yaml`, not a mockup subset. Structure (`surface`,
   `serves`, `styles`, `surface_styles`, `bar_mappings.states`, each row's
@@ -225,10 +234,12 @@ than the tool is worth.
 
 `lib/workbench/` is pure (node-testable): `layout.ts` (the slot address/types),
 `descriptor.ts` (the emitted artifact reader + slot derivation),
-`inventory.ts` (the consumer -> icon -> panel tree, counts and honest
-unsupported reasons), `manifest-read.ts` (the schema_major 2 row reader: surface, serves,
-styles, surface_styles, state table, per-row state/style), `corpus.ts` (the
-corpus model built from those rows plus the CLI's art table),
+`manifests.ts` (the platform manifest/registry loader, lint, categories,
+library and consumer/panel/slot views, and the prepared slot edit),
+`yaml.ts` (the small block/flow YAML reader+writer), `manifest-read.ts` (the
+schema_major 2 row reader: surface, serves, styles, surface_styles, state
+table, per-row state/style), `corpus.ts` (the corpus model built from those
+rows plus the CLI's art table),
 `manifest-verbs.ts` (pure argv builders for `itr manifest ...`), `art.ts`
 (surface contract, token-role fallbacks, the dashed empty placeholder),
 `serialize.ts` (import normalisation/parsing), `import.ts` (the token/ladder
@@ -243,43 +254,43 @@ the validated mockup:
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity, corpus,
-                                    # placeholder, inventory, inventory-manager,
-                                    # inventory-panels, inventory-honest,
-                                    # consumers, triggers - 16/16
+                                    # placeholder, library, library-drawing,
+                                    # consumers, slot-assign, manifest-honest,
+                                    # projection-fallback - 16/16
 node tests/workbench.mjs            # engine + corpus-reader unit suite
-node tests/consumers.mjs            # declaration loader/lint/wiring-hint suite
+node tests/consumers.mjs            # manifest loader/lint/library/usage/assign
 ```
 
-Both run inside `make test`. The suite runs against byte snapshots of the
-authoring checkout (`tests/fixtures/corpus/`: the v1.1.0 row-set plus the
-v1.2.0 live corpus `icons-v1.2.0.yaml`, 23 groups / 132 rows, and the template
-files for the exercised groups), so it is hermetic and still the real corpus;
-`ICME_CORPUS_MANIFEST=<live icons.yaml> node tests/workbench.mjs` parses the
-live checkout and asserts it agrees with the v1.2.0 snapshot. The `corpus`
-fixture is the regression: `network` must survive the v1.2.0 reader and a
-missing art table, and the slot must paint once the show lands. The `inventory`
-fixture builds `tests/fixtures/bar-layout-panels.json` (the recorded
-v0.6.43 panel shape with the v0.7.0 identity trigger ids): Bar first, every
-panel once under the control its trigger names (the Bluetooth bar icon ->
-Bluetooth popup -> its icons, Settings -> Wi-Fi page), counts per
-consumer/panel/group, and only descriptor-deployed groups. `inventory-manager`
-proves a tree icon opens the same group-scoped manager, `inventory-panels` pins
-expander order/counts, and `inventory-honest` pins the unsupported
-media/tray/recording rows, the unresolved-trigger reason, the missing/invalid
-notice and the v1 legacy panel. The `consumers` fixture uses
-`tests/fixtures/icon-consumers/` (bar generated shape, notifications, capture,
-clipboard solid override, wallpaper-selector, wlogout): six consumers once,
-declaration-ordered categories, 17 resolved bar groups, the declared-but-not-
-modeled rows, two Unassigned groups (email-client, wallpaper-selector), and a
-missing-group error node. `triggers` proves the six bar triggers nest natively
-and an unmatched trigger is an honest unsupported node.
-`tests/consumers.mjs` pins the loader's absent-directory, malformed-file,
-duplicate-id and list-document edges plus the wiring-hint content. The fixture file's header
-records the two honest adaptations: the mockup was a browser page (so `syntax`
-is module-load + ASCII-chrome audit and compile is `make typecheck`/`make
-bundle`), and GTK widget pixels are not measurable from node (so `paint` pins
-the icon sizes and every slot's save-truth bytes, while the GTK view renders
-them).
+Both run inside `make test`. The engine fixtures still run against byte
+snapshots of the authoring checkout (`tests/fixtures/corpus/`: the v1.1.0
+row-set plus the v1.2.0 live corpus `icons-v1.2.0.yaml`, 23 groups / 132 rows,
+and the template files for the exercised groups), so they are hermetic and
+still the real corpus; `ICME_CORPUS_MANIFEST=<live icons.yaml> node
+tests/workbench.mjs` parses the live checkout and asserts it agrees with the
+v1.2.0 snapshot. The `corpus` fixture is the regression: `network` must survive
+the v1.2.0 reader and a missing art table, and the slot must paint once the
+show lands.
+
+The REQ-019 fixtures use the real v1.5.0 family corpus
+(`tests/fixtures/library/icons.yaml` + `categories.yaml`), the bar/app
+manifests (`tests/fixtures/manifests/`, 17 slots / 10 panels, registries, and
+a projection copy with derived `groups`/`surfaces`). `library` pins the eight
+categories, one entry per group, wifi bare/badge and the used-by references;
+`library-drawing` pins the style tabs, the surface-owned foreground and the
+placeholder origin; `consumers` pins consumer -> panels -> slots (bar strip 17,
+10 panels, capture scripts as read-only); `slot-assign` proves the prepared
+edit changes only the slot's group, refuses a group that does not serve the
+surface and never adds slots/panels; `manifest-honest` pins the registry
+notice, the absence of a creation API and the malformed-projection fallback;
+`projection-fallback` proves the projection wins, derived fields are ignored
+and the installed tag supplies unprojected apps. `tests/consumers.mjs` pins the
+loader's malformed/duplicate edges, projection precedence, categories,
+library and usage models, the registry lint and the assignment rules. The
+fixture file's header records the two honest adaptations: the mockup was a
+browser page (so `syntax` is module-load + ASCII-chrome audit and compile is
+`make typecheck`/`make bundle`), and GTK widget pixels are not measurable from
+node (so `paint` pins the icon sizes and every slot's save-truth bytes, while
+the GTK view renders them).
 
 ## Legacy editing flow (shell library)
 
@@ -332,19 +343,18 @@ substitution change lands in both repos plus the fixture.
 
 ## Local development
 
-The program tuple is `ags-platform` `v1.8.1` (Generations v3 Appearance
+The program tuple is `ags-platform` `v1.9.0` (Generations v3 Appearance
 consumer with the required `surface.window` role, the desktop descriptor types
-with the full panel inventory, the media-controls/settings icon-registry
-release, and the consumer icon-usage contract:
-`readIconConsumerDeclaration`, `readIconConsumerList`, `lintIconConsumers`,
-`iconConsumerCategorySurface`) / `contracts`
+with the full panel inventory, and the consumer-manifest contract:
+`readConsumerManifest`, `readConsumerRegistry`, `lintConsumerManifest`,
+`lintConsumerNames`) / `contracts`
 `v0.14.0` (generation + appearance token vocabulary plus the host-defaults,
 format-aware-consumer and window-role vocabulary) / `dotfiles-assets`. Those
 tags are local-only in this run; the local gates use a gitignored symlink under
 `.dev/`.
 
 ```sh
-ln -s ../../../ags-platform .dev/ags-platform/v1.8.1   # or use AGS_PLATFORM_DEV
+ln -s ../../../ags-platform .dev/ags-platform/v1.9.0   # or use AGS_PLATFORM_DEV
 make test          # pure unit tests (Node only)
 make conformance   # manifest + handler + template gate
 make drift         # shared event client <-> contracts drift gate
@@ -382,8 +392,8 @@ lib/substitute.ts           family-typed {{PLACEHOLDER}} substitution (pure)
 lib/targets.ts              pure installed/repo target paths (node-tested)
 lib/workbench/layout.ts     slot address/types + icon sizes
 lib/workbench/descriptor.ts bar-layout.json reader + slot derivation
-lib/workbench/consumers.ts  declaration reader/lint + wiring hint (pure)
-lib/workbench/inventory.ts  consumers -> categories -> groups -> live tree
+lib/workbench/manifests.ts  manifest/registry loader, library + usage views (pure)
+lib/workbench/yaml.ts       small YAML reader/writer for manifests/categories
 lib/workbench/manifest-read.ts  icons.yaml row reader (surface/styles/states)
 lib/workbench/corpus.ts     corpus model: rows + art -> resolved groups
 lib/workbench/manifest-verbs.ts pure `itr manifest ...` argv builders
@@ -397,7 +407,8 @@ lib/icme-saved.ts           pure `icme.saved` emit shape (generated binding)
 lib/icme-saved-gio.ts       hub `Emit` transport (GJS)
 lib/generated/contract.ts   VENDORED generated event contract (pinned)
 ui/                         EditorWindow + the workbench view
-ui/workbench/               inventory, manager, drawer, save executor
+ui/workbench/               library/consumers tree, inspectors, drawing manager,
+                            drawer, save executor
 tests/                      pure library suites, publisher smoke, drift,
                             manifest/handler/template conformance
 tickets/                    LIFECYCLE, INDEX, _template, this repo's tickets

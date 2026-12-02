@@ -1,36 +1,41 @@
-// The consumer-declaration suite (REQ-018).
+// The consumer-manifest suite (doc 118, REQ-019).
 //
-// Covers the pure loader edges (single declaration, list document, absent dir,
-// malformed file, duplicate id, a group the corpus does not declare), the
-// platform lint against the loaded corpus, and the wiring-hint content. The
-// declaration-rooted tree itself is exercised by `workbench-fixtures.mjs`.
+// Covers the platform reader path, projection-vs-tag precedence, derived-field
+// stripping, registry lint, the categories taxonomy, the library used-by view,
+// the consumer -> panels -> slots view and the prepared slot edit. The GTK
+// wiring and the 16 acceptance fixtures live in `workbench-fixtures.mjs`.
 //
 // Run with plain node: `node tests/consumers.mjs` from the repo root.
 
 import fs from "node:fs";
 import path from "node:path";
-import { iconConsumerCategorySurface } from "ags-platform/ports/icon-consumers";
 import {
-  collectConsumerDeclarations,
-  consumerIdForGroup,
-  declaredGroups,
+  buildLibrary,
+  buildUsage,
+  findUsageSlot,
+  groupsServing,
   iconGroupLookup,
-  lintDeclarations,
-  parseConsumerDocument,
-  parseConsumerYaml,
-  suggestedContext,
-  wiringHint,
-} from "../lib/workbench/consumers.ts";
+  lintManifests,
+  loadConsumerManifests,
+  manifestId,
+  manifestYaml,
+  prepareSlotEdit,
+  readCategories,
+  readManifestText,
+  usageByGroup,
+} from "../lib/workbench/manifests.ts";
+import { parseYaml } from "../lib/workbench/yaml.ts";
 import {
-  BAD_CONSUMER_LOAD,
-  CONSUMER_FIXTURES,
-  CONSUMER_LOAD,
-  CONSUMERS,
-  CONSUMER_NOTICES,
-  DUPLICATE_CONSUMER_LOAD,
-  LIST_CONSUMER_LOAD,
-  MISSING_GROUP_CONSUMER_LOAD,
-  V12_CORPUS,
+  LIBRARY_CORPUS,
+  LIBRARY_TAXONOMY,
+  MANIFEST_FILES,
+  MANIFEST_LIBRARY,
+  MANIFEST_LOAD,
+  MANIFEST_NOTICES,
+  MANIFEST_USAGE,
+  MANIFESTS,
+  PROJECTION_FILES,
+  PROJECTION_LOAD,
 } from "./corpus-fixture.mjs";
 
 let failures = 0;
@@ -48,10 +53,11 @@ function ok(name, condition) {
   check(name, Boolean(condition), true);
 }
 
-const byId = (id) => CONSUMERS.find((declaration) => declaration.id === id);
+const byId = (id) => MANIFESTS.find((manifest) => manifest.id === id);
+const usageById = (id) => MANIFEST_USAGE.find((consumer) => consumer.id === id);
 
-// ---- the valid provisioned directory -------------------------------------
-check("the fixture directory loads every consumer once", CONSUMERS.map((entry) => entry.id), [
+// ---- the valid fixture manifests ----------------------------------------
+check("the fixture directory loads every consumer once", MANIFESTS.map((entry) => entry.id), [
   "bar",
   "capture",
   "clipboard",
@@ -59,150 +65,228 @@ check("the fixture directory loads every consumer once", CONSUMERS.map((entry) =
   "wallpaper-selector",
   "wlogout",
 ]);
-check("a clean directory has no notices", CONSUMER_NOTICES, []);
-check("the bar declaration keeps its generated 17 groups", byId("bar").groups.length, 17);
-check("the bar categories are in declaration order", byId("bar").categories.map((entry) => entry.label), [
-  "Bar",
-  "Panels",
+check("a clean manifest set has no notices", MANIFEST_NOTICES, []);
+check("the bar manifest carries 17 slots", byId("bar").slots.length, 17);
+check("the bar manifest carries 10 panels", byId("bar").panels.length, 10);
+check("the bar manifest id is the app id", byId("bar").id, "bar");
+check("capture keeps its scripts section", byId("capture").scripts.map((entry) => entry.id), [
+  "notify-camera",
+  "notify-video",
+  "notify-warning",
 ]);
-check("the bar opens its panels from the emitted slot ids", byId("bar").categories[1].opens_from, [
-  "bar-settings",
-  "bar-network",
-  "bar-bluetooth",
-  "bar-battery",
-  "bar-audio",
-  "bar-media",
-]);
-check("notifications owns wallpaper-progress on dark-glass", [
-  byId("notifications").groups,
-  iconConsumerCategorySurface(byId("notifications").categories[0]),
-], [["wallpaper-progress"], "dark-glass"]);
-check("capture owns capture-tool on dark-glass", [
-  byId("capture").groups,
-  iconConsumerCategorySurface(byId("capture").categories[0]),
-], [["capture-tool"], "dark-glass"]);
-check("clipboard's window category resolves solid by override", [
-  byId("clipboard").categories[0].context,
-  byId("clipboard").categories[0].surface,
-  iconConsumerCategorySurface(byId("clipboard").categories[0]),
-], ["window", "solid", "solid"]);
-check("wallpaper-selector owns the shared ui group", byId("wallpaper-selector").groups, ["ui"]);
-check("wlogout is a non-AGS consumer on wallpaper", [
-  byId("wlogout").groups,
-  iconConsumerCategorySurface(byId("wlogout").categories[0]),
-], [["wlogout"], "wallpaper"]);
+check("a slot has exactly one state or variant", byId("bar").slots[6], {
+  id: "bar-audio",
+  group: "volume",
+  surface: "wallpaper",
+  state: "volumeStateKey",
+  size: 28,
+});
 
-// ---- a list document ------------------------------------------------------
-check("a list document yields every consumer", LIST_CONSUMER_LOAD.declarations.map((entry) => entry.id), [
+// ---- projection precedence + derived fields -------------------------------
+check("the projection fixture loads", PROJECTION_LOAD.manifests.map((entry) => entry.id), ["bar"]);
+check("the projection source is recorded as projection", PROJECTION_LOAD.sources.bar.origin, "projection");
+check("derived projection fields are ignored", {
+  slots: PROJECTION_LOAD.manifests[0].slots.length,
+  panels: PROJECTION_LOAD.manifests[0].panels.length,
+}, { slots: 17, panels: 10 });
+check("the projection reader sees no derived keys", Object.keys(PROJECTION_LOAD.manifests[0]).sort(), [
+  "id",
+  "panels",
+  "slots",
+  "version",
+]);
+{
+  const merged = loadConsumerManifests([...PROJECTION_FILES, ...MANIFEST_FILES]);
+  check("a projection wins over the tag for the same id", merged.sources.bar.origin, "projection");
+  ok("the tag still supplies every app the projection omitted", merged.manifests.some((entry) => entry.id === "notifications"));
+}
+
+// ---- malformed + duplicate + fallback edges ------------------------------
+{
+  const broken = loadConsumerManifests([
+    { file: "broken.yaml", text: "version: 1\nid: broken\nslots: nope\npanels: []\n", id: "broken", origin: "tag" },
+    { file: "good.yaml", text: MANIFEST_FILES.find((entry) => entry.id === "notifications").text, id: "notifications", origin: "tag" },
+  ]);
+  check("a malformed manifest is skipped, its neighbour still loads", broken.manifests.map((entry) => entry.id), ["notifications"]);
+  ok("the malformed notice names the file", broken.notices.some((notice) => notice.startsWith("broken.yaml:")));
+}
+{
+  const duplicate = loadConsumerManifests([
+    MANIFEST_FILES.find((entry) => entry.id === "bar"),
+    { ...MANIFEST_FILES.find((entry) => entry.id === "bar"), file: "bar-copy.yaml" },
+  ]);
+  check("a duplicate id keeps the first", duplicate.manifests.map((entry) => entry.id), ["bar"]);
+  ok("the duplicate notice names both files", duplicate.notices.some((notice) => notice.includes("bar-copy.yaml") && notice.includes("bar.yaml")));
+}
+
+// ---- registry + corpus lint ----------------------------------------------
+check("the fixtures pass the corpus + registry lint", lintManifests(MANIFEST_LOAD, LIBRARY_CORPUS), []);
+{
+  const bar = byId("bar");
+  const brokenRegistry = {
+    ...bar,
+    slots: bar.slots.map((slot, index) =>
+      index === 6 && "state" in slot ? { ...slot, state: "ghostStateKey" } : slot,
+    ),
+  };
+  const issue = lintManifests(
+    { manifests: [brokenRegistry], registries: MANIFEST_LOAD.registries, notices: [], sources: {} },
+    LIBRARY_CORPUS,
+  );
+  ok("an unregistered state name is a lint issue", issue.some((entry) => entry.message.includes("ghostStateKey")));
+}
+{
+  const withoutRegistry = loadConsumerManifests([
+    { ...MANIFEST_FILES.find((entry) => entry.id === "notifications"), registryText: undefined },
+  ]);
+  const issues = lintManifests(withoutRegistry, LIBRARY_CORPUS);
+  ok("a manifest with code names but no registry is an honest notice", issues.some((entry) => entry.where === "consumer registry"));
+}
+check("the platform lookup is built from the corpus", Object.keys(iconGroupLookup(LIBRARY_CORPUS)).length, Object.keys(LIBRARY_CORPUS).length);
+
+// ---- categories taxonomy --------------------------------------------------
+check("the taxonomy is categories.yaml order", LIBRARY_TAXONOMY.categories.map((entry) => entry.name), [
+  "Audio",
+  "Connectivity",
+  "Power",
+  "System",
+  "Launchers",
+  "Interface",
+  "Feedback",
+  "Legacy · unassigned",
+]);
+check("Connectivity is the wifi/bluetooth shelf", LIBRARY_TAXONOMY.categories[1].groups, [
+  "bluetooth",
+  "bluetooth-signal",
+  "ethernet",
+  "wifi",
+  "wifi-radio",
+  "wifi-status",
+]);
+check("every corpus group is listed exactly once", MANIFEST_LIBRARY.sections.reduce((total, section) => total + section.groups.length, 0), 27);
+check("the library has no category notices", MANIFEST_LIBRARY.notices, []);
+{
+  const withExtra = { ...LIBRARY_CORPUS, "email-unread": { ...LIBRARY_CORPUS.volume, group: "email-unread" } };
+  const library = buildLibrary(withExtra, LIBRARY_TAXONOMY, {});
+  const uncategorized = library.sections.find((section) => section.name === "Uncategorized");
+  check("a group absent from categories.yaml lands under Uncategorized", uncategorized.groups.map((entry) => entry.id), ["email-unread"]);
+}
+{
+  const taxonomy = readCategories("categories:\n  - name: Ghost\n    groups:\n      - no-such-group\n");
+  const library = buildLibrary(LIBRARY_CORPUS, taxonomy, {});
+  ok("a category naming a missing group is a notice", library.notices.some((notice) => notice.includes("no-such-group")));
+}
+check("no taxonomy means one Uncategorized shelf", buildLibrary(LIBRARY_CORPUS, null, {}).sections.map((section) => section.name), ["Uncategorized"]);
+
+// ---- the library used-by view --------------------------------------------
+{
+  const wifi = MANIFEST_LIBRARY.sections
+    .flatMap((section) => section.groups)
+    .find((group) => group.id === "wifi");
+  check("wifi is one group with bare/badge styles", wifi.styles, ["bare", "badge"]);
+  ok("wifi is used by manifest slots", wifi.usedBy.length > 0);
+  ok("wifi's used-by names the bar slot", wifi.usedBy.some((slot) => slot.id === "bar-network"));
+  check("the wifi group has one entry", MANIFEST_LIBRARY.sections.flatMap((section) => section.groups).filter((group) => group.id === "wifi").length, 1);
+}
+
+// ---- consumer -> panels -> slots -----------------------------------------
+check("the usage view has every consumer", MANIFEST_USAGE.map((entry) => entry.id), [
+  "bar",
+  "capture",
+  "clipboard",
   "notifications",
+  "wallpaper-selector",
   "wlogout",
 ]);
-check("a list document has no notices", LIST_CONSUMER_LOAD.notices, []);
-
-// ---- an absent directory --------------------------------------------------
 {
-  const absent = path.join(CONSUMER_FIXTURES, "icon-consumers-absent");
-  check("the absent-directory fixture really is absent", fs.existsSync(absent), false);
-  const empty = collectConsumerDeclarations([]);
-  check("an absent directory loads no declarations", empty.declarations, []);
-  check("an absent directory is not an error", empty.notices, []);
+  const bar = usageById("bar");
+  check("the bar usage has the strip plus 10 panels", bar.panels.length, 11);
+  check("the bar strip is the first panel", bar.panels[0].label, "Icon slots");
+  check("the bar strip has the 17 top-level slots", bar.panels[0].slots.length, 17);
+  ok("a panel element is a slot in its panel", bar.panels.some((panel) => panel.id === "panel-settings" && panel.slots.some((slot) => slot.id === "panel-wifi")));
+  const audio = bar.panels.find((panel) => panel.id === "panel-audio");
+  ok("an audio panel row resolves its state function", audio.slots.some((slot) => slot.state === "volumeStateKey"));
+  const lookup = findUsageSlot(MANIFEST_USAGE, "bar", "panel-audio-output-slider");
+  check("a slot lookup names consumer/panel/slot", [lookup.consumer.id, lookup.panel.id, lookup.slot.id], [
+    "bar",
+    "panel-audio",
+    "panel-audio-output-slider",
+  ]);
+  check("wallpaper-selector is one slot", usageById("wallpaper-selector").panels[1].slots.length, 1);
+  check("wlogout has read-only scripts and no slots", [
+    usageById("wlogout").scripts.length,
+    usageById("wlogout").panels.reduce((total, panel) => total + panel.slots.length, 0),
+  ], [3, 0]);
+  check("the used-by map keys every slot group", Object.keys(usageByGroup(MANIFEST_USAGE)).sort(), [...new Set(MANIFEST_USAGE.flatMap((consumer) => consumer.panels.flatMap((panel) => panel.slots.map((slot) => slot.group))))].sort());
 }
 
-// ---- a malformed file -----------------------------------------------------
-check("a malformed file is skipped, its neighbour still loads", BAD_CONSUMER_LOAD.declarations.map((entry) => entry.id), [
-  "good",
-]);
-ok(
-  "the malformed notice names the file",
-  BAD_CONSUMER_LOAD.notices.some((notice) => notice.startsWith("broken.yaml:")),
-);
-
-// ---- a duplicate consumer id ---------------------------------------------
-check("a duplicate id keeps the first declaration", DUPLICATE_CONSUMER_LOAD.declarations.map((entry) => entry.id), [
-  "duplicate",
-]);
-ok(
-  "the duplicate notice names the consumer and both files",
-  DUPLICATE_CONSUMER_LOAD.notices.some(
-    (notice) => notice.includes('"duplicate"') && notice.includes("a.yaml") && notice.includes("b.yaml"),
-  ),
-);
-
-// ---- a group the corpus does not declare ---------------------------------
-check("the missing-group declaration still loads", MISSING_GROUP_CONSUMER_LOAD.declarations.map((entry) => entry.id), [
-  "ghost",
-]);
+// ---- assignment: only groups serving the slot surface --------------------
 {
-  const issues = lintDeclarations(MISSING_GROUP_CONSUMER_LOAD.declarations, V12_CORPUS);
-  check("the platform lint names the missing group", issues.map((issue) => issue.group), ["ghost-group"]);
-  ok("the missing-group message says the manifest does not declare it", issues[0].message.includes("does not declare"));
-}
-check("the valid declarations pass the platform surface lint", lintDeclarations(CONSUMERS, V12_CORPUS), []);
-
-// ---- ownership + wiring hint ---------------------------------------------
-{
-  check("declaredGroups is the union", [...declaredGroups(CONSUMERS)].length, 21);
-  check("clipboard owns ui", consumerIdForGroup(CONSUMERS, "ui"), "clipboard");
-  check("the first declaration that owns ui wins deterministically", consumerIdForGroup(CONSUMERS, "ui"), "clipboard");
-  check("an unassigned group has no consumer", consumerIdForGroup(CONSUMERS, "email-client"), null);
-}
-{
-  const wallpaper = wiringHint("email-client", "wallpaper", ["mail", "mail-unread"]);
-  ok("the wallpaper hint suggests the bar context", wallpaper.context === "bar");
-  ok("the declaration snippet names the group", wallpaper.declaration.includes("      - email-client"));
-  ok("the declaration snippet names the surface", wallpaper.declaration.includes("  - wallpaper"));
-  ok("the declaration snippet is a versioned declaration", wallpaper.declaration.includes("version: 1"));
-  ok("the state-key call site names group/surface", wallpaper.stateCall === 'iconByStateKey("email-client", "wallpaper", (state) => state.stateKey)');
-  ok("the variant call site is copyable", wallpaper.variantCall === 'iconByVariant("email-client", "wallpaper", (state) => "mail")');
-  ok("the steps forbid writing an app repo", wallpaper.steps.some((step) => step.includes("never writes into an app repo")));
-
-  const solid = wiringHint("ui", "solid");
-  check("solid suggests the overlay context", [solid.context, suggestedContext("solid")], ["overlay", "overlay"]);
-  const glass = wiringHint("capture-tool", "dark-glass");
-  check("dark-glass suggests the window context", [glass.context, suggestedContext("dark-glass")], ["window", "window"]);
+  check("solid is served by power-menu and ui", groupsServing(LIBRARY_CORPUS, "solid"), ["power-menu", "ui"]);
+  const bar = byId("bar");
+  const audio = findUsageSlot(MANIFEST_USAGE, "bar", "bar-audio");
+  const prepared = prepareSlotEdit(audio.consumer.manifest, audio.slot.id, "microphone", LIBRARY_CORPUS);
+  ok("a compatible group prepares", prepared.ok);
+  if (prepared.ok) {
+    const slot = prepared.prepared.manifest.slots.find((entry) => entry.id === "bar-audio");
+    check("assignment changes only the group", [slot.id, slot.group, slot.surface, slot.state, slot.size], [
+      "bar-audio",
+      "microphone",
+      "wallpaper",
+      "volumeStateKey",
+      28,
+    ]);
+    check("the prepared manifest keeps the slot count", prepared.prepared.manifest.slots.length, bar.slots.length);
+    check("the prepared manifest keeps the panel count", prepared.prepared.manifest.panels.length, bar.panels.length);
+    ok("the prepared YAML round-trips", parseYaml(prepared.prepared.yaml.replace(/^#.*$/gm, "")).id === "bar");
+  }
+  const refused = prepareSlotEdit(bar, "bar-audio", "ui", LIBRARY_CORPUS);
+  ok("a group that does not serve the surface is refused", !refused.ok && refused.reason.includes("serves"));
+  const inline = prepareSlotEdit(bar, "panel-wifi", "bluetooth", LIBRARY_CORPUS);
+  ok("an inline panel element updates its own group", inline.ok && inline.prepared.manifest.panels.find((panel) => panel.id === "panel-settings").elements.find((element) => element.id === "panel-wifi").group === "bluetooth");
+  const ghost = prepareSlotEdit(bar, "bar-audio", "no-such-group", LIBRARY_CORPUS);
+  ok("an unknown group is refused", !ghost.ok);
+  check("prepareSlotEdit adds no slot or panel", (() => {
+    const result = prepareSlotEdit(bar, "bar-audio", "microphone", LIBRARY_CORPUS);
+    return result.ok && result.prepared.manifest.slots.length === bar.slots.length && result.prepared.manifest.panels.length === bar.panels.length;
+  })(), true);
 }
 
-// ---- the narrow YAML reader ----------------------------------------------
-check("the reader types version as a number", parseConsumerYaml("version: 1"), { version: 1 });
-check("the reader reads an inline list", parseConsumerYaml("surfaces: [wallpaper, dark-glass]"), {
+// ---- manifest text --------------------------------------------------------
+{
+  const text = manifestYaml(byId("notifications"));
+  ok("the manifest tab starts with the authored file header", text.startsWith("# notifications/icon-consumer.yaml"));
+  check("the manifest tab round-trips the manifest", parseYaml(text.replace(/^#.*$/gm, "")), byId("notifications"));
+}
+
+// ---- the YAML reader -----------------------------------------------------
+check("the reader types version as a number", parseYaml("version: 1"), { version: 1 });
+check("the reader reads an inline list", parseYaml("surfaces: [wallpaper, dark-glass]"), {
   surfaces: ["wallpaper", "dark-glass"],
 });
-check("the reader reads a mapping sequence", parseConsumerYaml("categories:\n  - label: Bar\n    context: bar\n"), {
-  categories: [{ label: "Bar", context: "bar" }],
+check("the reader reads an inline map", parseYaml("trigger: { slot: bar-audio, open: audioOpen }"), {
+  trigger: { slot: "bar-audio", open: "audioOpen" },
 });
+check("the reader reads a mapping sequence", parseYaml("slots:\n  - id: a\n    group: b\n"), {
+  slots: [{ id: "a", group: "b" }],
+});
+check("PyYAML same-indent sequences are read", parseYaml("groups:\n- a\n- b\n"), { groups: ["a", "b"] });
 {
   let threw = false;
   try {
-    parseConsumerDocument("version: 1\nid: broken\nsurfaces:\n  - wallpaper\ngroups:\n  - ui\ncategories: nope\n");
+    readManifestText("version: 1\nid: broken\nslots: nope\npanels: []\n");
   } catch {
     threw = true;
   }
-  ok("the platform reader rejects a scalar categories list", threw);
+  ok("the platform reader rejects a scalar slots list", threw);
 }
+check("the projection id helper reads the raw document", manifestId(fs.readFileSync(path.join("tests", "fixtures", "manifests", "bar.yaml"), "utf8")), "bar");
 
-// ---- provisioning's PyYAML block style -----------------------------------
-// The engine composes the files with PyYAML, which emits a block sequence at
-// the SAME indentation as its key. This is valid YAML and the reader must take
-// it; the fixtures above use the indented style the apps hand-author.
+// ---- the projection fallback source list ---------------------------------
 {
-  const dir = path.join(import.meta.dirname, "fixtures", "icon-consumers-engine");
-  const read = (name) => fs.readFileSync(path.join(dir, name), "utf8");
-  const clipboard = parseConsumerDocument(read("clipboard.yaml"));
-  check("PyYAML style: single declaration id", clipboard.map((entry) => entry.id), ["clipboard"]);
-  check("PyYAML style: surfaces sequence at the key indent", clipboard[0].surfaces, ["solid"]);
-  check("PyYAML style: category surface", clipboard[0].categories[0].surface, "solid");
-  const bar = parseConsumerDocument(read("bar.yaml"));
-  check("PyYAML style: opens_from sequence at the child indent", bar[0].categories[1].opens_from, [
-    "bar-settings",
-    "bar-network",
-  ]);
-  check("PyYAML style: groups sequence at the child indent", bar[0].categories[0].groups, ["battery", "tray"]);
-  const list = parseConsumerDocument(read("list.yaml"));
-  check("PyYAML style: list document consumers", list.map((entry) => entry.id), ["capture", "wlogout"]);
+  check("the tag fixture count covers all six consumers", MANIFEST_FILES.length, 6);
+  check("projection fixtures carry the same bar slot count", PROJECTION_LOAD.manifests[0].slots.length, 17);
 }
-
-// ---- the platform lint is the one surface check --------------------------
-check("the lint lookup keeps every corpus group", Object.keys(iconGroupLookup(V12_CORPUS)).length, 23);
 
 if (failures > 0) {
   console.error(`\n${failures} failure(s)`);

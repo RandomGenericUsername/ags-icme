@@ -1,0 +1,30 @@
+# ags-wallpaper-selector/icon-consumer.yaml — the selector's consumer manifest
+# (doc 118 §4).
+#
+# ONE authored manifest: the selector window's panel and the slot for the one
+# glyph the app draws. The app reads this file through the build-generated
+# `icon-consumer.json` (no YAML parser ships), and `consumer-registry.json`
+# names the code seam. `scripts/gen-icon-consumer.mjs` converts + validates it
+# with `make consumer`; `make consumer-check` fails on drift.
+#
+# The magnifier sits on the `solid` surface: the corpus declares
+# `ui.surface: solid`, and `ui` serves that surface only. `variant: search` is
+# the literal corpus row; the app's `searchUiIcon` resolves it through the live
+# runtime source and keeps the stock symbolic fallback when the art is absent.
+#
+# The trigger seam: the overlay is toggled by the `wallpaper-selector-ui`
+# launcher and its open state is `OverlayState.phase !== "closed"`; the trigger
+# names the search element and the `selectorOpen` flag the app holds while the
+# panel is up (a declared open flag, not a rendered state function).
+version: 1
+id: wallpaper-selector
+
+slots:
+  - { id: selector-search, group: ui, surface: solid, variant: search, size: 15 }
+
+panels:
+  - id: selector-window
+    label: Wallpaper selector
+    trigger: { slot: selector-search, open: selectorOpen }
+    elements:
+      - { kind: icon, id: selector-window-search, slot: selector-search }

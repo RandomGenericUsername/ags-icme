@@ -1,0 +1,166 @@
+# ags-bar/icon-consumer.yaml — the bar's consumer manifest (doc 118 §4).
+#
+# ONE authored manifest: the bar strip slots, every panel the bar can open and
+# its elements. The app reads this file (through the build-generated
+# `icon-consumer.json`), `$XDG_STATE_HOME/ags/bar-layout.json` is emitted FROM
+# it plus the live readings, and `consumer-registry.json` names the code seam.
+#
+# The manifest owns structure + icon bindings + the NAMES of code functions.
+# The app owns the logic: state/value/condition functions and actions are
+# registered by name in `bar/consumer-registry.ts`. A name typo is a test
+# failure, not a blank glyph.
+#
+# Element kinds are the standard catalog (row, icon, slider, switch,
+# icon-toggle, button, disclosure, section-header, hero, segmented, empty,
+# footer-row) plus `component` for bespoke app UI (transport, device lists,
+# power-mode rail) that stays code (doc 118 §4.5).
+version: 1
+id: bar
+
+slots:
+  # The media strip (the app tile plus the transport glyphs).
+  - { id: bar-media, group: app-icons, surface: dark-glass, variant: generic }
+  - { id: bar-media-shuffle, group: media, surface: wallpaper, state: mediaShuffleStateKey }
+  - { id: bar-media-previous, group: media, surface: wallpaper, variant: previous }
+  - { id: bar-media-play, group: media, surface: wallpaper, state: mediaPlayStateKey }
+  - { id: bar-media-next, group: media, surface: wallpaper, variant: next }
+  - { id: bar-media-repeat, group: media, surface: wallpaper, state: mediaRepeatStateKey }
+
+  # The end cluster, in render order.
+  - { id: bar-audio, group: volume, surface: wallpaper, state: volumeStateKey, size: 28 }
+  - { id: bar-mic, group: microphone, surface: wallpaper, state: microphoneStateKey, size: 28 }
+  - { id: bar-battery, group: battery, surface: wallpaper, state: batteryStateKey, size: 36 }
+  - { id: bar-bluetooth, group: bluetooth, surface: wallpaper, state: bluetoothStateKey, size: 28 }
+
+  # One network POSITION, three families: the bar draws exactly one of these
+  # and the app picks the active one from the reading (`networkSlotId`).
+  - { id: bar-network, group: wifi, surface: wallpaper, state: networkWifiStateKey, size: 28 }
+  - { id: bar-network-wifi-status, group: wifi-status, surface: wallpaper, state: networkWifiStatusStateKey, size: 28 }
+  - { id: bar-network-ethernet, group: ethernet, surface: wallpaper, state: networkEthernetStateKey, size: 28 }
+
+  - { id: bar-btop, group: btop, surface: wallpaper, variant: btop, size: 28 }
+  - { id: bar-thunderbird, group: thunderbird, surface: wallpaper, variant: thunderbird, size: 28 }
+  - { id: bar-settings, group: settings, surface: wallpaper, variant: default, size: 28 }
+  - { id: bar-power, group: power-menu, surface: wallpaper, variant: power-menu-default, size: 28 }
+
+panels:
+  # The settings surface: the card stack MainView renders (phase 2 moves its
+  # standard rows onto this declaration; the elements are already faithful).
+  - id: panel-settings
+    label: Settings
+    trigger: { slot: bar-settings, open: settingsOpen }
+    visibleWhen: settingsOpen
+    elements:
+      - { kind: row, id: panel-wifi, group: wifi-radio, surface: dark-glass, state: wifiRadioStateKey, text: Wi-Fi, value: wifiRowSubtitle }
+      - { kind: row, id: panel-bluetooth, group: bluetooth, surface: dark-glass, state: bluetoothStateKey, text: Bluetooth, value: bluetoothRowSubtitle }
+      - { kind: button, id: panel-hyprmod, group: hyprmod, surface: dark-glass, variant: hyprmod, text: Hyprmod }
+      - { kind: slider, id: panel-display, group: brightness, surface: dark-glass, variant: default, text: Display, value: brightnessPercent, size: 16 }
+      - { kind: slider, id: panel-sound, group: volume, surface: dark-glass, state: volumeStateKey, text: Sound, value: volumePercent, size: 17 }
+
+  # The Wi-Fi settings page (a sub-view of the settings surface).
+  - id: panel-settings-wifi
+    label: Wi-Fi settings
+    trigger: { slot: panel-wifi, open: settingsOpen }
+    parent: panel-settings
+    visibleWhen: wifiPageVisible
+    elements:
+      - { kind: row, id: panel-settings-wifi-known, group: wifi, surface: dark-glass, state: wifiSignalStateKey, text: Wi-Fi network, value: wifiSsid, condition: wifiConnected }
+      - { kind: empty, id: panel-settings-wifi-empty, group: wifi-radio, surface: dark-glass, state: wifiRadioStateKey, text: Not connected, condition: wifiDisconnected }
+      - { kind: icon, id: panel-settings-wifi-reveal, group: password, surface: dark-glass, variant: password-hide }
+      - { kind: component, id: panel-settings-wifi-list, component: wifi-network-list, text: Known networks }
+      - { kind: footer-row, id: panel-settings-wifi-footer, group: settings, surface: dark-glass, variant: default, text: Wi-Fi settings }
+
+  # The Bluetooth settings page.
+  - id: panel-settings-bluetooth
+    label: Bluetooth settings
+    trigger: { slot: panel-bluetooth, open: settingsOpen }
+    parent: panel-settings
+    visibleWhen: bluetoothPageVisible
+    elements:
+      - { kind: row, id: panel-settings-bluetooth-connected, group: bluetooth-signal, surface: dark-glass, variant: full, text: Connected device, value: bluetoothConnectedSubtitle, condition: bluetoothConnected }
+      - { kind: empty, id: panel-settings-bluetooth-empty, group: bluetooth, surface: dark-glass, variant: bluetooth-off, text: Not connected, condition: bluetoothDisconnected }
+      - { kind: component, id: panel-settings-bluetooth-devices, component: bluetooth-device-list, text: Devices }
+      - { kind: footer-row, id: panel-settings-bluetooth-footer, group: settings, surface: dark-glass, variant: default, text: Bluetooth settings }
+
+  # The Wi-Fi popup.
+  - id: panel-wifi-popup
+    label: Wi-Fi popup
+    trigger: { slot: bar-network, open: wifiOpen }
+    elements:
+      - { kind: hero, id: panel-wifi-popup-ssid, value: wifiSsid, text: Wi-Fi }
+      - { kind: row, id: panel-wifi-popup-known-row, group: wifi, surface: dark-glass, state: wifiSignalStateKey, text: Saved network, value: wifiSavedSubtitle, condition: wifiConnected }
+      - { kind: empty, id: panel-wifi-popup-off, group: wifi-radio, surface: dark-glass, state: wifiRadioStateKey, text: Not connected, condition: wifiDisabled }
+      # Drawn by the bespoke Wi-Fi prompt / security row (component code); the
+      # manifest still declares the glyph so the usage projection is complete.
+      - { kind: icon, id: panel-wifi-popup-caution, group: info, surface: dark-glass, variant: info-caution }
+      - { kind: icon, id: panel-wifi-popup-reveal, group: password, surface: dark-glass, variant: password-show }
+      - { kind: disclosure, id: panel-wifi-popup-nearby, text: Nearby, elements: [ { kind: component, id: panel-wifi-popup-networks, component: wifi-network-list } ] }
+      - { kind: button, id: panel-wifi-popup-gear, group: settings, surface: dark-glass, variant: default, text: Speed test settings }
+      - { kind: footer-row, id: panel-wifi-popup-footer, group: settings, surface: dark-glass, variant: default, text: Network settings }
+
+  # The Bluetooth popup.
+  - id: panel-bluetooth-popup
+    label: Bluetooth popup
+    trigger: { slot: bar-bluetooth, open: bluetoothOpen }
+    elements:
+      - { kind: row, id: panel-bluetooth-popup-connected-row, group: bluetooth-signal, surface: dark-glass, variant: full, text: Connected device, value: bluetoothDeviceName, condition: bluetoothConnected }
+      - { kind: empty, id: panel-bluetooth-popup-off, group: bluetooth, surface: dark-glass, variant: bluetooth-off, text: Bluetooth is off, condition: bluetoothDisabled }
+      - { kind: section-header, id: panel-bluetooth-popup-paired-count, text: Devices }
+      - { kind: disclosure, id: panel-bluetooth-popup-nearby, text: Nearby, elements: [ { kind: component, id: panel-bluetooth-popup-devices, component: bluetooth-device-list } ] }
+      - { kind: footer-row, id: panel-bluetooth-popup-footer, group: settings, surface: dark-glass, variant: default, text: Bluetooth settings }
+
+  # The battery popup.
+  - id: panel-battery-popup
+    label: Battery popup
+    trigger: { slot: bar-battery, open: batteryOpen }
+    visibleWhen: batteryPresent
+    elements:
+      - { kind: hero, id: panel-battery-popup-remaining, value: batteryRemaining, text: Battery }
+      - { kind: section-header, id: panel-battery-popup-mode-header, text: POWER MODE }
+      - { kind: component, id: panel-battery-popup-mode-rail, component: battery-mode-rail }
+      - { kind: segmented, id: panel-battery-popup-variant, text: VARIANT, value: powerVariant, options: [ { id: Powersave, text: Powersave }, { id: Balanced, text: Balanced }, { id: Performance, text: Performance } ] }
+      - { kind: footer-row, id: panel-battery-popup-footer, group: settings, surface: dark-glass, variant: default, text: Power Options }
+
+  # The Sound panel.
+  - id: panel-audio
+    label: Sound panel
+    trigger: { slot: bar-audio, open: audioOpen }
+    elements:
+      - { kind: section-header, id: panel-audio-output-header, text: Output }
+      - { kind: hero, id: panel-audio-output-level, value: volumeLevel, text: Volume }
+      - { kind: slider, id: panel-audio-output-slider, group: volume, surface: dark-glass, state: volumeStateKey, text: Output, value: volumePercent, size: 17 }
+      - { kind: button, id: panel-audio-gear, group: settings, surface: dark-glass, variant: default, text: Settings }
+      - { kind: component, id: panel-audio-deck, component: transport-deck }
+      - { kind: disclosure, id: panel-audio-input, text: Input, elements: [ { kind: slider, id: panel-audio-input-slider, group: microphone, surface: dark-glass, state: microphoneStateKey, text: Microphone, value: micPercent, size: 17 } ] }
+
+  # The tray dropdown (now playing).
+  - id: panel-tray
+    label: Now playing
+    trigger: { slot: bar-media, open: trayOpen }
+    elements:
+      - { kind: section-header, id: panel-tray-caption, text: Now playing }
+      - { kind: component, id: panel-tray-track, component: transport-deck }
+      - { kind: disclosure, id: panel-tray-players, text: Players, elements: [ { kind: component, id: panel-tray-player-list, component: player-list } ] }
+      - { kind: footer-row, id: panel-tray-open, group: volume, surface: dark-glass, state: volumeStateKey, text: Open sound panel }
+
+  # The Sound settings popover (opened by the sound panel's gear).
+  - id: panel-audio-settings
+    label: Sound settings
+    trigger: { slot: panel-audio-gear, open: audioSettingsOpen }
+    parent: panel-audio
+    visibleWhen: audioSettingsOpen
+    elements:
+      - { kind: section-header, id: panel-audio-settings-header, text: Settings }
+      - { kind: switch, id: panel-audio-settings-media, text: Bar media widget, value: mediaEnabled }
+
+  # The speed-test popover (opened by the Wi-Fi popup's gear).
+  - id: panel-wifi-speedtest
+    label: Speed test settings
+    trigger: { slot: panel-wifi-popup-gear, open: wifiSpeedtestOpen }
+    parent: panel-wifi-popup
+    visibleWhen: wifiSpeedtestOpen
+    elements:
+      - { kind: switch, id: panel-wifi-speedtest-on-connect, text: Auto-run on connect, value: speedtestRunOnConnect }
+      - { kind: switch, id: panel-wifi-speedtest-notify, text: Notify on each test, value: speedtestNotify }
+      - { kind: segmented, id: panel-wifi-speedtest-interval, text: Interval, value: speedtestInterval, options: [ { id: "300000", text: 5m }, { id: "900000", text: 15m }, { id: "1800000", text: 30m }, { id: "0", text: "Off" } ] }
+      - { kind: button, id: panel-wifi-speedtest-run, text: Run now }

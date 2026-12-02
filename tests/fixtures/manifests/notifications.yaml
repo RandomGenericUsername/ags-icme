@@ -1,0 +1,27 @@
+# ags-notifications/icon-consumer.yaml — the progress cards' consumer manifest
+# (dotfiles-v3 doc 118 §4, REQ-149).
+#
+# ONE authored manifest. The app reads it through the build-generated
+# `icon-consumer.json` (`make consumer`), resolves every card glyph through a
+# slot lookup and ships `consumer-registry.json` as the code seam. The manifest
+# owns structure + icon bindings + the NAMES of code functions; the app owns the
+# logic and registers those names (`lib/consumer-registry.ts`).
+#
+# `wallpaper-progress` serves exactly one surface in the corpus — `dark-glass` —
+# and the app paints both variants inside a progress card on that surface. A
+# slot is the only place an icon is bound: no call site repeats the group or
+# surface.
+version: 1
+id: notifications
+
+slots:
+  - { id: card-picture, group: wallpaper-progress, surface: dark-glass, variant: picture, size: 25 }
+  - { id: card-check, group: wallpaper-progress, surface: dark-glass, variant: check-circle, size: 15 }
+
+panels:
+  - id: progress-cards
+    label: Progress cards
+    trigger: { slot: card-picture, open: progressCardsOpen }
+    elements:
+      - { kind: icon, id: progress-card-picture, slot: card-picture }
+      - { kind: icon, id: progress-card-check, slot: card-check }

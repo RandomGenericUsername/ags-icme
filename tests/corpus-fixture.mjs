@@ -18,7 +18,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { artFromShow, buildCorpus } from "../lib/workbench/corpus.ts";
-import { collectConsumerDeclarations } from "../lib/workbench/consumers.ts";
+import {
+  buildLibrary,
+  buildUsage,
+  loadConsumerManifests,
+  readCategories,
+  usageByGroup,
+} from "../lib/workbench/manifests.ts";
 import { parseBarLayout, slotsFromBarLayout } from "../lib/workbench/descriptor.ts";
 import { readManifestRows } from "../lib/workbench/manifest-read.ts";
 
@@ -36,13 +42,13 @@ export function readV12(text = fs.readFileSync(V12_MANIFEST, "utf8")) {
 }
 
 /** The `mapping show` payload the fixtures feed the corpus builder. */
-export function fixtureShow(rows) {
+export function fixtureShow(rows, root = FIXTURE_ROOT) {
   const groups = [];
   for (const row of Object.values(rows)) {
     const groupPins = Object.entries(row.mappings);
     const variants = row.variants.map((variant) => {
       let svg = "";
-      const file = path.join(FIXTURE_ROOT, "templates", variant.template);
+      const file = path.join(root, "templates", variant.template);
       if (fs.existsSync(file)) svg = fs.readFileSync(file, "utf8");
       const mappings = [
         ...groupPins.map(([placeholder, token]) => ({ placeholder, token, origin: "group" })),
@@ -107,36 +113,60 @@ if (!PARSED_BAR_LAYOUT_PANELS.ok) {
 export const BAR_LAYOUT_PANELS = PARSED_BAR_LAYOUT_PANELS.value;
 export const SLOTS_PANELS = slotsFromBarLayout(BAR_LAYOUT_PANELS);
 
-/**
- * The consumer declaration fixtures (REQ-018). `icon-consumers/` is a valid
- * provisioned directory (6 consumers); the bad/duplicate/missing-group/list
- * folders pin the loader's honest edges.
- */
-export const CONSUMER_FIXTURES = path.join(FIXTURE_ROOT, "..");
+/** The consumer-manifest fixtures (doc 118, REQ-019). */
+export const MANIFEST_FIXTURES = path.join(FIXTURE_ROOT, "..", "manifests");
+export const MANIFEST_REGISTRY_DIR = path.join(MANIFEST_FIXTURES, "registries");
+export const LIBRARY_FIXTURES = path.join(FIXTURE_ROOT, "..", "library");
 
-/** Read a declaration fixture folder into `{file, text}` entries. */
-export function readConsumerEntries(dir) {
+/** Read one manifest fixture directory into `{file, text, registryText}` entries. */
+export function readManifestEntries(dir, origin) {
   return fs
     .readdirSync(dir)
     .filter((name) => /\.ya?ml$/i.test(name))
     .sort()
-    .map((file) => ({ file, text: fs.readFileSync(path.join(dir, file), "utf8") }));
+    .map((file) => {
+      const id = file.replace(/\.ya?ml$/i, "");
+      const registryPath = path.join(MANIFEST_REGISTRY_DIR, `${id}.json`);
+      return {
+        file,
+        text: fs.readFileSync(path.join(dir, file), "utf8"),
+        id,
+        origin,
+        ...(fs.existsSync(registryPath)
+          ? {
+              registryText: fs.readFileSync(registryPath, "utf8"),
+              registryFile: `registries/${id}.json`,
+            }
+          : {}),
+      };
+    });
 }
 
-export const CONSUMER_LOAD = collectConsumerDeclarations(
-  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers")),
+export const MANIFEST_FILES = readManifestEntries(MANIFEST_FIXTURES, "tag");
+export const PROJECTION_FILES = readManifestEntries(
+  path.join(MANIFEST_FIXTURES, "projection"),
+  "projection",
 );
-export const CONSUMERS = CONSUMER_LOAD.declarations;
-export const CONSUMER_NOTICES = CONSUMER_LOAD.notices;
-export const BAD_CONSUMER_LOAD = collectConsumerDeclarations(
-  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers-bad")),
+export const MANIFEST_LOAD = loadConsumerManifests(MANIFEST_FILES);
+export const PROJECTION_LOAD = loadConsumerManifests(PROJECTION_FILES);
+export const MANIFESTS = MANIFEST_LOAD.manifests;
+export const MANIFEST_NOTICES = MANIFEST_LOAD.notices;
+
+/** The v1.5.0 family corpus + taxonomy the library fixtures use. */
+export const LIBRARY_ROWS = readManifestRows(
+  fs.readFileSync(path.join(LIBRARY_FIXTURES, "icons.yaml"), "utf8"),
 );
-export const DUPLICATE_CONSUMER_LOAD = collectConsumerDeclarations(
-  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers-duplicate")),
+export const LIBRARY_CORPUS = buildCorpus(
+  LIBRARY_ROWS,
+  artFromShow(fixtureShow(LIBRARY_ROWS, LIBRARY_FIXTURES)),
 );
-export const MISSING_GROUP_CONSUMER_LOAD = collectConsumerDeclarations(
-  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers-missing-group")),
+export const LIBRARY_TAXONOMY = readCategories(
+  fs.readFileSync(path.join(LIBRARY_FIXTURES, "categories.yaml"), "utf8"),
 );
-export const LIST_CONSUMER_LOAD = collectConsumerDeclarations(
-  readConsumerEntries(path.join(CONSUMER_FIXTURES, "icon-consumers-list")),
+export const MANIFEST_USAGE = buildUsage(MANIFESTS);
+export const MANIFEST_BY_GROUP = usageByGroup(MANIFEST_USAGE);
+export const MANIFEST_LIBRARY = buildLibrary(
+  LIBRARY_CORPUS,
+  LIBRARY_TAXONOMY,
+  MANIFEST_BY_GROUP,
 );

@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.17.0 - 2026-12-02
+
+- **The bench reads the consumer manifest, not the retired declaration
+  (REQ-019).** `lib/workbench/manifests.ts` loads `icon-consumer.yaml` through
+  `ags-platform/ports/consumer-manifest` (`readConsumerManifest`), the app's
+  `consumer-registry.json` through `readConsumerRegistry`, and lints the corpus
+  with `lintConsumerManifest` + the code seam with `lintConsumerNames`.
+  Malformed manifests/registries are named notices. The old
+  `ports/icon-consumers` declarations, `consumers.ts`, `inventory.ts` and the
+  per-file declaration fixtures are deleted.
+- **Projection first, installed tags as fallback.** The engine projection
+  `<spine>/icon-consumers/<id>.yaml` is preferred; a missing/unusable
+  projection falls back to `<spine>/apps/<dir>/<tag>/icon-consumer.yaml`. The
+  projection's derived `groups`/`surfaces` fields are ignored before the
+  platform reader. The live `bar-layout.json` is still read for the selected
+  state; it no longer owns structure.
+- **Library-first IA.** `categories.yaml` -> categories -> groups -> states,
+  one entry per group, per-group style tabs (bare/badge), and a `used by` list
+  from the manifests' slots. The group inspector shows the selected style's
+  state grid and references; a drawing opens the existing placeholder manager.
+- **Consumers IA.** Manifest -> consumer -> panels -> slots. The slot
+  inspector shows consumer/panel/slot, surface, state/variant and current
+  group; assignment changes ONLY the slot's group and offers only groups that
+  serve the surface. The prepared full `icon-consumer.yaml` is written to a
+  discoverable app checkout (uncommitted) and is always copyable; `open in
+  library` jumps to the group.
+- **No new structure.** Slots/panels cannot be created from the bench (bar
+  panel phase 2 deferred); the honest note is in the Consumers view and the
+  slot inspector. No skin/surface picker: previews use the system palette and
+  the manifest's (or group's) surface.
+- **Placeholder rules.** `COLOR_*` role pins and `OPACITY_*` numerics keep the
+  v0.15 behavior; every row names its origin (group default / variant pin /
+  staged). `COLOR_FOREGROUND`/`COLOR_JOIN` are surface-owned and read-only, and
+  add-placeholder offers only `COLOR_*`.
+- **Platform pin.** `AGS_PLATFORM_VERSION` and the CI checkout ref move to
+  `v1.9.0` (consumer-manifest contract). `contracts` stays `v0.14.0`.
+- **Tests:** 16 fixtures kept; the six manifest fixtures are
+  `library`, `library-drawing`, `consumers`, `slot-assign`,
+  `manifest-honest`, `projection-fallback`. `tests/consumers.mjs` covers the
+  loader/lint/library/usage/assignment rules. Fixtures use the v1.5.0 family
+  corpus + `categories.yaml`, the real bar/app manifests (17 slots / 10 panels)
+  and a projection copy with derived fields.
+
 ## v0.16.0 - 2026-12-01
 
 - **The inventory is rooted in the consumer declarations (REQ-018).** Every
