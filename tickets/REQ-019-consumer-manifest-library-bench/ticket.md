@@ -2,7 +2,7 @@
 id: REQ-019
 title: "Library-first icon bench on the consumer manifest"
 kind: requirement
-status: in-progress
+status: done
 lane: direct
 links:
   openspec: dotfiles-v3/docs/118-icon-consumer-manifest.md
@@ -54,4 +54,18 @@ Doc 118 §8 and the `1b-library-first-actions.html` mock are the target UX.
 
 ## Evidence
 
-Evidence: MISSING — implementation starts below.
+- Implementation commit: `d433935` (`feat(REQ-019): library-first bench on the
+  consumer manifest`).
+- `make gates CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts`
+  exit 0; `16 / 16 PASS`; `all checks passed`; `0 errors in the ags-icme tree`;
+  bundle 2192740 bytes.
+- Projection precedence + fallback: `tests/workbench-fixtures.mjs`
+  `projection-fallback` PASS (`projection preferred (derived fields ignored);
+  tag fallback per app; 17 slots / 19 referenced groups`).
+- Assignment: `slot-assign` PASS (`bar-audio keeps id/state/surface/size while
+  the group becomes microphone; ui refused on wallpaper; inline panel edit
+  works`).
+- Placeholders: `library-drawing` PASS (`style tabs + group/staged origin;
+  COLOR_FOREGROUND surface-owned; style switch reopens the same state`).
+- Platform pin: `AGS_PLATFORM_VERSION := v1.9.0`, CI ref v1.9.0.
+- Release: annotated tag `v0.17.0`; composition pin `icme: v0.17.0`.
