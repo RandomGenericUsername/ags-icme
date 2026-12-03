@@ -28,7 +28,7 @@
 - [REQ-018-consumer-declaration-tree/ticket.md](./REQ-018-consumer-declaration-tree/ticket.md) — Build the icon tree from consumer declarations and drop the bar-trigger alias seam | `done` | tag: v0.16.0 | links: worktree .worktrees/REQ-018/, branch ticket/REQ-018-consumer-declaration-tree
 - [REQ-019-consumer-manifest-library-bench/ticket.md](./REQ-019-consumer-manifest-library-bench/ticket.md) — Replace declaration/filesystem IA with the manifest-driven library-first bench | `in-progress` | links: worktree .worktrees/REQ-019/, branch ticket/REQ-019-consumer-manifest-library-bench
 - [REQ-020-consumer-manifest-add-flows/ticket.md](./REQ-020-consumer-manifest-add-flows/ticket.md) — Add a spot and a manifest-only panel from the consumer manifest | `done` | tag: v0.18.0 | links: worktree .worktrees/REQ-020/, branch ticket/REQ-020-consumer-manifest-add-flows
-- [REQ-021-apply-manifest-live/ticket.md](./REQ-021-apply-manifest-live/ticket.md) — Apply a prepared manifest edit to the running desktop | `in-progress` | links: worktree .worktrees/REQ-021/, branch ticket/REQ-021-apply-manifest-live
+- [REQ-021-apply-manifest-live/ticket.md](./REQ-021-apply-manifest-live/ticket.md) — Apply a prepared manifest edit to the running desktop | `done` | tag: v0.18.1 | links: worktree .worktrees/REQ-021/, branch ticket/REQ-021-apply-manifest-live
 
 ## Bugs
 
