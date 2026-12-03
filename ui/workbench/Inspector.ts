@@ -27,15 +27,18 @@ import {
   type AddPanelSpec,
   type AddSpotSpec,
   type LibraryGroup,
+  type PreparedManifest,
   type SlotLookup,
   type SpotElementKind,
   type UsageConsumer,
   type UsagePanel,
   type UsageSlot,
 } from "../../lib/workbench/manifests.ts";
+import type { ApplyResult } from "../../lib/workbench/apply.ts";
 import {
   ADD_PANEL_LABEL,
   ADD_SPOT_LABEL,
+  APPLY_LABEL,
   STRUCTURE_BOUNDARY,
 } from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
@@ -224,8 +227,53 @@ export interface AssignResult {
   json?: string;
   /** The merged `consumer-registry.json`, when a new host open flag is added. */
   registryJson?: string;
+  /**
+   * The prepared edit, kept so Apply writes exactly what Prepare previewed
+   * (never a re-read of a form the user may have changed since).
+   */
+  prepared?: PreparedManifest;
   path?: string;
   message?: string;
+}
+
+/**
+ * Apply and Prepare sit side by side. Apply stays insensitive until a prepare
+ * succeeds, so it can only ever write a validated authored edit.
+ */
+function applyAction(onApply: (prepared: PreparedManifest) => ApplyResult): {
+  button: Gtk.Button;
+  host: Gtk.Box;
+  set(prepared: PreparedManifest | undefined): void;
+} {
+  let prepared: PreparedManifest | undefined;
+  const host = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+  const control = button(APPLY_LABEL, ["wb-fbtn", "wb-ghost"], () => {
+    if (prepared === undefined) return;
+    clearBox(host);
+    host.append(applyResultPanel(onApply(prepared)));
+  });
+  control.set_sensitive(false);
+  return {
+    button: control,
+    host,
+    set(next) {
+      prepared = next;
+      control.set_sensitive(next !== undefined);
+    },
+  };
+}
+
+function applyResultPanel(result: ApplyResult): Gtk.Widget {
+  const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+  if (!result.ok) {
+    box.append(label("This edit was not applied:", "wb-note", true));
+    for (const issue of result.issues) box.append(label(issue, "wb-note", true));
+    return box;
+  }
+  if (result.warning !== undefined) box.append(label(result.warning, "wb-note", true));
+  box.append(label(result.note, "wb-note", true));
+  box.append(textMeta(result.path));
+  return box;
 }
 
 export interface SlotInspectorProps {
@@ -234,6 +282,7 @@ export interface SlotInspectorProps {
   lookup: SlotLookup;
   onOpenLibrary(group: string, surface: Surface): void;
   onPrepare(group: string): AssignResult;
+  onApply(prepared: PreparedManifest): ApplyResult;
   onAddSpot(panelId: string): void;
 }
 
@@ -291,15 +340,13 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
     ),
   );
   const resultHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 5 });
+  const apply = applyAction(props.onApply);
   const prepare = button("Prepare manifest edit", ["wb-fbtn"], () => {
     const chosen = choices[dropdown.get_selected()];
     if (chosen === undefined) return;
     const result = props.onPrepare(chosen);
-    for (let child = resultHost.get_first_child(); child; ) {
-      const next = child.get_next_sibling();
-      resultHost.remove(child);
-      child = next;
-    }
+    clearBox(resultHost);
+    apply.set(result.ok ? result.prepared : undefined);
     if (!result.ok) {
       resultHost.append(label(result.message ?? "assignment refused", "wb-note", true));
       return;
@@ -327,8 +374,12 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
       );
     }
   });
-  body.append(prepare);
+  const actions = new Gtk.Box({ spacing: 6 });
+  actions.append(prepare);
+  actions.append(apply.button);
+  body.append(actions);
   body.append(resultHost);
+  body.append(apply.host);
 
   body.append(button("Open in library", ["wb-fbtn", "wb-ghost"], () => props.onOpenLibrary(slot.group, slot.surface)));
 
@@ -510,6 +561,7 @@ export interface AddSpotFormProps {
   corpus: Corpus;
   values: readonly string[];
   onPrepare(spec: AddSpotSpec): AssignResult;
+  onApply(prepared: PreparedManifest): ApplyResult;
   onCancel(): void;
 }
 
@@ -544,27 +596,33 @@ export function addSpotForm(props: AddSpotFormProps): Gtk.Widget {
   body.append(positionDrop);
 
   const resultHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
-  body.append(
-    button("Prepare manifest edit", ["wb-fbtn"], () => {
-      clearBox(resultHost);
-      const kind = SPOT_ELEMENT_KINDS[kindDrop.get_selected()] as SpotElementKind;
-      const fields = spot.read();
-      const selected = positionDrop.get_selected();
-      const spec: AddSpotSpec = {
-        kind,
-        group: fields.group,
-        surface: fields.surface,
-        variant: fields.variant,
-        ...(fields.style === undefined ? {} : { style: fields.style }),
-        ...(fields.size === undefined ? {} : { size: fields.size }),
-        ...(fields.text === undefined ? {} : { text: fields.text }),
-        ...(fields.value === undefined ? {} : { value: fields.value }),
-        ...(selected <= 0 ? {} : { position: selected - 1 }),
-      };
-      resultHost.append(resultPanel(props.onPrepare(spec)));
-    }),
-  );
+  const apply = applyAction(props.onApply);
+  const prepare = button("Prepare manifest edit", ["wb-fbtn"], () => {
+    clearBox(resultHost);
+    const kind = SPOT_ELEMENT_KINDS[kindDrop.get_selected()] as SpotElementKind;
+    const fields = spot.read();
+    const selected = positionDrop.get_selected();
+    const spec: AddSpotSpec = {
+      kind,
+      group: fields.group,
+      surface: fields.surface,
+      variant: fields.variant,
+      ...(fields.style === undefined ? {} : { style: fields.style }),
+      ...(fields.size === undefined ? {} : { size: fields.size }),
+      ...(fields.text === undefined ? {} : { text: fields.text }),
+      ...(fields.value === undefined ? {} : { value: fields.value }),
+      ...(selected <= 0 ? {} : { position: selected - 1 }),
+    };
+    const result = props.onPrepare(spec);
+    apply.set(result.ok ? result.prepared : undefined);
+    resultHost.append(resultPanel(result));
+  });
+  const actions = new Gtk.Box({ spacing: 6 });
+  actions.append(prepare);
+  actions.append(apply.button);
+  body.append(actions);
   body.append(resultHost);
+  body.append(apply.host);
   body.append(button("Cancel", ["wb-fbtn", "wb-ghost"], () => props.onCancel()));
   body.append(label(STRUCTURE_BOUNDARY, "wb-hint", true));
   return scrollable(body);
@@ -575,6 +633,7 @@ export interface AddPanelFormProps {
   corpus: Corpus;
   values: readonly string[];
   onPrepare(spec: AddPanelSpec): AssignResult;
+  onApply(prepared: PreparedManifest): ApplyResult;
   onCancel(): void;
 }
 
@@ -623,48 +682,54 @@ export function addPanelForm(props: AddPanelFormProps): Gtk.Widget {
   body.append(bodySpot.widget);
 
   const resultHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
-  body.append(
-    button("Prepare manifest edit", ["wb-fbtn"], () => {
-      clearBox(resultHost);
-      const id = idEntry.get_text().trim();
-      const panelLabel = labelEntry.get_text().trim();
-      const fields = bodySpot.read();
-      const triggerFields = triggerSpot.read();
-      const kind = SPOT_ELEMENT_KINDS[kindDrop.get_selected()] as SpotElementKind;
-      const useExisting = triggerDrop.get_selected() > 0;
-      const trigger: AddPanelSpec["trigger"] = useExisting
-        ? { kind: "existing", slot: freeSlots[triggerDrop.get_selected() - 1] ?? "" }
-        : {
-            kind: "new",
-            slot: slotIdEntry.get_text().trim(),
-            group: triggerFields.group,
-            surface: triggerFields.surface,
-            variant: triggerFields.variant,
-            ...(triggerFields.style === undefined ? {} : { style: triggerFields.style }),
-            ...(triggerFields.size === undefined ? {} : { size: triggerFields.size }),
-          };
-      const spec: AddPanelSpec = {
-        id,
-        label: panelLabel,
-        trigger,
-        elements: [
-          { kind: "section-header", text: panelLabel },
-          {
-            kind,
-            group: fields.group,
-            surface: fields.surface,
-            variant: fields.variant,
-            ...(fields.style === undefined ? {} : { style: fields.style }),
-            ...(fields.size === undefined ? {} : { size: fields.size }),
-            ...(fields.text === undefined ? {} : { text: fields.text }),
-            ...(fields.value === undefined ? {} : { value: fields.value }),
-          },
-        ],
-      };
-      resultHost.append(resultPanel(props.onPrepare(spec)));
-    }),
-  );
+  const apply = applyAction(props.onApply);
+  const prepare = button("Prepare manifest edit", ["wb-fbtn"], () => {
+    clearBox(resultHost);
+    const id = idEntry.get_text().trim();
+    const panelLabel = labelEntry.get_text().trim();
+    const fields = bodySpot.read();
+    const triggerFields = triggerSpot.read();
+    const kind = SPOT_ELEMENT_KINDS[kindDrop.get_selected()] as SpotElementKind;
+    const useExisting = triggerDrop.get_selected() > 0;
+    const trigger: AddPanelSpec["trigger"] = useExisting
+      ? { kind: "existing", slot: freeSlots[triggerDrop.get_selected() - 1] ?? "" }
+      : {
+          kind: "new",
+          slot: slotIdEntry.get_text().trim(),
+          group: triggerFields.group,
+          surface: triggerFields.surface,
+          variant: triggerFields.variant,
+          ...(triggerFields.style === undefined ? {} : { style: triggerFields.style }),
+          ...(triggerFields.size === undefined ? {} : { size: triggerFields.size }),
+        };
+    const spec: AddPanelSpec = {
+      id,
+      label: panelLabel,
+      trigger,
+      elements: [
+        { kind: "section-header", text: panelLabel },
+        {
+          kind,
+          group: fields.group,
+          surface: fields.surface,
+          variant: fields.variant,
+          ...(fields.style === undefined ? {} : { style: fields.style }),
+          ...(fields.size === undefined ? {} : { size: fields.size }),
+          ...(fields.text === undefined ? {} : { text: fields.text }),
+          ...(fields.value === undefined ? {} : { value: fields.value }),
+        },
+      ],
+    };
+    const result = props.onPrepare(spec);
+    apply.set(result.ok ? result.prepared : undefined);
+    resultHost.append(resultPanel(result));
+  });
+  const actions = new Gtk.Box({ spacing: 6 });
+  actions.append(prepare);
+  actions.append(apply.button);
+  body.append(actions);
   body.append(resultHost);
+  body.append(apply.host);
   body.append(button("Cancel", ["wb-fbtn", "wb-ghost"], () => props.onCancel()));
   body.append(label(STRUCTURE_BOUNDARY, "wb-hint", true));
   return scrollable(body);

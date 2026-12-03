@@ -135,9 +135,13 @@ consumers and the prepared manifest edit beside it. The retired
   named state function or a literal variant. Selecting a slot opens the slot
   inspector: consumer/panel/slot, surface, state/variant, the current group,
   the compatible-group choice (only groups that serve the surface),
-  **Prepare manifest edit**, and **Open in library**. The prepared full
-  `icon-consumer.yaml` is written to the app checkout when one is discoverable
-  (uncommitted) and is always copyable; the slot id and state never change.
+  **Prepare manifest edit**, **Apply to desktop (temporary)**, and **Open in
+  library**. Prepare writes the authored full `icon-consumer.yaml` to the app
+  checkout when one is discoverable (uncommitted) and is always copyable; the
+  slot id and state never change. Apply validates that same edit and writes it
+  to the app's runtime projection (`runtimeConsumerManifestPath(id)`), then
+  restarts the bar. It is temporary: provisioning rewrites the projection from
+  the authored manifest, and the UI says so.
 - **Add a spot / New panel** - a panel the app renders from its manifest
   (a manifest-only panel with no `component` elements) offers **Add a spot**:
   pick an element kind, a static slot (surface-compatible group, literal
@@ -152,7 +156,13 @@ consumers and the prepared manifest edit beside it. The retired
   prepared edit writes the authored `icon-consumer.yaml` plus the generated
   `icon-consumer.json` (regenerated with the same platform reader) and merges
   the host open flag into `consumer-registry.json` when the app ships those
-  files; it never commits or tags.
+  files; it never commits or tags. Apply to desktop (temporary) sits next to
+  Prepare in all three flows: it re-reads the edited YAML with
+  `readConsumerManifest`, refuses with the named `lintConsumerManifest` issues,
+  writes the validated JSON to the runtime projection, and restarts the bar
+  with `systemctl --user restart dotfiles-ags-bar`. A non-bar app applies on
+  next launch; a failed restart is reported and the written file stays for the
+  next bar start.
 - **Manifest** - the selected consumer's authored `icon-consumer.yaml`, exactly
   the shape the app and the engine read. It is not a second declaration.
 - **Manifest source** - the engine projection at `<spine>/icon-consumers/
@@ -168,9 +178,11 @@ consumers and the prepared manifest edit beside it. The retired
 - **What can I do?** - an always-available toolbar button opens a short panel:
   browse the icon library and edit an icon's colors or art (Library); see where
   an icon is used (Consumers); change which icon an existing spot uses (open a
-  spot in Consumers, then Assign; the app applies it on its next update); add a
-  spot or a panel where the app draws them from its icon file (Consumers, then
-  Add a spot or New panel; the app applies that edit on its next build).
+  spot in Consumers, then Assign); add a spot or a panel where the app draws
+  them from its icon file (Consumers, then Add a spot or New panel). Prepare
+  writes the app's icon file; Apply to desktop (temporary) shows the edit now
+  and restarts the bar. Provisioning reverts an applied projection; the
+  authored manifest is what makes it permanent.
 - **The boundary** - you can always change the icon inside an existing spot.
   Where a panel is rendered from the app's icon file, you can also add a spot
   or a new panel; a panel drawn by the app still needs an app change, and the
@@ -270,13 +282,15 @@ schema_major 2 row reader: surface, serves, styles, surface_styles, state
 table, per-row state/style), `corpus.ts` (the corpus model built from those
 rows plus the CLI's art table),
 `manifest-verbs.ts` (pure argv builders for `itr manifest ...` and
-`itr template set-placeholder`), `art.ts`
+`itr template set-placeholder`), `apply.ts` (the pure live-apply validation,
+projection JSON and restart decision),
+`art.ts`
 (surface contract, token-role fallbacks, the dashed empty placeholder),
 `serialize.ts` (import normalisation/parsing), `import.ts` (the token/ladder
 proposal), `show-cache.ts` (the mtime-keyed show cache key + in-memory TTL
 cache) and `engine.ts` (staging, manager models, the typed save plan).
 `lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
-view plus the GJS write executor and the XDG disk cache.
+view plus the GJS save/apply executors and the XDG disk cache.
 
 The executable acceptance contract is the twenty-one-fixture suite adapted from
 the validated mockup:
@@ -291,6 +305,8 @@ node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # bespoke-refusal - 21/21
 node tests/workbench.mjs            # engine + corpus-reader unit suite
 node tests/consumers.mjs            # manifest loader/lint/library/usage/assign
+node tests/apply.mjs                # live apply: validation, projection write,
+                                    # bar restart, next-launch and notes
 ```
 
 Both run inside `make test`. The engine fixtures still run against byte
@@ -325,7 +341,12 @@ the itr v0.6.0 `--attr` argv through the fake writer; `bespoke-refusal` proves
 bespoke and app-drawn panels show the honest line and no dead flow is offered.
 `tests/consumers.mjs` pins the
 loader's malformed/duplicate edges, projection precedence, categories,
-library and usage models, the registry lint and the assignment rules. The
+library and usage models, the registry lint and the assignment rules.
+`tests/apply.mjs` drives the live apply with a fake fs/exec: the projection
+JSON (no derived fields), the named validation refusal (nothing written), the
+one `systemctl --user restart dotfiles-ags-bar` command, the restart-failure
+warning that leaves the file, the non-bar next-launch path and the boundary
+notes. The
 fixture file's header records the two honest adaptations: the mockup was a
 browser page (so `syntax` is module-load + ASCII-chrome audit and compile is
 `make typecheck`/`make bundle`), and GTK widget pixels are not measurable from
@@ -383,18 +404,19 @@ substitution change lands in both repos plus the fixture.
 
 ## Local development
 
-The program tuple is `ags-platform` `v1.9.0` (Generations v3 Appearance
+The program tuple is `ags-platform` `v1.9.1` (Generations v3 Appearance
 consumer with the required `surface.window` role, the desktop descriptor types
-with the full panel inventory, and the consumer-manifest contract:
+with the full panel inventory, the consumer-manifest contract:
 `readConsumerManifest`, `readConsumerRegistry`, `lintConsumerManifest`,
-`lintConsumerNames`) / `contracts`
+`lintConsumerNames`, and the runtime projection loader:
+`runtimeConsumerManifestPath`, `loadRuntimeConsumerManifest`) / `contracts`
 `v0.14.0` (generation + appearance token vocabulary plus the host-defaults,
 format-aware-consumer and window-role vocabulary) / `dotfiles-assets`. Those
 tags are local-only in this run; the local gates use a gitignored symlink under
 `.dev/`.
 
 ```sh
-ln -s ../../../ags-platform .dev/ags-platform/v1.9.0   # or use AGS_PLATFORM_DEV
+ln -s ../../../ags-platform .dev/ags-platform/v1.9.1   # or use AGS_PLATFORM_DEV
 make test          # pure unit tests (Node only)
 make conformance   # manifest + handler + template gate
 make drift         # shared event client <-> contracts drift gate

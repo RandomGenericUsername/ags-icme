@@ -61,7 +61,7 @@ no self-hosted runner and no CI secret dependency.
 - `make bundle` — LOCAL: `ags bundle app.tsx build/ags-icme.js`.
 - `make gates` — all of the above.
 
-The program tuple is `ags-platform` v1.9.0 / `contracts` v0.14.0 /
+The program tuple is `ags-platform` v1.9.1 / `contracts` v0.14.0 /
 `dotfiles-assets`, local-only in this run. `.dev/` is gitignored; never commit a
 fetched platform, `node_modules/`, `@girs/`, generated `tsconfig.json` or
 bundle output.
@@ -72,6 +72,12 @@ Releases are immutable annotated tags (`v0.1.0`, …). A published tag is never
 moved. Installed tags are read-only; writable state lives under XDG paths, never
 inside the tag. Tag only after `make gates` passes, and record the evidence in
 the release ticket.
+
+**Live apply is temporary.** Apply to desktop (temporary) validates the
+prepared edit with `readConsumerManifest` + `lintConsumerManifest`, writes it
+to `runtimeConsumerManifestPath(id)` (never a hand-built path) and restarts the
+bar; it never commits or tags. Provisioning rewrites that projection from the
+authored `icon-consumer.yaml`, so the authored edit is the permanent one.
 
 ## 6. Appearance-refresh invariants
 

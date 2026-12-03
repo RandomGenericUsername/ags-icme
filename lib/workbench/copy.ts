@@ -10,12 +10,13 @@ export const HELP_BUTTON_LABEL = "What can I do?";
 /** The compact help panel heading. */
 export const HELP_TITLE = "What you can do";
 
-/** The four things the bench can do, in the order the user meets them. */
+/** The things the bench can do, in the order the user meets them. */
 export const HELP_ACTIONS: readonly string[] = [
   "Browse the icon library and edit an icon's colors or art (Library).",
   "See where an icon is used (Consumers).",
-  "Change which icon an existing spot uses: open a spot in Consumers, then Assign. The app applies it on its next update.",
-  "Add a spot or a panel where the app draws them from its icon file: open Consumers, then Add a spot or New panel. The app applies that edit on its next build.",
+  "Change which icon an existing spot uses: open a spot in Consumers, then Assign.",
+  "Prepare writes the app's icon file. Apply to desktop (temporary) shows the edit now; the bar restarts to read it.",
+  "Add a spot or a panel where the app draws them from its icon file: open Consumers, then Add a spot or New panel.",
 ];
 
 /** The label on the panel action. */
@@ -23,13 +24,32 @@ export const ADD_SPOT_LABEL = "Add a spot...";
 /** The label on the new-panel action. */
 export const ADD_PANEL_LABEL = "New panel...";
 
+/** The temporary action next to Prepare (REQ-021). */
+export const APPLY_LABEL = "Apply to desktop (temporary)";
+
+/**
+ * After a bar apply: the bar restarts and reads the projection on start. The
+ * authored manifest is the permanent copy; provisioning rewrites the runtime
+ * projection from it.
+ */
+export const APPLY_NOTE =
+  "Applied to the running desktop. Provisioning reverts this; keep the authored manifest to make it permanent.";
+
+/** After a non-bar apply: that app reads the projection when it next launches. */
+export const APPLY_NEXT_LAUNCH_NOTE =
+  "Applied. This app applies on next launch. Provisioning reverts this; keep the authored manifest to make it permanent.";
+
+/** The bar did not restart; the file stays and applies on the next bar start. */
+export const APPLY_RESTART_FAILED_NOTE =
+  "The bar did not restart, so this applies on the next bar start.";
+
 /**
  * The one boundary sentence, shown where assignment and creation happen (not a
  * banner). It stays honest: only a panel the app renders from its icon file
  * can gain a spot from the bench.
  */
 export const STRUCTURE_BOUNDARY =
-  "You can change the icon inside spots that already exist. Where the app draws its panels from its icon file, you can also add a spot or a new panel; the app applies that edit on its next build. Other panels are drawn by the app, so changing them is an app change.";
+  "You can change the icon inside spots that already exist. Where the app draws its panels from its icon file, you can also add a spot or a new panel; Prepare writes it to the app's icon file and Apply to desktop shows it now. Other panels are drawn by the app, so changing them is an app change.";
 
 /** The toast when a group has no compatible existing spot on the surface. */
 export const NO_COMPATIBLE_SLOT = "No existing spot uses this icon on that surface.";

@@ -239,13 +239,13 @@ test("the contracts v0.14.0 schema keeps restart invalid for this app", () => {
   assert.equal(IDENTITY.holdsUnsavedState, true);
 });
 
-test("the Makefile pins the v1.9.0 consumer contract and v0.14.0 contracts", () => {
+test("the Makefile pins the v1.9.1 consumer contract and v0.14.0 contracts", () => {
   const makefile = readText("Makefile");
-  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.9\.0$/m);
+  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.9\.1$/m);
   assert.match(makefile, /^CONTRACTS_VERSION := v0\.14\.0$/m);
   const ci = readText(".github", "workflows", "ci.yml");
-  assert.match(ci, /ref: v1\.9\.0/, "CI checks out the pinned platform tag");
-  assert.match(ci, /\.dev\/ags-platform\/v1\.9\.0/, "CI uses the pinned checkout path");
+  assert.match(ci, /ref: v1\.9\.1/, "CI checks out the pinned platform tag");
+  assert.match(ci, /\.dev\/ags-platform\/v1\.9\.1/, "CI uses the pinned checkout path");
 });
 
 // ── 3. App-scoped Appearance consumption ───────────────────────────────────
@@ -333,6 +333,8 @@ test("the workbench is a manifest-driven library-first bench", () => {
   const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
   const manager = stripComments(readText("ui", "workbench", "Manager.ts"));
   const engine = stripComments(readText("lib", "workbench", "engine.ts"));
+  const apply = stripComments(readText("lib", "workbench", "apply.ts"));
+  const applyGio = stripComments(readText("ui", "workbench", "apply-gio.ts"));
   const app = stripComments(readText("app.tsx"));
   const css = stripComments(readText("style.css"));
 
@@ -356,6 +358,9 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(copy, /STRUCTURE_BOUNDARY/, "the assignment boundary is declared");
   assert.match(copy, /NO_COMPATIBLE_SLOT/, "the no-compatible-spot toast is declared");
   assert.match(copy, /EMPTY_MANIFESTS/, "the empty manifest state is declared");
+  assert.match(copy, /APPLY_LABEL/, "the temporary apply action is named in plain language");
+  assert.match(copy, /APPLY_NOTE/, "the apply keeps its permanence boundary");
+  assert.match(copy, /APPLY_NEXT_LAUNCH_NOTE/, "a non-bar apply says it applies on next launch");
   assert.doesNotMatch(manifests, /readIconConsumerDeclaration|readIconConsumerList|lintIconConsumers/, "the retired declaration contract is gone");
   assert.doesNotMatch(manifests, /panel-settings|panel-wifi-popup|panel-battery-popup|panel-tray/, "no panel id is invented in code");
 
@@ -370,6 +375,13 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(workbench, /prepareSpot\(/, "the bench prepares a static spot edit");
   assert.match(workbench, /preparePanel\(/, "the bench prepares a manifest-only panel edit");
   assert.match(workbench, /writePrepared\(/, "the prepared YAML/JSON edit is written uncommitted");
+  assert.match(workbench, /applyToDesktop\(/, "apply is wired as an additional action");
+  assert.match(workbench, /onApply:/, "each prepare flow exposes apply");
+  assert.match(apply, /readConsumerManifest/, "apply re-reads the edited manifest");
+  assert.match(apply, /lintConsumerManifest/, "apply lints against the corpus");
+  assert.match(apply, /BAR_RESTART_COMMAND/, "the one bar restart command is pinned");
+  assert.match(applyGio, /runtimeConsumerManifestPath\(/, "apply uses the platform projection path helper");
+  assert.doesNotMatch(applyGio, /icon-consumers\/\$\{/, "apply never hand-builds the projection path");
   assert.match(workbench, /groupInspector\(/, "a library group opens the group inspector");
   assert.match(workbench, /Manager\(\{/, "the drawing manager is the existing pane");
   assert.match(workbench, /slotsFromBarLayout\(/, "the descriptor still supplies the live slots");
@@ -381,6 +393,8 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(inspector, /export function slotInspector\(/, "the slot inspector is a pane");
   assert.match(inspector, /groupsServing\(/, "only groups serving the slot surface are offered");
   assert.match(inspector, /Prepare manifest edit/, "the prepared edit is named");
+  assert.match(inspector, /APPLY_LABEL/, "apply sits beside prepare");
+  assert.match(inspector, /applyResultPanel/, "the apply result shows its note or named issues");
   assert.match(inspector, /Open in library/, "the slot can open its group");
   assert.match(inspector, /addSpotForm/, "a manifest-only panel can gain a spot");
   assert.match(inspector, /addPanelForm/, "a consumer can gain a manifest-only panel");
@@ -412,6 +426,7 @@ test("no user-facing workbench string carries developer jargon", () => {
   const banned = /phase 2|deferred|descriptive-only|honest structure note|HONEST_STRUCTURE_NOTE/i;
   for (const [name, source] of [
     ["lib/workbench/copy.ts", readText("lib", "workbench", "copy.ts")],
+    ["lib/workbench/apply.ts", readText("lib", "workbench", "apply.ts")],
     ["lib/workbench/engine.ts", readText("lib", "workbench", "engine.ts")],
     ["ui/workbench/Workbench.ts", readText("ui", "workbench", "Workbench.ts")],
     ["ui/workbench/Inspector.ts", readText("ui", "workbench", "Inspector.ts")],

@@ -1,9 +1,12 @@
 .PHONY: help platform-dev deps types test conformance drift ci bundle typecheck gates clean-tags live-window
 
 # The program tuple this app builds/tests against (AD-31/AD-34). Platform
-# v1.9.0 is the Generations v3 Appearance consumer (one composed palette + skin
+# v1.9.1 is the Generations v3 Appearance consumer (one composed palette + skin
 # + mode sheet read from `current/manifest.json` + `current/appearance/<app>.css`,
-# with an `appearance-refresh <genHash>` handler), the `surface.window` role,
+# with an `appearance-refresh <genHash>` handler), the runtime consumer-manifest
+# loader (`runtimeConsumerManifestPath` / `loadRuntimeConsumerManifest`, the
+# one read-first source for a bench-written projection, REQ-155/REQ-021), the
+# `surface.window` role,
 # the descriptor TYPES (`DesktopPanelDefinition`, `DesktopPanelElement`) the
 # live bar state reads from the emitted JSON, and the consumer-manifest
 # contract (`readConsumerManifest` / `readConsumerRegistry` /
@@ -13,7 +16,7 @@
 # vocabulary plus the host-defaults, format-aware-consumer and window-role
 # vocabulary. Both are LOCAL-ONLY in this run: local gates symlink them from
 # .dev/ (gitignored), CI checks out the tags explicitly once published.
-AGS_PLATFORM_VERSION := v1.9.0
+AGS_PLATFORM_VERSION := v1.9.1
 CONTRACTS_VERSION := v0.14.0
 AGS_PLATFORM_REPO := https://github.com/RandomGenericUsername/ags-platform.git
 AGS_PLATFORM_DEV ?=
@@ -24,7 +27,7 @@ BUNDLE_FILE := build/ags-icme.js
 
 # The editor's pure library suites (the v0.5.0 app tests, copied verbatim).
 # `tests/event-contract-drift.mjs` is the separate `make drift` gate.
-TEST_SUITES := contract svg model diff templates icme-saved-smoke palette targets substitution workbench consumers workbench-fixtures workbench-save show-cache requests
+TEST_SUITES := contract svg model diff templates icme-saved-smoke palette targets substitution workbench consumers apply workbench-fixtures workbench-save show-cache requests
 
 help:
 	@echo "make test         pure unit tests (Node only; stock runner)"
@@ -37,7 +40,7 @@ help:
 	@echo "make gates        all local gates: test + conformance + drift + bundle + typecheck"
 	@echo ""
 	@echo "Local-only tuple: put a checkout/symlink at"
-	@echo "  .dev/ags-platform/v1.9.0  (or AGS_PLATFORM_DEV=/path/to/ags-platform)"
+	@echo "  .dev/ags-platform/v1.9.1  (or AGS_PLATFORM_DEV=/path/to/ags-platform)"
 	@echo "and a contracts checkout at ../contracts (or set CONTRACTS_ROOT)."
 
 # The platform shortcut. It MUST point outside node_modules: Node refuses to

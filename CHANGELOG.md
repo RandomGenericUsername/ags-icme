@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.18.1 - 2026-12-03
+
+- **Apply to desktop (temporary) (REQ-021).** The slot-assignment, add-spot and
+  add-panel flows gain an Apply action next to **Prepare manifest edit**. It
+  re-reads the edited YAML with the platform `readConsumerManifest`, refuses
+  with the named `lintConsumerManifest` corpus issues (writing nothing), and
+  then writes the validated manifest JSON to the app's runtime projection at
+  `runtimeConsumerManifestPath(id)` — never a hand-built path.
+- **The bar restarts; other apps wait.** For `bar` the apply runs
+  `systemctl --user restart dotfiles-ags-bar` through a small exec helper. A
+  failed restart is reported and the written file stays for the next bar start;
+  a non-bar app reports that it applies on next launch.
+- **The authored edit stays the permanent one.** Prepare still writes the
+  checkout's `icon-consumer.yaml`, regenerated `icon-consumer.json` and merged
+  `consumer-registry.json` (uncommitted). Apply is additional, not a
+  replacement. The UI states: "Applied to the running desktop. Provisioning
+  reverts this; keep the authored manifest to make it permanent."
+- **Platform pin.** `ags-platform v1.9.1` (the runtime consumer-manifest
+  loader); CI checks out the same tag. `contracts` stays `v0.14.0`.
+- **Tests.** New `tests/apply.mjs` (fake fs + fake exec): the JSON write with
+  no derived fields, the named validation refusal, the restart command, the
+  restart-failure warning, the non-bar path and the notes. The conformance
+  guard asserts the platform path helper and the jargon-free copy.
+- **Release:** annotated tag `v0.18.1`; composition pin `icme: v0.18.1`.
+
 ## v0.18.0 - 2026-12-02
 
 - **Add a spot where the app renders the panel (REQ-020).** A manifest-only

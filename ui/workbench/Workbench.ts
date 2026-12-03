@@ -80,6 +80,7 @@ import {
   type AssignResult,
 } from "./Inspector.ts";
 import { Manager } from "./Manager.ts";
+import { applyToDesktop } from "./apply-gio.ts";
 import { createWorkbenchWriter } from "./save-gio.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
@@ -994,6 +995,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         yaml: prepared.yaml,
         ...(prepared.json === undefined ? {} : { json: prepared.json }),
         ...(prepared.registryJson === undefined ? {} : { registryJson: prepared.registryJson }),
+        prepared,
       };
     }
     const yamlPath = `${source.checkout}/icon-consumer.yaml`;
@@ -1018,6 +1020,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         yaml: prepared.yaml,
         ...(wroteJson === undefined ? {} : { json: wroteJson }),
         ...(wroteRegistry === undefined ? {} : { registryJson: wroteRegistry }),
+        prepared,
         path: yamlPath,
       };
     } catch (error) {
@@ -1026,6 +1029,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         yaml: prepared.yaml,
         ...(prepared.json === undefined ? {} : { json: prepared.json }),
         ...(prepared.registryJson === undefined ? {} : { registryJson: prepared.registryJson }),
+        prepared,
         message: `could not write ${yamlPath}: ${String(error)}`,
       };
     }
@@ -1061,6 +1065,15 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     return writePrepared(consumerId, prepared.prepared);
   }
 
+  /**
+   * Apply is an additional action after Prepare: the authored edit already
+   * sits in the checkout; this writes the same validated manifest to the
+   * runtime projection and restarts the bar (for non-bar apps: next launch).
+   */
+  function applyEdit(consumerId: string, prepared: PreparedManifest) {
+    return applyToDesktop(consumerId, prepared, engine.groups);
+  }
+
   function showInspector(): void {
     const active = form;
     if (active !== null && tab === "consumers") {
@@ -1079,6 +1092,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
               corpus: engine.groups,
               values: registryValues(consumer.id),
               onPrepare: (spec) => prepareSpot(consumer.id, panel.id, spec),
+              onApply: (prepared) => applyEdit(consumer.id, prepared),
               onCancel: () => {
                 form = null;
                 render();
@@ -1094,6 +1108,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
             corpus: engine.groups,
             values: registryValues(consumer.id),
             onPrepare: (spec) => preparePanel(consumer.id, spec),
+            onApply: (prepared) => applyEdit(consumer.id, prepared),
             onCancel: () => {
               form = null;
               render();
@@ -1134,6 +1149,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
             selectGroup(group, found?.styles[0] ?? "default", surface);
           },
           onPrepare: (group) => prepareAssignment(group),
+          onApply: (prepared) => applyEdit(lookup.consumer.id, prepared),
           onAddSpot: (panelId) => {
             form = { kind: "spot", consumer: lookup.consumer.id, panel: panelId };
             render();
