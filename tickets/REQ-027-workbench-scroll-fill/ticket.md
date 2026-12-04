@@ -132,7 +132,7 @@ Baseline: `main` at `d2fb03b` (clean, `v0.18.6`), worktree
 | live layout (hidden drawer) | `ags run` from the worktree + `grim /tmp/opencode/icme-final.png` | tree and inspector fill the body to the footer; no empty middle; drawer has zero height |
 | live layout (open drawer) | temporary demo run with the revealer open + `grim /tmp/opencode/icme-drawer-open.png` | drawer sits above the footer, body keeps ~400px of height, diff scrolls inside the capped panel |
 | release | `git rev-parse v0.18.7` / `git rev-parse v0.18.7^{commit}` | tag object `8d750de966217b337deced44adc92ad5800c0054`; commit `93e29f78a279168ac8a6138f3e2e4b992900bd3c` |
-| pushed | `git push origin main` + `git push origin v0.18.7` + `git ls-remote origin refs/heads/main refs/tags/v0.18.7` | see the final docs commit for the remote SHAs |
+| pushed | `git push origin main` + `git push origin v0.18.7` + `git ls-remote origin refs/heads/main refs/tags/v0.18.7` | main `d2fb03b..feeaa95`; tag `[new tag] v0.18.7`; remote main `feeaa95ac7e5e450d9dfc622e19ee29695f8488c`, remote tag `8d750de966217b337deced44adc92ad5800c0054` |
 
 `make gates` needs `CONTRACTS_ROOT` and `AGS_PLATFORM_DEV` inside a worktree
 (the Makefile defaults resolve under `.worktrees/`); this is the documented
