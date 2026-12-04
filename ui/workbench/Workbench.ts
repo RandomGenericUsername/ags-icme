@@ -111,6 +111,13 @@ export interface WorkbenchProps {
   onReload?(): void;
 }
 
+/**
+ * The staged drawer is a capped bottom panel: at the 800px default window this
+ * is ~30% of the height, so a long diff scrolls inside the drawer instead of
+ * starving the body.
+ */
+const DRAWER_MAX_HEIGHT = 240;
+
 function label(text: string, css: string, wrap = false): Gtk.Label {
   return new Gtk.Label({ label: text, xalign: 0, css_classes: [css], wrap });
 }
@@ -406,7 +413,12 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   });
 
   // ---- chrome -------------------------------------------------------------
-  const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"] });
+  const root = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    css_classes: ["wb-root"],
+    hexpand: true,
+    vexpand: true,
+  });
   const top = new Gtk.Box({ spacing: 10, css_classes: ["wb-top"] });
   top.append(new Gtk.Label({ label: "Icon Workbench", css_classes: ["wb-brand"] }));
   top.append(
@@ -470,8 +482,18 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   });
   root.append(helpRevealer);
 
-  const body = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, vexpand: true, css_classes: ["wb-inv-body"] });
-  const left = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-inv-left"], width_request: 420 });
+  const body = new Gtk.Box({
+    orientation: Gtk.Orientation.HORIZONTAL,
+    hexpand: true,
+    vexpand: true,
+    css_classes: ["wb-inv-body"],
+  });
+  const left = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    css_classes: ["wb-inv-left"],
+    width_request: 420,
+    vexpand: true,
+  });
   const leftTitle = new Gtk.Label({ label: LIBRARY_HEADING, css_classes: ["wb-inv-title"], xalign: 0 });
   left.append(leftTitle);
   const treeHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, css_classes: ["wb-inv-tree"] });
@@ -480,13 +502,28 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
     hexpand: true,
     vexpand: true,
+    css_classes: ["wb-inv-scroll"],
   });
   treeScroll.set_child(treeHost);
   left.append(treeScroll);
-  const right = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-manager-pane"], hexpand: true, vexpand: true });
+  // The right pane owns its own scroll: a long inspector or drawing manager
+  // scrolls inside the pane instead of clipping at the top of the window.
+  const right = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    css_classes: ["wb-manager-inner"],
+    hexpand: true,
+    vexpand: true,
+  });
+  const rightPane = new Gtk.ScrolledWindow({
+    hscrollbar_policy: Gtk.PolicyType.NEVER,
+    vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+    hexpand: true,
+    vexpand: true,
+    css_classes: ["wb-manager-pane"],
+  });
+  rightPane.set_child(right);
   body.append(left);
-  body.append(right);
-  root.append(body);
+  body.append(rightPane);
 
   // ---- footer -------------------------------------------------------------
   const footer = new Gtk.Box({ spacing: 10, css_classes: ["wb-foot"] });
@@ -532,22 +569,27 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   saveButton.connect("clicked", () => void save());
   footer.append(saveButton);
 
-  const drawer = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-drawer"], visible: false });
+  // The staged drawer is a bottom panel, hidden by default. The revealer gives
+  // it zero height while closed; the capped scroller keeps a long diff from
+  // starving the body when it is open.
+  const drawer = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-drawer"] });
   drawer.append(new Gtk.Label({ label: "STAGED CHANGES - EXACTLY WHAT GETS WRITTEN ON SAVE", css_classes: ["wb-drawer-title"] }));
   const sentences = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 3, css_classes: ["wb-sentences"] });
   const diff = new Gtk.Label({ css_classes: ["wb-diff"], selectable: true, xalign: 0, wrap: true });
   const diffScroll = new Gtk.ScrolledWindow({
-    hscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+    hscrollbar_policy: Gtk.PolicyType.NEVER,
     vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
     min_content_height: 80,
     max_content_height: 180,
+    css_classes: ["wb-diff-scroll"],
   });
   diffScroll.set_child(diff);
-  drawer.append(sentences);
-  drawer.append(diffScroll);
+  const drawerBody = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-drawer-body"] });
+  drawerBody.append(sentences);
+  drawerBody.append(diffScroll);
   const status = new Gtk.Label({ label: "", css_classes: ["wb-status"], xalign: 0, wrap: true });
-  drawer.append(status);
-  drawer.append(
+  drawerBody.append(status);
+  drawerBody.append(
     new Gtk.Label({
       label: SAVE_PROMOTION_NOTE,
       css_classes: ["wb-promo"],
@@ -555,8 +597,23 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       wrap: true,
     }),
   );
+  const drawerScroll = new Gtk.ScrolledWindow({
+    hscrollbar_policy: Gtk.PolicyType.NEVER,
+    vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+    propagate_natural_height: true,
+    max_content_height: DRAWER_MAX_HEIGHT,
+    css_classes: ["wb-drawer-scroll"],
+  });
+  drawerScroll.set_child(drawerBody);
+  drawer.append(drawerScroll);
+  const drawerRevealer = new Gtk.Revealer({
+    transition_type: Gtk.RevealerTransitionType.SLIDE_UP,
+    reveal_child: false,
+    css_classes: ["wb-drawer-reveal"],
+  });
+  drawerRevealer.set_child(drawer);
   reviewButton.connect("clicked", () => {
-    drawer.set_visible(!drawer.get_visible());
+    drawerRevealer.set_reveal_child(!drawerRevealer.get_reveal_child());
     refreshDrawer();
   });
 
@@ -1371,7 +1428,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       }),
       { iconsYaml: current.iconsYaml, templateRoot: current.templateRoot },
     );
-    drawer.set_visible(true);
+    drawerRevealer.set_reveal_child(true);
     if (result.ok) engine.captureSnapshot(current.iconsYaml, current.templateRoot);
     refreshAll();
     if (result.ok) {
@@ -1401,13 +1458,13 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   const overlay = new Gtk.Overlay({ vexpand: true });
-  const stack = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, vexpand: true });
+  const stack = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, hexpand: true, vexpand: true });
   stack.append(body);
   stack.append(notice);
   overlay.set_child(stack);
   overlay.add_overlay(toast);
   root.append(overlay);
-  root.append(drawer);
+  root.append(drawerRevealer);
   root.append(footer);
 
   // The descriptor changes are observed exactly as before; the manifests get

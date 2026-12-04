@@ -515,6 +515,72 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(app, /css:\s*style,/, "the workbench uses the one app sheet");
 });
 
+test("the workbench fills the window and scrolls the right pane and drawer", () => {
+  const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
+  const css = stripComments(readText("style.css"));
+
+  // The workbench root is the vexpand child of its window, and the body fills
+  // it; both panes vexpand inside the body.
+  assert.match(
+    workbench,
+    /const root = new Gtk\.Box\(\{[\s\S]*?vexpand: true,[\s\S]*?\}\)/,
+    "the workbench root fills its window",
+  );
+  const body = workbench.slice(workbench.indexOf("const body = new Gtk.Box"), workbench.indexOf("const left = new Gtk.Box"));
+  assert.match(body, /orientation: Gtk\.Orientation\.HORIZONTAL/, "the body is a horizontal split");
+  assert.match(body, /vexpand: true/, "the body vexpands");
+  assert.match(workbench, /const left = new Gtk\.Box\(\{[\s\S]*?vexpand: true/, "the left tree fills the body");
+  assert.match(workbench, /treeScroll\.set_child\(treeHost\)/, "the left tree has its own scroll");
+  assert.match(workbench, /css_classes: \["wb-inv-scroll"\]/, "the tree scroll carries its pane class");
+  assert.match(workbench, /stack\.append\(body\)/, "the body is parented by the overlay stack once");
+  assert.doesNotMatch(workbench, /root\.append\(body\)/, "the body is not also parented by the root");
+  assert.match(workbench, /overlay\.set_child\(stack\)/, "the overlay hosts the body stack");
+
+  // The right pane (inspector + drawing manager) scrolls inside the pane.
+  const rightPane = workbench.slice(
+    workbench.indexOf("const rightPane = new Gtk.ScrolledWindow"),
+    workbench.indexOf("body.append(left)"),
+  );
+  assert.match(rightPane, /hscrollbar_policy: Gtk\.PolicyType\.NEVER/, "the right pane never scrolls sideways");
+  assert.match(rightPane, /vscrollbar_policy: Gtk\.PolicyType\.AUTOMATIC/, "the right pane scrolls vertically when needed");
+  assert.match(rightPane, /hexpand: true/, "the right pane expands horizontally");
+  assert.match(rightPane, /vexpand: true/, "the right pane expands vertically");
+  assert.match(rightPane, /css_classes: \["wb-manager-pane"\]/, "the right pane keeps its pane class");
+  assert.match(workbench, /rightPane\.set_child\(right\)/, "the inspector/manager host is inside the scroller");
+  assert.match(workbench, /body\.append\(rightPane\)/, "the right scroller is appended to the body");
+
+  // The drawer is a hidden-by-default revealer with a capped scroller.
+  assert.match(workbench, /const DRAWER_MAX_HEIGHT = \d+;/, "the drawer cap is a named constant");
+  assert.match(
+    workbench,
+    /const drawerRevealer = new Gtk\.Revealer\(\{[\s\S]*?reveal_child: false/,
+    "the drawer revealer starts hidden",
+  );
+  assert.match(workbench, /drawerRevealer\.set_child\(drawer\)/, "the drawer sits inside its revealer");
+  assert.match(workbench, /max_content_height: DRAWER_MAX_HEIGHT/, "the drawer scroller is capped");
+  assert.match(
+    workbench,
+    /reviewButton\.connect\("clicked", \(\) => \{[\s\S]*?drawerRevealer\.set_reveal_child/,
+    "review changes toggles the revealer",
+  );
+  assert.match(workbench, /root\.append\(drawerRevealer\)/, "the drawer is a bottom panel before the footer");
+  assert.match(workbench, /drawerRevealer\.set_reveal_child\(true\)/, "saving opens the drawer with the revealer");
+  assert.doesNotMatch(
+    workbench,
+    /const rightPane = new Gtk\.ScrolledWindow\(\{[\s\S]*?height_request/,
+    "the right pane has no fixed height",
+  );
+
+  // CSS: the panes fill and none of them reintroduces a fixed height gap.
+  for (const rule of ["wb-inv-body", "wb-manager-pane", "wb-drawer"]) {
+    const match = css.match(new RegExp(`\\.${rule}\\s*\\{[^}]*\\}`));
+    assert.ok(match, `.${rule} has a rule`);
+    assert.doesNotMatch(match[0], /min-height|height\s*:/, `.${rule} has no fixed height`);
+  }
+  assert.match(css, /\.wb-manager-inner\b/, "the right pane host is styled");
+  assert.match(css, /\.wb-drawer-scroll\b/, "the capped drawer scroller is styled");
+});
+
 test("no user-facing workbench string carries developer jargon", () => {
   const banned = /phase 2|deferred|descriptive-only|honest structure note|HONEST_STRUCTURE_NOTE/i;
   for (const [name, source] of [

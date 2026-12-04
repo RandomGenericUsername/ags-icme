@@ -264,11 +264,18 @@ consumers and the prepared manifest edit beside it. The retired
   become one template plus `OPACITY_*` params (the volume ladder idiom), a name
   stages the variant. A new category is name + surface + serves -> one staged
   row.
-- **Changes drawer** - staged sentences plus the exact `icons.yaml` diff.
-  Save writes the authoring checkout, fires `icme.saved` and lets the runtime
-  regenerate; Discard reverts. Corpus promotion (commit + tag + pin bump)
-  stays a manual git step: the tool never writes a pin or a tag. Browsing
-  never mutates the live desktop.
+- **Changes drawer** - staged sentences plus the exact `icons.yaml` diff,
+  opened by **review changes** as a capped bottom panel (roughly 30% of the
+  window) with its own scroll. It is hidden by default, so the workbench body
+  keeps the full height; Save opens it with the result. Save writes the
+  authoring checkout, fires `icme.saved` and lets the runtime regenerate;
+  Discard reverts. Corpus promotion (commit + tag + pin bump) stays a manual
+  git step: the tool never writes a pin or a tag. Browsing never mutates the
+  live desktop.
+- **Fill and scroll** - the top bar, tabs, toolbar/help and footer are fixed.
+  The library tree (left) and the inspector/drawing manager (right) each fill
+  the body and scroll independently; a long inspector never clips at the top
+  of the pane.
 - **Save verbs** (D5: Python owns YAML, itr v0.4.0; surface styles itr v0.5.0;
   opacity placeholders itr v0.6.0) - every staged row is one pinned CLI verb:
   a new style or a newly selected style axis entry -> `itr manifest add-style`;

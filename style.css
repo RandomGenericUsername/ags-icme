@@ -647,11 +647,14 @@ window#icon-color-mapping-editor-window {
 }
 .wb-staged { outline: 2px solid @tertiary; outline-offset: -2px; }
 
-/* the manager pane: the same manager content, now a right pane */
+/* the manager pane: the same manager content, now a scrolling right pane */
 .wb-manager-pane {
   background-color: alpha(@surface_container, 0.12);
   border-left: 1px solid alpha(@on_surface, 0.09);
 }
+.wb-manager-pane undershoot,
+.wb-manager-pane overshoot { background: none; }
+.wb-manager-inner { background-color: transparent; }
 .wb-manager { background-color: transparent; }
 .wb-manager-empty { color: @on_surface_variant; font-size: 12px; padding: 28px; }
 
@@ -672,12 +675,17 @@ window#icon-color-mapping-editor-window {
 .wb-savebtn { background-color: @primary; color: @on_primary; border: none; border-radius: 8px; padding: 5px 13px; font-weight: 700; }
 .wb-savebtn:disabled, .wb-ghost:disabled { opacity: 0.4; }
 
-/* changes drawer */
+/* changes drawer: a capped bottom panel, zero height while hidden */
+.wb-drawer-reveal { background-color: alpha(#000000, 0.96); }
 .wb-drawer {
   padding: 14px 18px;
   background-color: alpha(#000000, 0.96);
   border-top: 1px solid alpha(@on_surface, 0.09);
 }
+.wb-drawer-scroll { background-color: transparent; border: none; }
+.wb-drawer-scroll undershoot,
+.wb-drawer-scroll overshoot { background: none; }
+.wb-drawer-body { background-color: transparent; }
 .wb-drawer-title { color: @on_surface_variant; font-size: 10px; letter-spacing: 0.12em; }
 .wb-drawer-cols { margin-top: 9px; }
 .wb-sent { color: @tertiary; font-size: 12px; }

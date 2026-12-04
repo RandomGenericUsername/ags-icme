@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.18.7 - 2026-12-04
+
+- **The workbench fills its window (REQ-027).** The root is a vexpand child of
+  the editor window and the body, library tree and right pane all vexpand, so
+  the pane no longer stops short and leaves a dead middle.
+- **The inspector and drawing manager scroll in the pane.** The right pane is
+  now a vertical `Gtk.ScrolledWindow` (horizontal scrollbar never, vertical
+  automatic), so long spot/group inspector content scrolls instead of clipping
+  at the top. The left tree keeps its own independent scroll; the top bar,
+  tabs, toolbar/help and footer stay fixed.
+- **The staged drawer is a bounded bottom panel.** **review changes** reveals it
+  through a `Gtk.Revealer` (hidden by default), capped at ~30% of the default
+  window with its own scrolled diff. When hidden the body gets the full height;
+  no fixed pane height is left behind to create a gap. Save opens the drawer
+  with its result.
+- **Tests.** Conformance asserts the right pane is inside a ScrolledWindow
+  (hscroll NEVER / vscroll AUTOMATIC), the body and panes vexpand, the drawer
+  is a hidden-by-default revealer with a capped scroller, and no pane rule
+  reintroduces a fixed height.
+- **Release:** annotated tag `v0.18.7`; composition pin `icme: v0.18.7`.
+
 ## v0.18.6 - 2026-12-04
 
 - **State tiles navigate the drawing manager (REQ-026).** Clicking a state in
