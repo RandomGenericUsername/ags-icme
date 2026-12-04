@@ -333,6 +333,8 @@ test("the workbench is a manifest-driven library-first bench", () => {
   const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
   const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
   const manager = stripComments(readText("ui", "workbench", "Manager.ts"));
+  const saveGio = stripComments(readText("ui", "workbench", "save-gio.ts"));
+  const verbs = stripComments(readText("lib", "workbench", "manifest-verbs.ts"));
   const engine = stripComments(readText("lib", "workbench", "engine.ts"));
   const apply = stripComments(readText("lib", "workbench", "apply.ts"));
   const applyGio = stripComments(readText("ui", "workbench", "apply-gio.ts"));
@@ -488,6 +490,17 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.doesNotMatch(slotInspectorBody, /skin.*dropdown|surface.*dropdown/i, "the slot inspector builds no skin/surface selector");
   assert.match(manager, /export function Manager\(/, "the manager is a pane, not a popover");
   assert.match(manager, /showDrawing\(/, "the manager opens a library drawing");
+  assert.match(manager, /openDrawing\(groupOf\(model\), tile\.state, style, model\.surface\)/, "a state tile navigates to that drawing");
+  assert.match(manager, /PIN_SCOPES/, "the placeholder editor offers the pin scopes");
+  assert.match(manager, /This drawing/, "the drawing scope is named");
+  assert.match(manager, /All states in this style/, "the style-wide scope is named");
+  assert.match(manager, /Whole group/, "the group scope is named");
+  assert.match(engine, /stageScopedTokens/, "the engine stages scoped pin edits");
+  assert.match(engine, /groupPin/, "the engine has a group-scope pin op");
+  assert.match(engine, /group pin \(staged\)/, "the group pin origin is stated");
+  assert.match(verbs, /mappingSetArgv/, "the mapping argv is a pure builder");
+  assert.match(saveGio, /case "groupPin"/, "save runs the group-scope mapping set");
+  assert.match(saveGio, /mappingSet\(\{[\s\S]*?group: write\.group,[\s\S]*?placeholder: write\.token,[\s\S]*?token: write\.value,[\s\S]*?\}\)/, "save writes the group pin without --variant");
   assert.match(manager, /surface-owned \(read-only\)/, "COLOR_FOREGROUND is surface-owned");
   assert.match(engine, /withOpacityPlaceholder/, "OPACITY_* insertion uses the shape writer");
   assert.match(engine, /opacityAttrs/, "the add form offers the opacity attributes");

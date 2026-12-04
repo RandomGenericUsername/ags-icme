@@ -110,6 +110,43 @@ export function manifestSetSurfaceStyleArgv(args: ManifestSurfaceStyleArgs): str
   return argv;
 }
 
+/**
+ * `itr mapping set` (REQ-026): one variant pin, or a group-scope pin when
+ * `variant` is omitted (every style and state). Kept pure so the node suites
+ * can pin the exact argv the GJS executor runs.
+ */
+export interface MappingSetArgs {
+  iconsYaml: string;
+  group: string;
+  /** Omitted = group scope (`--icon` only, no `--variant`). */
+  variant?: string;
+  placeholder: string;
+  token: string;
+  unsafe?: boolean;
+  dryRun?: boolean;
+  withDiff?: boolean;
+  templateDir?: string;
+}
+
+export function mappingSetArgv(args: MappingSetArgs): string[] {
+  const argv = [
+    "mapping",
+    "set",
+    args.iconsYaml,
+    "--placeholder",
+    args.placeholder,
+    "--token",
+    args.token,
+  ];
+  if (args.unsafe === true) argv.push("--unsafe");
+  if (args.dryRun === true) argv.push("--dry-run");
+  if (args.withDiff === true) argv.push("--diff");
+  if (args.templateDir !== undefined) argv.push("--template-dir", args.templateDir);
+  argv.push("--icon", args.group);
+  if (args.variant !== undefined) argv.push("--variant", args.variant);
+  return argv;
+}
+
 /** The shape attributes `itr template set-placeholder` can author (v0.6.0). */
 export type TemplatePlaceholderAttr =
   | "fill"

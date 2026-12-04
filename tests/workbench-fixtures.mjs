@@ -28,6 +28,7 @@
 // Usage: node tests/workbench-fixtures.mjs
 
 import { Workbench, buildCorpus, isResolved } from "../lib/workbench/engine.ts";
+import { artFromShow } from "../lib/workbench/corpus.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME } from "../lib/workbench/layout.ts";
 import {
@@ -79,6 +80,7 @@ import {
   SLOTS_PANELS,
   V12_CORPUS,
   V12_ROWS,
+  fixtureShow,
   loadCorpus,
 } from "./corpus-fixture.mjs";
 
@@ -736,6 +738,90 @@ await fixture("placeholder", async () => {
     "an OPACITY insertion must rewrite the template then pin its numeric value",
   );
   return "COLOR_* inserted at shape 1 then pinned to primary: render truth, template -> pin plan, save joins it; OPACITY_* now inserts too (itr v0.6.0)";
+});
+
+
+// ---- fixture 10b: state selection + pin scopes (REQ-026) -----------------
+await fixture("state-scope", async () => {
+  const workbench = bench(FALLBACK_PALETTE);
+  const start = workbench.open("bar-network");
+  const stateMap = start.stateMap;
+  const full = workbench.openDrawing("network", "wifi-full", "default", "wallpaper", "tiles");
+  assert(
+    full.library?.group === "network" &&
+      full.library?.state === "wifi-full" &&
+      full.library?.style === "default" &&
+      full.library?.surface === "wallpaper",
+    `full navigation moved the spot/style/surface: ${JSON.stringify(full.library)}`,
+  );
+  assert(full.stateKey === "wifi-full" && full.title === "network - wifi-full", "the header did not name the selected state");
+  assert(JSON.stringify(full.stateMap) === JSON.stringify(stateMap), "navigation moved the fixed state map");
+  const high = workbench.openDrawing("network", "wifi-high", "default", "wallpaper", "tiles");
+  assert(
+    high.library?.state === "wifi-high" &&
+      high.library?.group === "network" &&
+      high.library?.style === "default" &&
+      high.library?.surface === "wallpaper",
+    "high navigation did not keep the spot/style/surface",
+  );
+  assert(JSON.stringify(high.stateMap) === JSON.stringify(stateMap), "high navigation moved the state map");
+  assert(workbench.stagedCount() === 0, "state navigation staged something");
+  const medium = workbench.openDrawing("network", "wifi-medium", "default", "wallpaper", "tiles");
+  assert(medium.library?.state === "wifi-medium" && medium.stateKey === "wifi-medium", "medium navigation lost the state");
+  assert(JSON.stringify(medium.stateMap) === JSON.stringify(stateMap), "medium navigation moved the state map");
+  assert(
+    workbench.variantFor("network", "wifi-medium", "wallpaper") === "wifi-medium-default",
+    "state navigation re-pointed the state map",
+  );
+
+  const token = "OPACITY_ARC_4";
+  const rows = workbench.tilesForStyle("network", "default").filter((tile) => tile.hasRow);
+  workbench.stageScopedTokens("network", "wifi-low-default", "default", {
+    [token]: { value: "0.25", scope: "drawing" },
+  });
+  assert(workbench.writeInstructions().length === 1, "drawing scope did not write exactly one variant pin");
+  workbench.stageScopedTokens("network", "wifi-low-default", "default", {
+    [token]: { value: "0.25", scope: "style" },
+  });
+  assert(
+    workbench.writeInstructions().length === rows.length,
+    `style scope wrote ${workbench.writeInstructions().length} of ${rows.length} variant pins`,
+  );
+  workbench.stageScopedTokens("network", "wifi-low-default", "default", {
+    [token]: { value: "0.25", scope: "group" },
+  });
+  const groupPlan = workbench.writeInstructions();
+  assert(
+    groupPlan.length === 1 && groupPlan[0].kind === "groupPin" && groupPlan[0].value === "0.25",
+    `group scope plan wrong: ${JSON.stringify(groupPlan)}`,
+  );
+  const field = workbench
+    .tokenFields("network", "wifi-low-default", "wallpaper", "default")
+    .find((entry) => entry.token === token);
+  assert(field?.origin === "group pin (staged)" && field?.scope === "group", "the group pin origin/scope is wrong");
+  const preview = workbench.previewTokens(
+    "network",
+    "wifi-low-default",
+    "wallpaper",
+    "default",
+    { [token]: "0.25" },
+    { [token]: "group" },
+  );
+  assert(preview === workbench.render("network", "wifi-low-default", "wallpaper"), "the group preview is not Save's render");
+
+  const saved = await workbench.save({ async apply() {} });
+  assert(saved.ok && workbench.stagedCount() === 0, `group pin save failed: ${saved.error}`);
+  assert(JSON.stringify(workbench.manager().stateMap ?? stateMap) === JSON.stringify(stateMap), "saving moved the state map");
+  const { rows: rawRows } = loadCorpus();
+  const reloadRows = structuredClone(rawRows);
+  reloadRows.network.mappings[token] = "0.25";
+  workbench.setCorpus(buildCorpus(reloadRows, artFromShow(fixtureShow(reloadRows))));
+  assert(workbench.envFor("network", "wallpaper")[token] === "0.25", "the reloaded corpus lost the group pin");
+  assert(
+    workbench.render("network", "wifi-low-default", "wallpaper").includes('fill-opacity="0.25"'),
+    "the reloaded group pin did not reach the bytes",
+  );
+  return `full -> high -> medium keeps network/default/wallpaper; ${rows.length} style pins; group pin survives reload; state map fixed`;
 });
 
 

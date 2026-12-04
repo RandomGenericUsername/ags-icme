@@ -3,16 +3,22 @@
 // The content is the existing manager unchanged: title, ink line, style axis,
 // group-scoped inspection tiles, the fixed read-only state map, the import
 // flows and the per-variant placeholder editor. It is a PANE now, not a
-// pane, so a tree click re-renders it in place. Tiles never re-point a
-// state: their click is inert by construction (the engine exposes no
-// assignment).
+// pane, so a tree click re-renders it in place. A state tile opens that
+// state's drawing (navigation only): it never re-points the fixed map.
 
 import { Gtk } from "ags/gtk4";
-import type { ManagerModel, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
+import type { ManagerModel, PinScope, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
 import { PIN_ROLES } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
 import { SPOT_BACK_LABEL } from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
+
+/** The three placeholder-pin scopes (REQ-026), in the order the editor shows. */
+const PIN_SCOPES: ReadonlyArray<{ value: PinScope; label: string }> = [
+  { value: "drawing", label: "This drawing" },
+  { value: "style", label: "All states in this style" },
+  { value: "group", label: "Whole group" },
+];
 
 export interface ManagerProps {
   engine: Workbench;
@@ -174,7 +180,14 @@ export function Manager(props: ManagerProps): ManagerView {
       }),
     );
     head.append(titleRow);
-    head.append(label(`the desktop says: ${model.stateKey}`, "wb-manager-live"));
+    head.append(
+      label(
+        model.library !== undefined
+          ? `editing state ${model.stateKey} - ${model.library.group}`
+          : `the desktop says: ${model.stateKey}`,
+        "wb-manager-live",
+      ),
+    );
     root.append(head);
 
     // ---- ink line (ink is a result; role name is secondary)
@@ -327,9 +340,24 @@ export function Manager(props: ManagerProps): ManagerView {
     art.set_size_request(-1, 38);
     frame.append(art);
     frame.append(label(tile.variant, "wb-tile-cap"));
-    // inspection: hovering shows the artifact it resolves to, clicking does nothing
+    // A state tile opens that state's drawing: same group/style/surface and
+    // the same spot context. It never re-points the fixed state map.
+    if (tile.hasRow) {
+      const click = new Gtk.GestureClick();
+      click.set_button(1);
+      frame.add_controller(click);
+      click.connect("pressed", () => {
+        const style = model.styleAxis?.items.find((item) => item.selected)?.style ?? "default";
+        const next = props.engine.openDrawing(groupOf(model), tile.state, style, model.surface);
+        selectedSlot = next.slotId;
+        props.onChanged();
+        rerender();
+      });
+    }
+    // inspection: hovering shows the artifact it resolves to, clicking opens it
     frame.set_tooltip_text(
-      `${tile.inspect.template} -> ${tile.inspect.artifact} (ink ${tile.inspect.inkRole})`,
+      `${tile.inspect.template} -> ${tile.inspect.artifact} (ink ${tile.inspect.inkRole})` +
+        (tile.hasRow ? " - click to edit this state" : ""),
     );
     return frame;
   }
@@ -450,7 +478,12 @@ export function Manager(props: ManagerProps): ManagerView {
   }
 
   /** Token rows: COLOR_* choose a token/role, OPACITY_* take a number 0..1. */
-  function fieldRows(fields: TokenField[], values: Map<string, string>, onChange?: () => void): Gtk.Widget {
+  function fieldRows(
+    fields: TokenField[],
+    values: Map<string, string>,
+    onChange?: () => void,
+    scopes?: Map<string, PinScope>,
+  ): Gtk.Widget {
     const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 5 });
     for (const field of fields) {
       const row = new Gtk.Box({ spacing: 6, css_classes: ["wb-tokrow"] });
@@ -482,6 +515,23 @@ export function Manager(props: ManagerProps): ManagerView {
         values.set(field.token, read());
         row.append(dropdown);
         row.append(label(field.origin ?? "computed", "wb-tok-origin"));
+      }
+      if (scopes !== undefined && field.surfaceOwned !== true) {
+        const scopeDrop = Gtk.DropDown.new_from_strings(PIN_SCOPES.map((scope) => scope.label));
+        const initial = scopes.get(field.token) ?? field.scope ?? "drawing";
+        const index = PIN_SCOPES.findIndex((scope) => scope.value === initial);
+        scopeDrop.set_selected(index >= 0 ? index : 0);
+        scopeDrop.add_css_class("wb-scope");
+        scopeDrop.set_tooltip_text(
+          "How far this placeholder edit reaches: this drawing, every state in " +
+            "this style, or the whole group (every style and state).",
+        );
+        scopeDrop.connect("notify::selected", () => {
+          const picked = PIN_SCOPES[scopeDrop.get_selected()];
+          if (picked !== undefined) scopes.set(field.token, picked.value);
+          onChange?.();
+        });
+        row.append(scopeDrop);
       }
       box.append(row);
     }
@@ -565,6 +615,10 @@ export function Manager(props: ManagerProps): ManagerView {
     if (!tokens) return;
     body.append(section(`Placeholders - ${tokens.group}/${tokens.variant}`));
     const values = new Map<string, string>();
+    // Scope is per token, so each row can reach its own distance without
+    // losing the typed value when the selector changes (REQ-026).
+    const scopes = new Map<string, PinScope>();
+    for (const field of tokens.fields) scopes.set(field.token, field.scope ?? "drawing");
     body.append(section("Preview - exactly what save would render"));
     const previewHost = new Gtk.Box({
       css_classes: ["wb-tile-art", bandClass(model.surface)],
@@ -581,16 +635,27 @@ export function Manager(props: ManagerProps): ManagerView {
         model.surface,
         tokens.style,
         Object.fromEntries(values),
+        Object.fromEntries(scopes),
       );
       const existing = previewHost.get_first_child();
       if (existing) previewHost.remove(existing);
       previewHost.append(iconPicture(bytes, 38));
     };
-    const rows = fieldRows(tokens.fields, values, refresh);
+    const rows = fieldRows(tokens.fields, values, refresh, scopes);
     body.append(rows);
     body.append(
       flatButton("Save staged placeholders", ["wb-fbtn"], () => {
-        props.engine.stageTokens(tokens.group, tokens.variant, Object.fromEntries(values));
+        props.engine.stageScopedTokens(
+          tokens.group,
+          tokens.variant,
+          tokens.style,
+          Object.fromEntries(
+            [...values].map(([token, value]) => [
+              token,
+              { value, scope: scopes.get(token) ?? "drawing" },
+            ]),
+          ),
+        );
         props.onChanged();
         rerender();
       }),

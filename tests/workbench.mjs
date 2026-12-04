@@ -9,7 +9,7 @@ import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../l
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, deriveSlots } from "../lib/workbench/layout.ts";
 import { panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
-import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
+import { rowForState, stylesOf, variantsOf, artFromShow } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
 import { normalizeSvgText, parseArt, canonicalize } from "../lib/workbench/serialize.ts";
@@ -30,6 +30,7 @@ import {
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
+  mappingSetArgv,
 } from "../lib/workbench/manifest-verbs.ts";
 import {
   BAR_LAYOUT,
@@ -42,6 +43,7 @@ import {
   SNAPSHOT_MANIFEST,
   V12_MANIFEST,
   V12_ROWS,
+  fixtureShow,
 } from "./corpus-fixture.mjs";
 import { loadV12Corpus } from "./corpus-fixture.mjs";
 
@@ -838,6 +840,135 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
     false,
   );
   check("discard restores the bytes", workbench.render("volume", "lowest", "wallpaper"), before);
+}
+
+// ---- state selection + placeholder pin scopes (REQ-026) ------------------
+{
+  const workbench = bench();
+  const start = workbench.open("bar-network");
+  const stateMap = start.stateMap;
+  const stagedBefore = workbench.stagedCount();
+  const full = workbench.openDrawing("network", "wifi-full", "default", "wallpaper", "tiles");
+  check(
+    "full opens the drawing at the spot's group/style/surface",
+    [full.library?.group, full.library?.state, full.library?.style, full.library?.surface],
+    ["network", "wifi-full", "default", "wallpaper"],
+  );
+  check("the header names the selected state", [full.stateKey, full.title], ["wifi-full", "network - wifi-full"]);
+  check("the state map is the fixed table", full.stateMap, stateMap);
+  const high = workbench.openDrawing("network", "wifi-high", "default", "wallpaper", "tiles");
+  check(
+    "high opens the same group/style/surface on another state",
+    [high.library?.group, high.library?.state, high.library?.style, high.library?.surface],
+    ["network", "wifi-high", "default", "wallpaper"],
+  );
+  check("the header follows the state", [high.stateKey, high.title], ["wifi-high", "network - wifi-high"]);
+  check("navigation leaves the state map unmoved", high.stateMap, stateMap);
+  check("the state still resolves to its own row", workbench.variantFor("network", "wifi-medium", "wallpaper"), "wifi-medium-default");
+  check("navigation stages nothing", workbench.stagedCount(), stagedBefore);
+  const medium = workbench.openDrawing("network", "wifi-medium", "default", "wallpaper", "tiles");
+  check("medium keeps the same spot/style/surface", [
+    medium.library?.group,
+    medium.library?.state,
+    medium.library?.style,
+    medium.library?.surface,
+  ], ["network", "wifi-medium", "default", "wallpaper"]);
+  check("the state map survives the third state", medium.stateMap, stateMap);
+  const ringed = (medium.tiles ?? []).filter((tile) => tile.ringed).map((tile) => tile.variant);
+  check("the selected state is the ringed tile", ringed, ["wifi-medium-default"]);
+}
+{
+  const workbench = bench();
+  const group = "network";
+  const variant = "wifi-low-default";
+  const style = "default";
+  const token = "OPACITY_ARC_4";
+  check(
+    "a drawing-scope edit stages one variant pin",
+    workbench.stageScopedTokens(group, variant, style, { [token]: { value: "0.25", scope: "drawing" } }),
+    true,
+  );
+  check("drawing scope is one op", workbench.ops().map((op) => [op.kind, op.variant, op.token]), [
+    ["tokens", variant, undefined],
+  ]);
+  check("drawing scope is one variant write", workbench.writeInstructions(), [
+    { kind: "pin", group, variant, token, value: "0.25" },
+  ]);
+  check(
+    "the drawing argv carries --variant",
+    mappingSetArgv({ iconsYaml: "/tmp/i.yaml", group, variant, placeholder: token, token: "0.25" }),
+    ["mapping", "set", "/tmp/i.yaml", "--placeholder", token, "--token", "0.25", "--icon", group, "--variant", variant],
+  );
+  let field = workbench.tokenFields(group, variant, "wallpaper", style).find((entry) => entry.token === token);
+  check("drawing origin + scope", [field?.origin, field?.scope, field?.value], ["staged", "drawing", "0.25"]);
+
+  const rows = workbench.tilesForStyle(group, style).filter((tile) => tile.hasRow);
+  check(
+    "style scope stages one variant pin per state row",
+    workbench.stageScopedTokens(group, variant, style, { [token]: { value: "0.25", scope: "style" } }),
+    true,
+  );
+  check("style scope has N ops", workbench.ops().filter((op) => op.kind === "tokens").length, rows.length);
+  const styleWrites = workbench.writeInstructions();
+  check("style scope has N variant writes", styleWrites.length, rows.length);
+  check(
+    "style scope writes every state row's variant",
+    styleWrites.every((write) => write.kind === "pin" && rows.some((row) => row.variant === write.variant)),
+    true,
+  );
+  field = workbench.tokenFields(group, variant, "wallpaper", style).find((entry) => entry.token === token);
+  check("the value survives the scope switch", [field?.value, field?.scope], ["0.25", "style"]);
+  workbench.open("bar-network");
+  const styleTiles = workbench.manager().tiles ?? [];
+  check(
+    "style scope tiles are all staged",
+    rows.every((row) => styleTiles.find((tile) => tile.variant === row.variant)?.staged === true),
+    true,
+  );
+
+  check(
+    "whole group stages one group-scope pin",
+    workbench.stageScopedTokens(group, variant, style, { [token]: { value: "0.25", scope: "group" } }),
+    true,
+  );
+  check("whole group is one op", workbench.ops().map((op) => [op.kind, op.group, op.token, op.value]), [
+    ["groupPin", group, token, "0.25"],
+  ]);
+  check("whole group is one group write", workbench.writeInstructions(), [
+    { kind: "groupPin", group, token, value: "0.25" },
+  ]);
+  check(
+    "the group argv has no --variant",
+    mappingSetArgv({ iconsYaml: "/tmp/i.yaml", group, placeholder: token, token: "0.25" }),
+    ["mapping", "set", "/tmp/i.yaml", "--placeholder", token, "--token", "0.25", "--icon", group],
+  );
+  field = workbench.tokenFields(group, variant, "wallpaper", style).find((entry) => entry.token === token);
+  check("group origin + scope", [field?.origin, field?.scope, field?.value], ["group pin (staged)", "group", "0.25"]);
+  check("the staged group pin reaches the env", workbench.envFull(group, variant, "wallpaper")[token], "0.25");
+  check(
+    "the group-scope preview is the save bytes",
+    workbench.previewTokens(group, variant, "wallpaper", style, { [token]: "0.25" }, { [token]: "group" }),
+    workbench.render(group, variant, "wallpaper"),
+  );
+}
+{
+  const workbench = bench();
+  const group = "network";
+  const variant = "wifi-low-default";
+  const token = "OPACITY_ARC_4";
+  workbench.stageScopedTokens(group, variant, "default", { [token]: { value: "0.25", scope: "group" } });
+  const saved = await workbench.save({ async apply() {} });
+  check("the group pin saves", [saved.ok, workbench.stagedCount()], [true, 0]);
+  check("the saved group pin joins the corpus", workbench.group(group)?.groupPins[token], "0.25");
+  const reloadRows = structuredClone(ROWS);
+  reloadRows.network.mappings[token] = "0.25";
+  workbench.setCorpus(buildCorpus(reloadRows, artFromShow(fixtureShow(reloadRows))));
+  check("a reload keeps the group pin", workbench.envFor(group, "wallpaper")[token], "0.25");
+  check(
+    "a reload keeps the group pin in the rendered bytes",
+    workbench.render(group, variant, "wallpaper").includes(`fill-opacity="0.25"`),
+    true,
+  );
 }
 
 // ---- the one-stop spot inspector (REQ-024) -------------------------------

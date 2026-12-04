@@ -12,7 +12,8 @@
 //   - a delete              -> `itr manifest delete-variant` (its guard --
 //                              a variant named by bar_mappings.states -- refuses
 //                              and leaves the file byte-identical)
-//   - a placeholder pin     -> `itr mapping set` (unchanged)
+//   - a placeholder pin     -> `itr mapping set` (variant, or group when the
+//                              chosen scope is Whole group: `--icon` only)
 //
 // The engine orders the plan so the verbs that can refuse run BEFORE any
 // template file is overwritten (groups -> styles -> surface styles -> variant
@@ -127,6 +128,8 @@ function stepLabel(write: WriteInstruction): string {
       return `${write.group}/${write.variant}`;
     case "pin":
       return `${write.group}/${write.variant}/${write.token}`;
+    case "groupPin":
+      return `${write.group}/${write.token}`;
     case "placeholder":
       return `${write.group}/${write.variant}/${write.token}${write.attr === undefined ? "" : `@${write.attr}`}`;
     case "delete":
@@ -201,6 +204,15 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
               iconsYaml: context.iconsYaml,
               group: write.group,
               variant: write.variant,
+              placeholder: write.token,
+              token: write.value,
+              templateDir: context.templateDir,
+            });
+            break;
+          case "groupPin":
+            await mappingSet({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
               placeholder: write.token,
               token: write.value,
               templateDir: context.templateDir,

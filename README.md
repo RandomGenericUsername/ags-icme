@@ -237,21 +237,27 @@ consumers and the prepared manifest edit beside it. The retired
   first declared style), and a call site whose group is missing - or whose
   surface the group does not serve - says so instead of painting a blank.
 - **Manager pane** (the selected icon, 300px content) - title, ink line
-  (swatch + sentence, role name secondary), group-scoped variant tiles (inspection only: the live
-  state's variant is ringed and a tile click never re-points a state; the grid
-  is filtered to the SELECTED style's state rows, so the style axis selects the
-  set and never mixes `default`/`bold`/`rounded`), the fixed read-only state
-  map, the style axis (`+ style` is name-only, then one SVG per state; unloaded
-  states show a dashed placeholder; there are no parameter knobs), the
-  per-variant placeholder editor (`COLOR_*` pins a
-  palette role, `OPACITY_*` takes 0..1, preview is the save-truth bytes) plus
-  the **add placeholder** action (insert a `COLOR_*` token at one shape or the
-  whole art and pin it, or write an `OPACITY_*` token to the chosen opacity
-  attribute with a 0..1 value; the save plan rewrites the template first and
-  then writes the mapping), guarded delete, and the import tile. Picking a style
-  stages `surface_styles[<slot surface>] = style`; picking the style the
-  surface already renders is a no-op, and `use default` stages `--unset`
-  (absent entry = `styles[0]`).
+  (swatch + sentence, role name secondary), group-scoped variant tiles (the
+  live state's variant is ringed; the grid is filtered to the SELECTED style's
+  state rows, so the style axis selects the set and never mixes
+  `default`/`bold`/`rounded`). Clicking a state tile opens that state's drawing
+  with the same group, style and surface (and the same spot context when opened
+  from **Edit this icon**); it never re-points a state, and the fixed read-only
+  state map stays put. The per-variant placeholder editor has a scope selector
+  per token: **This drawing** stages the existing variant pin, **All states in
+  this style** stages one variant pin per state row, and **Whole group** stages
+  a group-scope `itr mapping set` (no `--variant`) so every style and state
+  inherits it. Switching scope keeps the typed value; the preview is the
+  save-truth bytes (a whole-group pin sits under a row's own pin, exactly as it
+  does on disk) and the origin reads **group pin (staged)**. `COLOR_*` pins a
+  palette role, `OPACITY_*` takes 0..1, and the **add placeholder** action
+  inserts a `COLOR_*` token at one shape or the whole art and pins it, or writes
+  an `OPACITY_*` token to the chosen opacity attribute with a 0..1 value; the
+  save plan rewrites the template first and then writes the mapping. The pane
+  also keeps guarded delete and the import tile. Picking a style stages
+  `surface_styles[<slot surface>] = style`; picking the style the surface
+  already renders is a no-op, and `use default` stages `--unset` (absent entry =
+  `styles[0]`).
 - **Import** - reuse-or-create corpus search first (a hit means bind it in
   code), then drop/paste SVG. Art is parsed for real (shapes, literal colors,
   existing tokens), tokens are proposed family-typed, geometry-identical files
@@ -318,17 +324,17 @@ cache) and `engine.ts` (staging, manager models, the typed save plan).
 `lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
 view plus the GJS save/apply executors and the XDG disk cache.
 
-The executable acceptance contract is the twenty-one-fixture suite adapted from
+The executable acceptance contract is the twenty-five-fixture suite adapted from
 the validated mockup:
 
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity, corpus,
-                                    # placeholder, library, library-drawing,
-                                    # consumers, slot-assign, manifest-honest,
-                                    # projection-fallback, new-panel, add-spot,
-                                    # regenerate-json, opacity-placeholder,
-                                    # bespoke-refusal - 21/21
+                                    # placeholder, state-scope, library,
+                                    # library-drawing, consumers, slot-assign,
+                                    # manifest-honest, projection-fallback,
+                                    # new-panel, add-spot, regenerate-json,
+                                    # opacity-placeholder, bespoke-refusal - 25/25
 node tests/workbench.mjs            # engine + corpus-reader unit suite
 node tests/consumers.mjs            # manifest loader/lint/library/usage/assign
 node tests/apply.mjs                # live apply: validation, projection write,

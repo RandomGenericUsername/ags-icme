@@ -12,6 +12,7 @@ import {
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
+  mappingSetArgv,
   templateSetPlaceholderArgv,
   type ManifestDeleteArgs,
   type ManifestGroupArgs,
@@ -158,10 +159,19 @@ export interface SetGroupArgs extends SetArgs {
 }
 
 export function mappingSet(args: SetGroupArgs): Promise<MappingSetResult> {
-  const argv = setArgv("set", args.iconsYaml, args);
-  argv.push("--icon", args.group);
-  if (args.variant !== undefined) argv.push("--variant", args.variant);
-  return runJson<MappingSetResult>(argv);
+  return runJson<MappingSetResult>(
+    mappingSetArgv({
+      iconsYaml: args.iconsYaml,
+      group: args.group,
+      ...(args.variant === undefined ? {} : { variant: args.variant }),
+      placeholder: args.placeholder,
+      token: args.token,
+      ...(args.unsafe === undefined ? {} : { unsafe: args.unsafe }),
+      ...(args.dryRun === undefined ? {} : { dryRun: args.dryRun }),
+      ...(args.withDiff === undefined ? {} : { withDiff: args.withDiff }),
+      ...(args.templateDir === undefined ? {} : { templateDir: args.templateDir }),
+    }),
+  );
 }
 
 export interface SetDefaultArgs extends SetArgs {
@@ -237,6 +247,7 @@ export {
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
+  mappingSetArgv,
 } from "./workbench/manifest-verbs.ts";
 export type {
   ManifestDeleteArgs,

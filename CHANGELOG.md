@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.18.6 - 2026-12-04
+
+- **State tiles navigate the drawing manager (REQ-026).** Clicking a state in
+  the drawing manager's tile grid now opens that state's drawing with the same
+  group, style and surface (and the same spot context, so **Back to spot** still
+  works). The header names the selected state. Navigation stages nothing and
+  the fixed read-only state map never moves.
+- **Placeholder edits have a scope.** Each token row in the placeholder editor
+  now offers **This drawing**, **All states in this style** and **Whole group**.
+  - **This drawing** is the existing variant pin (`mapping set --variant`).
+  - **All states in this style** stages one variant pin for every state row in
+    the selected style (N variant writes).
+  - **Whole group** stages a group-scope pin
+    (`{kind:"groupPin", group, token, value}`); Save runs
+    `itr mapping set <icons.yaml> --icon <group> --placeholder <token> --token
+    <value>` with no `--variant`, so every style and state inherits it.
+  Switching a token's scope keeps its value. The group-scope preview is Save's
+  render (a row's own pin still wins, as on disk), and the origin reads **group
+  pin (staged)**. No per-style pin level is added: "all states in this style"
+  is a bulk of ordinary variant pins.
+- **Tests.** The engine suite covers full -> high -> medium navigation (same
+  spot/style/surface, unmoved state map, no staging) and the three scopes'
+  ops/argv/preview/counts plus a group pin surviving a corpus reload. The new
+  `state-scope` fixture pins the same contract; the suite is 25/25.
+- **Release:** annotated tag `v0.18.6`; composition pin `icme: v0.18.6`.
+
 ## v0.18.5 - 2026-12-04
 
 - **One spot, several runtime modes (REQ-025).** `ags-platform v1.9.2` adds an
