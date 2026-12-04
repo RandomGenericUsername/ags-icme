@@ -618,6 +618,11 @@ export const SPOT_ELEMENT_KINDS = [
 
 export type SpotElementKind = (typeof SPOT_ELEMENT_KINDS)[number];
 
+/** The actions a consumer registers, in registry order. */
+export function consumerActions(registry: ConsumerRegistry | undefined): readonly string[] {
+  return registry === undefined ? [] : [...registry.actions];
+}
+
 /** The kinds that require a live `value` function name. */
 const VALUE_ELEMENT_KINDS = new Set<SpotElementKind>(["slider", "switch", "icon-toggle"]);
 
@@ -911,6 +916,9 @@ function validateSpotKind(spec: AddSpotSpec): string | null {
   if (VALUE_ELEMENT_KINDS.has(spec.kind) && (spec.value === undefined || spec.value.trim() === "")) {
     return `${spec.kind} needs a live value name from the app's registry`;
   }
+  if (spec.kind === "button" && (spec.action === undefined || spec.action.trim() === "")) {
+    return "button needs an action registered by the app; the bench offers the app's actions";
+  }
   if (GLYPH_ELEMENT_KINDS.has(spec.kind) && (spec.variant === undefined || spec.variant.trim() === "")) {
     return `${spec.kind} needs a drawing (variant)`;
   }
@@ -935,7 +943,10 @@ function finalizePrepared(
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
-  const issues = lintConsumerManifest(validated, iconGroupLookup(corpus));
+  const issues = [...lintConsumerManifest(validated, iconGroupLookup(corpus))];
+  if (options.registry !== undefined) {
+    issues.push(...lintConsumerNames(validated, registryWithHostOpenFlags(validated, options.registry)));
+  }
   if (issues.length > 0) {
     return { ok: false, reason: issues.map((issue) => issue.message).join("; ") };
   }
@@ -967,6 +978,7 @@ export function prepareAddSpot(
   panelId: string,
   spec: AddSpotSpec,
   corpus: Corpus,
+  registry?: ConsumerRegistry,
 ): { ok: true; prepared: PreparedManifest } | { ok: false; reason: string } {
   const panel = manifest.panels.find((entry) => entry.id === panelId);
   if (panel === undefined) return { ok: false, reason: `panel ${JSON.stringify(panelId)} is not in consumer ${JSON.stringify(manifest.id)}` };
@@ -992,6 +1004,7 @@ export function prepareAddSpot(
     change: "spot",
     targetId: element.id,
     panelId,
+    ...(registry === undefined ? {} : { registry }),
   });
 }
 
@@ -1115,6 +1128,27 @@ export function regenerateConsumerJson(yaml: string): string {
 }
 
 /**
+ * The app registry plus the host-derived open flags of every manifest-only
+ * panel. Code maps stay the app's; the bench only adds the states the generic
+ * host owns, so the name lint sees the same registry the prepared file has.
+ */
+export function registryWithHostOpenFlags(
+  manifest: ConsumerManifest,
+  registry: ConsumerRegistry,
+): ConsumerRegistry {
+  const states = new Set(registry.states);
+  for (const panel of manifest.panels) {
+    if (isManifestOnlyPanel(panel)) states.add(panel.trigger.open);
+  }
+  return {
+    states: [...states].sort(),
+    values: [...registry.values],
+    conditions: [...registry.conditions],
+    actions: [...registry.actions],
+  };
+}
+
+/**
  * Merge a manifest-only panel's host-derived open flags into the app's
  * existing registry. Code maps stay the app's; this only adds the one state the
  * generic host owns.
@@ -1123,20 +1157,7 @@ export function regenerateConsumerRegistry(
   manifest: ConsumerManifest,
   registry: ConsumerRegistry,
 ): string {
-  const states = new Set(registry.states);
-  for (const panel of manifest.panels) {
-    if (isManifestOnlyPanel(panel)) states.add(panel.trigger.open);
-  }
-  return `${JSON.stringify(
-    {
-      states: [...states].sort(),
-      values: [...registry.values],
-      conditions: [...registry.conditions],
-      actions: [...registry.actions],
-    },
-    null,
-    2,
-  )}\n`;
+  return `${JSON.stringify(registryWithHostOpenFlags(manifest, registry), null, 2)}\n`;
 }
 
 /** One authored manifest as the bench shows it (doc 118, no derived fields). */

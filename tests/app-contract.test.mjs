@@ -349,10 +349,20 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(manifests, /prepareSlotEdit/, "the prepared manifest edit is a pure model");
   assert.match(manifests, /prepareAddSpot/, "a static spot is a pure prepared edit");
   assert.match(manifests, /prepareAddPanel/, "a manifest-only panel is a pure prepared edit");
+  assert.match(manifests, /consumerActions/, "button actions come from the consumer registry");
+  assert.match(manifests, /lintConsumerNames/, "prepare validates registered code names");
   assert.match(manifests, /regenerateConsumerJson/, "the app JSON is regenerated with the platform reader");
   assert.match(manifests, /regenerateConsumerRegistry/, "a host open flag is merged into the app registry");
+  assert.match(manifests, /registryWithHostOpenFlags/, "the name lint sees the host open flag it adds");
   assert.match(manifests, /addSpotEligibility/, "the add-spot honesty rule is pure");
   assert.match(copy, /HELP_ACTIONS/, "the plain-language actions are declared");
+  assert.match(copy, /BUTTON_ACTION_HELP/, "the button/action rule is plain language");
+  assert.match(copy, /NO_REGISTERED_ACTIONS/, "an app with no actions says so");
+  assert.match(
+    copy,
+    /Buttons need an action registered by the app; the bench offers the app's actions\./,
+    "the button/action sentence is pinned",
+  );
   assert.match(copy, /ADD_SPOT_LABEL/, "the add-spot action is named in plain language");
   assert.match(copy, /ADD_PANEL_LABEL/, "the new-panel action is named in plain language");
   assert.match(copy, /STRUCTURE_BOUNDARY/, "the assignment boundary is declared");
@@ -374,11 +384,14 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(workbench, /slotInspector\(/, "a consumer slot opens the slot inspector");
   assert.match(workbench, /prepareSpot\(/, "the bench prepares a static spot edit");
   assert.match(workbench, /preparePanel\(/, "the bench prepares a manifest-only panel edit");
+  assert.match(workbench, /consumerActions/, "the bench supplies the app's actions to the button form");
   assert.match(workbench, /writePrepared\(/, "the prepared YAML/JSON edit is written uncommitted");
   assert.match(workbench, /applyToDesktop\(/, "apply is wired as an additional action");
   assert.match(workbench, /onApply:/, "each prepare flow exposes apply");
   assert.match(apply, /readConsumerManifest/, "apply re-reads the edited manifest");
   assert.match(apply, /lintConsumerManifest/, "apply lints against the corpus");
+  assert.match(apply, /lintConsumerNames/, "apply validates button actions against the registry");
+  assert.match(apply, /registryWithHostOpenFlags/, "apply lints the host-managed open flag it adds");
   assert.match(apply, /BAR_RESTART_COMMAND/, "the one bar restart command is pinned");
   assert.match(applyGio, /runtimeConsumerManifestPath\(/, "apply uses the platform projection path helper");
   assert.doesNotMatch(applyGio, /icon-consumers\/\$\{/, "apply never hand-builds the projection path");
@@ -398,6 +411,9 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(inspector, /Open in library/, "the slot can open its group");
   assert.match(inspector, /addSpotForm/, "a manifest-only panel can gain a spot");
   assert.match(inspector, /addPanelForm/, "a consumer can gain a manifest-only panel");
+  assert.match(inspector, /buttonActionFields/, "a button offers the app's actions");
+  assert.match(inspector, /BUTTON_ACTION_HELP/, "the button form states the action rule");
+  assert.match(inspector, /NO_REGISTERED_ACTIONS/, "an app with no actions says so in the form");
   assert.match(inspector, /APP_DRAWN_PANEL/, "the bespoke/app-drawn refusal is shown");
   assert.match(inspector, /STRUCTURE_BOUNDARY/, "the no-creation boundary is visible where assignment happens");
   assert.match(inspector, /system palette is used/, "the skin/surface picker is gone");

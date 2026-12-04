@@ -17,12 +17,20 @@ export const HELP_ACTIONS: readonly string[] = [
   "Change which icon an existing spot uses: open a spot in Consumers, then Assign.",
   "Prepare writes the app's icon file. Apply to desktop (temporary) shows the edit now; the bar restarts to read it.",
   "Add a spot or a panel where the app draws them from its icon file: open Consumers, then Add a spot or New panel.",
+  "A new button needs a label and an action the app registers.",
 ];
 
 /** The label on the panel action. */
 export const ADD_SPOT_LABEL = "Add a spot...";
 /** The label on the new-panel action. */
 export const ADD_PANEL_LABEL = "New panel...";
+
+/** The plain-language rule shown wherever a button is composed (REQ-022). */
+export const BUTTON_ACTION_HELP =
+  "Buttons need an action registered by the app; the bench offers the app's actions.";
+
+/** Shown when the selected app's registry declares no actions. */
+export const NO_REGISTERED_ACTIONS = "This app registers no actions";
 
 /** The temporary action next to Prepare (REQ-021). */
 export const APPLY_LABEL = "Apply to desktop (temporary)";

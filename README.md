@@ -146,11 +146,15 @@ consumers and the prepared manifest edit beside it. The retired
   (a manifest-only panel with no `component` elements) offers **Add a spot**:
   pick an element kind, a static slot (surface-compatible group, literal
   `variant`, optional `style`/`size`), and a position; the prepared edit
-  appends the element. **New panel** creates a manifest-only standard panel:
-  id/label, a trigger from a free bar slot or a new static bar slot created in
-  the same edit, and standard elements. The panel's open flag is derived
-  (`<panelId>Open`), so bar v0.9.0's generic host renders and opens it without
-  app code. A bespoke panel (any `component` element) and an app that draws its
+  appends the element. When the element is a **button**, the form also offers
+  a label and an **action** dropdown filled from the selected app's
+  `consumer-registry.json` `actions`; the prepared element carries `text` and
+  `action`. An app with no actions says "This app registers no actions" and
+  cannot create a button. **New panel** creates a manifest-only standard
+  panel: id/label, a trigger from a free bar slot or a new static bar slot
+  created in the same edit, and standard elements (including a button with a
+  label and action). The panel's open flag is derived (`<panelId>Open`), so
+  bar v0.9.0's generic host renders and opens it without app code. A bespoke panel (any `component` element) and an app that draws its
   own panels say the honest line instead of offering a flow that does nothing:
   "This panel is drawn by the app; adding a spot is an app change." The
   prepared edit writes the authored `icon-consumer.yaml` plus the generated
@@ -158,11 +162,13 @@ consumers and the prepared manifest edit beside it. The retired
   the host open flag into `consumer-registry.json` when the app ships those
   files; it never commits or tags. Apply to desktop (temporary) sits next to
   Prepare in all three flows: it re-reads the edited YAML with
-  `readConsumerManifest`, refuses with the named `lintConsumerManifest` issues,
-  writes the validated JSON to the runtime projection, and restarts the bar
-  with `systemctl --user restart dotfiles-ags-bar`. A non-bar app applies on
-  next launch; a failed restart is reported and the written file stays for the
-  next bar start.
+  `readConsumerManifest`, refuses with the named `lintConsumerManifest` and
+  `lintConsumerNames` issues (including a button action the app did not
+  register), writes the validated JSON to the runtime projection, and restarts
+  the bar with `systemctl --user restart dotfiles-ags-bar`. A non-bar app
+  applies on next launch; a failed restart is reported and the written file
+  stays for the next bar start. The button rule in plain language: "Buttons
+  need an action registered by the app; the bench offers the app's actions."
 - **Manifest** - the selected consumer's authored `icon-consumer.yaml`, exactly
   the shape the app and the engine read. It is not a second declaration.
 - **Manifest source** - the engine projection at `<spine>/icon-consumers/
@@ -179,7 +185,8 @@ consumers and the prepared manifest edit beside it. The retired
   browse the icon library and edit an icon's colors or art (Library); see where
   an icon is used (Consumers); change which icon an existing spot uses (open a
   spot in Consumers, then Assign); add a spot or a panel where the app draws
-  them from its icon file (Consumers, then Add a spot or New panel). Prepare
+  them from its icon file (Consumers, then Add a spot or New panel), choosing
+  one of the app's registered actions for a button. Prepare
   writes the app's icon file; Apply to desktop (temporary) shows the edit now
   and restarts the bar. Provisioning reverts an applied projection; the
   authored manifest is what makes it permanent.

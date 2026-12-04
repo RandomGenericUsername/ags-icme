@@ -33,6 +33,7 @@ import {
   APP_DRAWN_PANEL,
   buildLibrary,
   buildUsage,
+  consumerActions,
   consumerSupportsManifestPanels,
   findUsageSlot,
   groupsServing,
@@ -1047,7 +1048,13 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   function prepareSpot(consumerId: string, panelId: string, spec: AddSpotSpec): AssignResult {
     const consumer = consumers.find((entry) => entry.id === consumerId);
     if (consumer === undefined) return { ok: false, message: "That app is no longer loaded." };
-    const prepared = prepareAddSpot(consumer.manifest, panelId, spec, engine.groups);
+    const prepared = prepareAddSpot(
+      consumer.manifest,
+      panelId,
+      spec,
+      engine.groups,
+      manifestLoad.registries[consumerId],
+    );
     if (!prepared.ok) return { ok: false, message: prepared.reason };
     return writePrepared(consumerId, prepared.prepared);
   }
@@ -1071,7 +1078,12 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
    * runtime projection and restarts the bar (for non-bar apps: next launch).
    */
   function applyEdit(consumerId: string, prepared: PreparedManifest) {
-    return applyToDesktop(consumerId, prepared, engine.groups);
+    return applyToDesktop(
+      consumerId,
+      prepared,
+      engine.groups,
+      manifestLoad.registries[consumerId],
+    );
   }
 
   function showInspector(): void {
@@ -1091,6 +1103,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
               panel,
               corpus: engine.groups,
               values: registryValues(consumer.id),
+              actions: consumerActions(manifestLoad.registries[consumer.id]),
               onPrepare: (spec) => prepareSpot(consumer.id, panel.id, spec),
               onApply: (prepared) => applyEdit(consumer.id, prepared),
               onCancel: () => {
@@ -1107,6 +1120,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
             consumer,
             corpus: engine.groups,
             values: registryValues(consumer.id),
+            actions: consumerActions(manifestLoad.registries[consumer.id]),
             onPrepare: (spec) => preparePanel(consumer.id, spec),
             onApply: (prepared) => applyEdit(consumer.id, prepared),
             onCancel: () => {

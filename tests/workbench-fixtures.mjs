@@ -41,6 +41,7 @@ import {
   addSpotEligibility,
   APP_DRAWN_PANEL,
   buildUsage,
+  consumerActions,
   consumerSupportsManifestPanels,
   findUsageSlot,
   groupsServing,
@@ -947,12 +948,22 @@ await fixture("add-spot", () => {
   const appended = prepareAddSpot(
     prepared.prepared.manifest,
     "panel-quick",
-    { kind: "button", group: "settings", surface: "dark-glass", variant: "default", text: "Done" },
+    {
+      kind: "button",
+      group: "settings",
+      surface: "dark-glass",
+      variant: "default",
+      text: "Done",
+      action: "devLaunch",
+    },
     LIBRARY_CORPUS,
+    MANIFEST_LOAD.registries.bar,
   );
   assert(appended.ok, `append refused: ${appended.ok ? "" : appended.reason}`);
   const appendedPanel = appended.prepared.manifest.panels.find((entry) => entry.id === "panel-quick");
-  assert(appendedPanel.elements.at(-1).id === "panel-quick-button", "a spot did not append at the end");
+  const appendedButton = appendedPanel.elements.at(-1);
+  assert(appendedButton.id === "panel-quick-button", "a spot did not append at the end");
+  assert(appendedButton.text === "Done" && appendedButton.action === "devLaunch", "the button lost its label/action");
   const incompatible = prepareAddSpot(
     withPanel.prepared.manifest,
     "panel-quick",
@@ -1055,6 +1066,131 @@ await fixture("bespoke-refusal", () => {
   assert(!consumerSupportsManifestPanels(capture), "capture is offered a new manifest panel");
   assert(consumerSupportsManifestPanels(MANIFEST_USAGE.find((entry) => entry.id === "bar")), "the bar lost its manifest host");
   return "bespoke and app-drawn panels say the app draws them; capture has no panel host; no add flow silently does nothing";
+});
+
+// ---- fixture 22: button-action (a button chooses a registered action) ----
+await fixture("button-action", () => {
+  const bar = MANIFEST_LOAD.manifests.find((entry) => entry.id === "bar");
+  const registry = MANIFEST_LOAD.registries.bar;
+  assert(registry !== undefined, "the bar registry is missing");
+  assert(
+    consumerActions(registry).join(",") === "devLaunch",
+    `the action dropdown source moved: ${consumerActions(registry).join(",")}`,
+  );
+  assert(consumerActions(undefined).length === 0, "an absent registry offers phantom actions");
+
+  const withPanel = prepareAddPanel(
+    bar,
+    {
+      id: "panel-actions",
+      label: "Actions",
+      trigger: { kind: "existing", slot: "bar-btop" },
+      elements: [
+        { kind: "section-header", text: "Actions" },
+        {
+          kind: "button",
+          group: "settings",
+          surface: "dark-glass",
+          variant: "default",
+          text: "Launch dev",
+          action: "devLaunch",
+        },
+      ],
+    },
+    LIBRARY_CORPUS,
+    registry,
+  );
+  assert(withPanel.ok, `button panel refused: ${withPanel.ok ? "" : withPanel.reason}`);
+  const panel = withPanel.prepared.manifest.panels.find((entry) => entry.id === "panel-actions");
+  const panelButton = panel.elements.find((entry) => entry.id === "panel-actions-button");
+  assert(
+    panelButton.kind === "button" && panelButton.text === "Launch dev" && panelButton.action === "devLaunch",
+    "the prepared panel button lost its text/action",
+  );
+  assert(
+    withPanel.prepared.yaml.includes("action: devLaunch") && withPanel.prepared.yaml.includes("Launch dev"),
+    "the prepared YAML omits the button text/action",
+  );
+  const panelJson = JSON.parse(withPanel.prepared.json);
+  const jsonButton = panelJson.panels
+    .find((entry) => entry.id === "panel-actions")
+    .elements.find((entry) => entry.id === "panel-actions-button");
+  assert(jsonButton.text === "Launch dev" && jsonButton.action === "devLaunch", "the regenerated JSON lost the button action");
+  const panelRegistry = JSON.parse(withPanel.prepared.registryJson);
+  assert(panelRegistry.actions.includes("devLaunch"), "the merged registry lost the app action");
+
+  const withSpot = prepareAddSpot(
+    withPanel.prepared.manifest,
+    "panel-actions",
+    {
+      kind: "button",
+      group: "settings",
+      surface: "dark-glass",
+      variant: "default",
+      text: "Run now",
+      action: "devLaunch",
+    },
+    LIBRARY_CORPUS,
+    registry,
+  );
+  assert(withSpot.ok, `button spot refused: ${withSpot.ok ? "" : withSpot.reason}`);
+  const spot = withSpot.prepared.manifest.panels
+    .find((entry) => entry.id === "panel-actions")
+    .elements.at(-1);
+  assert(spot.kind === "button" && spot.text === "Run now" && spot.action === "devLaunch", "the prepared spot button moved");
+  assert(withSpot.prepared.json.includes('"action": "devLaunch"'), "the spot JSON lost the button action");
+
+  const noAction = prepareAddSpot(
+    withPanel.prepared.manifest,
+    "panel-actions",
+    { kind: "button", group: "settings", surface: "dark-glass", variant: "default", text: "No action" },
+    LIBRARY_CORPUS,
+    registry,
+  );
+  assert(!noAction.ok && noAction.reason.includes("needs an action"), "a button without an action was accepted");
+
+  const unregistered = prepareAddSpot(
+    withPanel.prepared.manifest,
+    "panel-actions",
+    {
+      kind: "button",
+      group: "settings",
+      surface: "dark-glass",
+      variant: "default",
+      text: "Missing",
+      action: "notRegistered",
+    },
+    LIBRARY_CORPUS,
+    registry,
+  );
+  assert(
+    !unregistered.ok &&
+      unregistered.reason.includes("names action") &&
+      unregistered.reason.includes("notRegistered"),
+    `an unregistered action was accepted: ${unregistered.ok ? "ok" : unregistered.reason}`,
+  );
+
+  const noActions = { ...registry, actions: [] };
+  const emptyRegistry = prepareAddSpot(
+    withPanel.prepared.manifest,
+    "panel-actions",
+    {
+      kind: "button",
+      group: "settings",
+      surface: "dark-glass",
+      variant: "default",
+      text: "No actions",
+      action: "devLaunch",
+    },
+    LIBRARY_CORPUS,
+    noActions,
+  );
+  assert(
+    !emptyRegistry.ok && emptyRegistry.reason.includes("names action") && emptyRegistry.reason.includes("devLaunch"),
+    "an app with no actions accepted a button action",
+  );
+
+  return "actions come from the registry; a new panel/spot button keeps text+action in YAML/JSON; missing, unregistered and empty-registry actions are refused";
 });
 
 const passed = results.filter((entry) => entry.ok).length;

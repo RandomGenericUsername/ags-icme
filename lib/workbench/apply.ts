@@ -17,8 +17,10 @@
 
 import {
   lintConsumerManifest,
+  lintConsumerNames,
   readConsumerManifest,
   type ConsumerManifest,
+  type ConsumerRegistry,
 } from "ags-platform/ports/consumer-manifest";
 import type { Corpus } from "./corpus.ts";
 import {
@@ -26,7 +28,12 @@ import {
   APPLY_NOTE,
   APPLY_RESTART_FAILED_NOTE,
 } from "./copy.ts";
-import { iconGroupLookup, manifestDocument, type PreparedManifest } from "./manifests.ts";
+import {
+  iconGroupLookup,
+  manifestDocument,
+  registryWithHostOpenFlags,
+  type PreparedManifest,
+} from "./manifests.ts";
 
 /** The consumer whose app must restart to re-read the projection. */
 export const BAR_CONSUMER_ID = "bar";
@@ -82,6 +89,7 @@ export function validatePreparedManifest(
   consumerId: string,
   prepared: PreparedManifest,
   corpus: Corpus,
+  registry?: ConsumerRegistry,
 ): { ok: true; manifest: ConsumerManifest } | ApplyRefusal {
   let manifest: ConsumerManifest;
   try {
@@ -97,7 +105,10 @@ export function validatePreparedManifest(
       ],
     };
   }
-  const issues = lintConsumerManifest(manifest, iconGroupLookup(corpus));
+  const issues = [...lintConsumerManifest(manifest, iconGroupLookup(corpus))];
+  if (registry !== undefined) {
+    issues.push(...lintConsumerNames(manifest, registryWithHostOpenFlags(manifest, registry)));
+  }
   if (issues.length > 0) {
     return {
       ok: false,
@@ -118,8 +129,9 @@ export function applyPreparedManifest(
   corpus: Corpus,
   path: string,
   io: ApplyIo,
+  registry?: ConsumerRegistry,
 ): ApplyResult {
-  const validated = validatePreparedManifest(consumerId, prepared, corpus);
+  const validated = validatePreparedManifest(consumerId, prepared, corpus, registry);
   if (!validated.ok) return validated;
 
   if (!io.ensureParent(path)) {

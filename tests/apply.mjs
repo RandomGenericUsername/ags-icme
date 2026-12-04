@@ -24,6 +24,7 @@ import {
 import {
   loadConsumerManifests,
   manifestYaml,
+  prepareAddPanel,
   prepareSlotEdit,
 } from "../lib/workbench/manifests.ts";
 import { LIBRARY_CORPUS, MANIFEST_FILES } from "./corpus-fixture.mjs";
@@ -71,7 +72,7 @@ function fakeIo(options = {}) {
   };
 }
 
-const { manifests } = loadConsumerManifests(MANIFEST_FILES);
+const { manifests, registries } = loadConsumerManifests(MANIFEST_FILES);
 const bar = manifests.find((entry) => entry.id === "bar");
 ok("the bar fixture loads", bar !== undefined);
 
@@ -115,6 +116,63 @@ check("the exact restart command is pinned", BAR_RESTART_COMMAND, "systemctl --u
     ).ok,
     true,
   );
+}
+
+// ---- button action: apply validates the registry action (REQ-022) -------
+{
+  const registry = registries.bar;
+  ok("the bar registry names its action", registry !== undefined && registry.actions.includes("devLaunch"));
+  const panel = prepareAddPanel(
+    bar,
+    {
+      id: "panel-apply-actions",
+      label: "Apply actions",
+      trigger: { kind: "existing", slot: "bar-btop" },
+      elements: [
+        { kind: "section-header", text: "Apply actions" },
+        {
+          kind: "button",
+          group: "settings",
+          surface: "dark-glass",
+          variant: "default",
+          text: "Launch dev",
+          action: "devLaunch",
+        },
+      ],
+    },
+    LIBRARY_CORPUS,
+    registry,
+  );
+  ok("a button panel prepares", panel.ok);
+  const buttonEdit = panel.ok ? panel.prepared : null;
+  const fake = fakeIo();
+  const applied = applyPreparedManifest("bar", buttonEdit, LIBRARY_CORPUS, APP_PATH, fake.io, registry);
+  ok("a registered button action applies", applied.ok);
+  const written = applied.ok ? JSON.parse(fake.files.get(APP_PATH)) : null;
+  const writtenButton = written?.panels
+    .find((entry) => entry.id === "panel-apply-actions")
+    ?.elements.find((entry) => entry.id === "panel-apply-actions-button");
+  check("the applied JSON keeps the button action", writtenButton?.action, "devLaunch");
+
+  const refusedFake = fakeIo();
+  const unregistered = applyPreparedManifest(
+    "bar",
+    buttonEdit,
+    LIBRARY_CORPUS,
+    APP_PATH,
+    refusedFake.io,
+    { ...registry, actions: [] },
+  );
+  ok("an action the app did not register is refused", !unregistered.ok);
+  ok(
+    "the refusal names the action and the registry",
+    !unregistered.ok &&
+      unregistered.issues.some(
+        (issue) => issue.includes("action") && issue.includes("devLaunch") && issue.includes("does not declare"),
+      ),
+  );
+  check("a refused button apply writes nothing", refusedFake.calls.writeFile, []);
+  check("a refused button apply never restarts", refusedFake.calls.restartBar, 0);
 }
 
 // ---- non-bar apply: writes the same JSON, never restarts ----------------

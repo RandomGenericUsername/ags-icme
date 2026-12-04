@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.18.2 - 2026-12-03
+
+- **A button chooses a registered action (REQ-022).** In **Add a spot** and
+  **New panel**, the `button` element kind now shows a label field and an
+  **action** dropdown filled from the selected app's `consumer-registry.json`
+  `actions`. The prepared element carries `text` and `action`, so a
+  manifest-only panel can create a working button (for example the bar's
+  `devLaunch` test action) without an app change. An app with no actions says
+  "This app registers no actions".
+- **Named refusal before writing.** Prepare and Apply run the platform
+  `lintConsumerNames` against the consumer registry. A button without an
+  action, or one naming an action the app did not register, is refused with
+  the named issue before anything is written. Apply adds the host-managed
+  `<panelId>Open` flag to the registry it lints, so a newly prepared panel is
+  not falsely refused.
+- **Plain copy.** The form and help say: "Buttons need an action registered by
+  the app; the bench offers the app's actions." The jargon guard stays green.
+- **Tests.** `tests/workbench-fixtures.mjs` grows to 22/22 with `button-action`:
+  the registry action source, text + action in a new panel and spot (YAML and
+  JSON), and refusal of a missing, unregistered or empty-registry action.
+  `tests/apply.mjs` pins a registered action applying and an unregistered one
+  refused with no write/restart.
+- **Release:** annotated tag `v0.18.2`; composition pin `icme: v0.18.2`.
+
 ## v0.18.1 - 2026-12-03
 
 - **Apply to desktop (temporary) (REQ-021).** The slot-assignment, add-spot and

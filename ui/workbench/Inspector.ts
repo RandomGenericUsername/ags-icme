@@ -39,6 +39,8 @@ import {
   ADD_PANEL_LABEL,
   ADD_SPOT_LABEL,
   APPLY_LABEL,
+  BUTTON_ACTION_HELP,
+  NO_REGISTERED_ACTIONS,
   STRUCTURE_BOUNDARY,
 } from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
@@ -487,7 +489,7 @@ function staticSpotFields(
   box.append(label("Size (empty = the panel's default)", "wb-hint"));
   const sizeEntry = formText("20");
   box.append(sizeEntry);
-  box.append(label("Text", "wb-hint"));
+  box.append(label("Label or text", "wb-hint"));
   const textEntry = formText(textPlaceholder);
   box.append(textEntry);
   box.append(label("Live value (slider/switch only)", "wb-hint"));
@@ -515,6 +517,40 @@ function staticSpotFields(
         ...(text === "" ? {} : { text }),
         ...(value === undefined ? {} : { value }),
       };
+    },
+  };
+}
+
+interface ButtonActionFields {
+  widget: Gtk.Widget;
+  setVisible(visible: boolean): void;
+  read(): string | undefined;
+}
+
+/**
+ * The button-only part of a spot: the action dropdown, sourced from the
+ * selected app's `consumer-registry.json` `actions`. A button with no action
+ * cannot be prepared; an app with no actions says so instead of offering a
+ * dead control.
+ */
+function buttonActionFields(actions: readonly string[]): ButtonActionFields {
+  const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+  box.append(label("Action", "wb-hint"));
+  box.append(label(BUTTON_ACTION_HELP, "wb-note", true));
+  if (actions.length === 0) box.append(label(NO_REGISTERED_ACTIONS, "wb-note", true));
+  const choices = actions.length === 0 ? [NO_REGISTERED_ACTIONS] : ["(choose an action)", ...actions];
+  const drop = Gtk.DropDown.new_from_strings(choices);
+  drop.set_selected(0);
+  drop.set_sensitive(actions.length > 0);
+  box.append(drop);
+  return {
+    widget: box,
+    setVisible(visible: boolean) {
+      box.set_visible(visible);
+    },
+    read() {
+      const selected = drop.get_selected();
+      return actions.length === 0 || selected <= 0 ? undefined : actions[selected - 1];
     },
   };
 }
@@ -560,6 +596,8 @@ export interface AddSpotFormProps {
   panel: UsagePanel;
   corpus: Corpus;
   values: readonly string[];
+  /** The app's registered actions, for a button element. */
+  actions: readonly string[];
   onPrepare(spec: AddSpotSpec): AssignResult;
   onApply(prepared: PreparedManifest): ApplyResult;
   onCancel(): void;
@@ -588,6 +626,12 @@ export function addSpotForm(props: AddSpotFormProps): Gtk.Widget {
   body.append(label("The spot's icon and where it sits", "wb-hint"));
   const spot = staticSpotFields(props.corpus, props.values, "Label (optional)");
   body.append(spot.widget);
+  const buttonAction = buttonActionFields(props.actions);
+  buttonAction.setVisible(SPOT_ELEMENT_KINDS[kindDrop.get_selected()] === "button");
+  kindDrop.connect("notify::selected", () => {
+    buttonAction.setVisible(SPOT_ELEMENT_KINDS[kindDrop.get_selected()] === "button");
+  });
+  body.append(buttonAction.widget);
 
   body.append(section("Where in the panel"));
   const positions = ["at the end", ...manifestPanel.elements.map((element) => `before ${element.id}`)];
@@ -601,6 +645,7 @@ export function addSpotForm(props: AddSpotFormProps): Gtk.Widget {
     clearBox(resultHost);
     const kind = SPOT_ELEMENT_KINDS[kindDrop.get_selected()] as SpotElementKind;
     const fields = spot.read();
+    const action = buttonAction.read();
     const selected = positionDrop.get_selected();
     const spec: AddSpotSpec = {
       kind,
@@ -611,6 +656,7 @@ export function addSpotForm(props: AddSpotFormProps): Gtk.Widget {
       ...(fields.size === undefined ? {} : { size: fields.size }),
       ...(fields.text === undefined ? {} : { text: fields.text }),
       ...(fields.value === undefined ? {} : { value: fields.value }),
+      ...(action === undefined ? {} : { action }),
       ...(selected <= 0 ? {} : { position: selected - 1 }),
     };
     const result = props.onPrepare(spec);
@@ -632,6 +678,8 @@ export interface AddPanelFormProps {
   consumer: UsageConsumer;
   corpus: Corpus;
   values: readonly string[];
+  /** The app's registered actions, for a button element. */
+  actions: readonly string[];
   onPrepare(spec: AddPanelSpec): AssignResult;
   onApply(prepared: PreparedManifest): ApplyResult;
   onCancel(): void;
@@ -680,6 +728,12 @@ export function addPanelForm(props: AddPanelFormProps): Gtk.Widget {
   body.append(kindDrop);
   const bodySpot = staticSpotFields(props.corpus, props.values, "Label (optional)");
   body.append(bodySpot.widget);
+  const buttonAction = buttonActionFields(props.actions);
+  buttonAction.setVisible(SPOT_ELEMENT_KINDS[kindDrop.get_selected()] === "button");
+  kindDrop.connect("notify::selected", () => {
+    buttonAction.setVisible(SPOT_ELEMENT_KINDS[kindDrop.get_selected()] === "button");
+  });
+  body.append(buttonAction.widget);
 
   const resultHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
   const apply = applyAction(props.onApply);
@@ -689,6 +743,7 @@ export function addPanelForm(props: AddPanelFormProps): Gtk.Widget {
     const panelLabel = labelEntry.get_text().trim();
     const fields = bodySpot.read();
     const triggerFields = triggerSpot.read();
+    const action = buttonAction.read();
     const kind = SPOT_ELEMENT_KINDS[kindDrop.get_selected()] as SpotElementKind;
     const useExisting = triggerDrop.get_selected() > 0;
     const trigger: AddPanelSpec["trigger"] = useExisting
@@ -717,6 +772,7 @@ export function addPanelForm(props: AddPanelFormProps): Gtk.Widget {
           ...(fields.size === undefined ? {} : { size: fields.size }),
           ...(fields.text === undefined ? {} : { text: fields.text }),
           ...(fields.value === undefined ? {} : { value: fields.value }),
+          ...(action === undefined ? {} : { action }),
         },
       ],
     };

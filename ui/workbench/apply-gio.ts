@@ -15,6 +15,7 @@
 import GLib from "gi://GLib?version=2.0";
 import Gio from "gi://Gio?version=2.0";
 import { runtimeConsumerManifestPath } from "ags-platform/adapters/consumer-runtime";
+import type { ConsumerRegistry } from "ags-platform/ports/consumer-manifest";
 import type { Corpus } from "../../lib/workbench/corpus.ts";
 import {
   applyPreparedManifest,
@@ -73,11 +74,19 @@ export function applyToDesktop(
   consumerId: string,
   prepared: PreparedManifest,
   corpus: Corpus,
+  registry?: ConsumerRegistry,
 ): ApplyResult {
   const path = runtimeConsumerManifestPath(consumerId);
-  return applyPreparedManifest(consumerId, prepared, corpus, path, {
-    ensureParent,
-    writeFile,
-    restartBar,
-  });
+  return applyPreparedManifest(
+    consumerId,
+    prepared,
+    corpus,
+    path,
+    {
+      ensureParent,
+      writeFile,
+      restartBar,
+    },
+    registry,
+  );
 }
