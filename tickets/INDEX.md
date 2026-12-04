@@ -30,6 +30,7 @@
 - [REQ-020-consumer-manifest-add-flows/ticket.md](./REQ-020-consumer-manifest-add-flows/ticket.md) — Add a spot and a manifest-only panel from the consumer manifest | `done` | tag: v0.18.0 | links: worktree .worktrees/REQ-020/, branch ticket/REQ-020-consumer-manifest-add-flows
 - [REQ-021-apply-manifest-live/ticket.md](./REQ-021-apply-manifest-live/ticket.md) — Apply a prepared manifest edit to the running desktop | `done` | tag: v0.18.1 | links: worktree .worktrees/REQ-021/, branch ticket/REQ-021-apply-manifest-live
 - [REQ-022-button-action/ticket.md](./REQ-022-button-action/ticket.md) — Let a manifest-only button choose the app's registered action | `done` | tag: v0.18.2 | links: worktree .worktrees/REQ-022/, branch ticket/REQ-022-button-action
+- [REQ-023-surface-style-action/ticket.md](./REQ-023-surface-style-action/ticket.md) — Set a group's surface style from the group inspector | `in-progress` | links: worktree .worktrees/REQ-023/, branch ticket/REQ-023-surface-style-action
 
 ## Bugs
 
