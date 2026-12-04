@@ -33,7 +33,7 @@
 - [REQ-023-surface-style-action/ticket.md](./REQ-023-surface-style-action/ticket.md) — Set a group's surface style from the group inspector | `done` | tag: v0.18.3 | links: worktree .worktrees/REQ-023/, branch ticket/REQ-023-surface-style-action
 - [REQ-024-spot-inspector-icon-edit/ticket.md](./REQ-024-spot-inspector-icon-edit/ticket.md) — Change a spot's icon from the spot inspector | `done` | tag: v0.18.4 | links: worktree .worktrees/REQ-024/, branch ticket/REQ-024-spot-inspector-icon-edit
 - [REQ-025-spot-modes/ticket.md](./REQ-025-spot-modes/ticket.md) — Group a consumer's runtime modes under one spot | `done` | tag: v0.18.5 | links: worktree .worktrees/REQ-025/, branch ticket/REQ-025-spot-modes
-- [REQ-026-state-scope-pins/ticket.md](./REQ-026-state-scope-pins/ticket.md) — Select a state in the drawing manager and pin a placeholder at drawing, style or group scope | `in-progress` | links: worktree .worktrees/REQ-026/, branch ticket/REQ-026-state-scope-pins
+- [REQ-026-state-scope-pins/ticket.md](./REQ-026-state-scope-pins/ticket.md) — Select a state in the drawing manager and pin a placeholder at drawing, style or group scope | `done` | tag: v0.18.6 | links: worktree .worktrees/REQ-026/, branch ticket/REQ-026-state-scope-pins
 
 ## Bugs
 
