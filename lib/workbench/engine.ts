@@ -881,6 +881,7 @@ export class Workbench {
     this.librarySlot = { id: token, group, surface, stateKey: state, where: "panel row", size: CHROME.panelIcon };
     this.activeSlotId = token;
     this.drawing = { group, state, style, surface };
+    this.tokenTarget = null;
     this.mode = mode;
     return this.manager();
   }

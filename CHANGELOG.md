@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.18.4 - 2026-12-04
+
+- **The spot inspector is the one-stop icon editor (REQ-024).** From
+  `Consumers -> Bar -> Settings -> the Wi-Fi spot`, the owner can now change the
+  icon, style and art without opening the Library. The pane shows the current
+  group/icon, the compatible-group assignment, the group's style axis with
+  **Use <style> on <surface>** (the v0.18.3 `surfaceStyle` action), **+ style**,
+  **Load art into <style>**, and **Edit this icon**.
+- **State-vocabulary guard.** Assignment reads the spot's live state key from
+  the bar descriptor (or a literal app manifest state) and refuses a candidate
+  group that does not draw it: state `wifi` is refused for the `wifi` group,
+  whose full/high/medium/low table is app-owned. The copy is "This spot's state
+  keys are app-owned; this group does not draw them." An unreadable state key
+  warns without blocking.
+- **Edit in place, return to the spot.** **Edit this icon** opens the existing
+  drawing manager on the spot's group/state/style/surface (placeholders,
+  tokens, save). **Back to spot** returns to the same consumer/spot with the
+  tab and selection intact. The Library group inspector is unchanged, and the
+  app-drawn note ("adding a spot is an app change") stays.
+- **Tests.** `tests/workbench.mjs` covers the live state key, the `wifi-radio`
+  one-style axis, the use-on-surface action, add-style/load-art, the drawing
+  round trip and the `wifi` refusal. The new `spot-inspector` fixture takes the
+  suite to 24/24; the conformance guard pins the plain copy and the wiring.
+- **Release:** annotated tag `v0.18.4`; composition pin `icme: v0.18.4`.
+
 ## v0.18.3 - 2026-12-03
 
 - **The group inspector sets a surface's style (REQ-023).** The v0.18 group

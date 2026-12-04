@@ -44,6 +44,7 @@ import {
   STRUCTURE_BOUNDARY,
   surfaceStyleSummary,
 } from "../../lib/workbench/copy.ts";
+import { spotInspectorModel } from "../../lib/workbench/spot.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 function label(text: string, css: string, wrap = false): Gtk.Label {
@@ -305,6 +306,13 @@ export interface SlotInspectorProps {
   engine: Workbench;
   corpus: Corpus;
   lookup: SlotLookup;
+  /** The style selected on the spot's style axis (REQ-024). */
+  style: string;
+  onStyle(style: string): void;
+  onUseStyle(style: string): void;
+  onAddStyle(): void;
+  onLoadArt(style: string): void;
+  onEditDrawing(state: string, style: string): void;
   onOpenLibrary(group: string, surface: Surface): void;
   onPrepare(group: string): AssignResult;
   onApply(prepared: PreparedManifest): ApplyResult;
@@ -332,6 +340,9 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
     ),
   );
 
+  const liveStateKey = props.engine.slot(slot.id)?.stateKey;
+  const spot = spotInspectorModel(props.engine, slot, props.style, liveStateKey);
+
   body.append(section("Current icon"));
   const current = new Gtk.Box({ spacing: 10, css_classes: ["wb-ins-row"] });
   current.append(picture(engineSlotArt(props.engine, slot), 40));
@@ -347,29 +358,51 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
   );
   current.append(currentText);
   body.append(current);
+  body.append(
+    textMeta(
+      spot.state.key === null
+        ? "The app sets this spot's state key."
+        : `state ${spot.state.key} - ${spot.state.source === "live" ? "from the running bar" : "from the app's icon file"}`,
+    ),
+  );
 
   body.append(section("Assign a different group"));
-  const choices = groupsServing(props.corpus, slot.surface);
-  const names = choices.map((id) => `${labelForId(id)} (${id})`);
+  const names = spot.candidates.map((candidate) => `${candidate.label} (${candidate.group})`);
   const dropdown = Gtk.DropDown.new_from_strings(names.length > 0 ? names : ["No icon serves this surface"]);
-  const currentIndex = choices.indexOf(slot.group);
+  const currentIndex = spot.candidates.findIndex((candidate) => candidate.group === slot.group);
   dropdown.set_selected(currentIndex >= 0 ? currentIndex : 0);
   body.append(dropdown);
   body.append(
     label(
-      groupsServing(props.corpus, slot.surface).length === 0
+      spot.candidates.length === 0
         ? "No icon in the library can be used on this surface."
         : `Only icons that can be used on ${slot.surface} are offered.`,
       "wb-hint",
       true,
     ),
   );
+  const guardLabel = label("", "wb-note", true);
+  const showGuard = (): void => {
+    const chosen = spot.candidates[dropdown.get_selected()];
+    const message = chosen?.guard.message;
+    guardLabel.set_label(message ?? "");
+    guardLabel.set_visible(message !== undefined);
+  };
+  dropdown.connect("notify::selected", showGuard);
+  showGuard();
+  body.append(guardLabel);
   const resultHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 5 });
   const apply = applyAction(props.onApply);
   const prepare = button("Prepare manifest edit", ["wb-fbtn"], () => {
-    const chosen = choices[dropdown.get_selected()];
+    const chosen = spot.candidates[dropdown.get_selected()];
     if (chosen === undefined) return;
-    const result = props.onPrepare(chosen);
+    if (!chosen.guard.ok) {
+      clearBox(resultHost);
+      apply.set(undefined);
+      resultHost.append(label(chosen.guard.message ?? "assignment refused", "wb-note", true));
+      return;
+    }
+    const result = props.onPrepare(chosen.group);
     clearBox(resultHost);
     apply.set(result.ok ? result.prepared : undefined);
     if (!result.ok) {
@@ -405,6 +438,49 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
   body.append(actions);
   body.append(resultHost);
   body.append(apply.host);
+
+  if (group !== undefined) {
+    body.append(section("Style - how this icon is drawn"));
+    const axis = new Gtk.Box({ spacing: 5, css_classes: ["wb-axis"] });
+    for (const style of spot.style.styles) {
+      const tab = button(style, ["wb-axisbtn"], () => props.onStyle(style));
+      if (style === spot.style.selected) tab.add_css_class("wb-sel");
+      if (spot.style.action?.staged === true && style === spot.style.selected) {
+        tab.add_css_class("wb-staged-new");
+      }
+      axis.append(tab);
+    }
+    axis.append(button(spot.addStyleLabel, ["wb-axisbtn", "wb-dashed"], () => props.onAddStyle()));
+    body.append(axis);
+    body.append(label("Bare and badge are two ways to draw the same icon.", "wb-note", true));
+    if (spot.style.action !== undefined) {
+      body.append(
+        label(surfaceStyleSummary(spot.style.action.current, spot.style.action.defaultStyle), "wb-note", true),
+      );
+      if (spot.style.action.available) {
+        const useStyle = button(spot.style.action.label, ["wb-fbtn"], () => props.onUseStyle(spot.style.selected));
+        if (spot.style.action.staged) useStyle.add_css_class("wb-staged-new");
+        body.append(useStyle);
+      }
+    }
+
+    body.append(section("This spot's icon"));
+    const iconActions = new Gtk.Box({ spacing: 6 });
+    iconActions.append(
+      button(spot.loadArtLabel, ["wb-fbtn", "wb-ghost"], () => props.onLoadArt(spot.style.selected)),
+    );
+    iconActions.append(
+      button(spot.editLabel, ["wb-fbtn"], () => props.onEditDrawing(spot.editState, spot.style.selected)),
+    );
+    body.append(iconActions);
+    body.append(
+      label(
+        "Add a drawing or drop an SVG for this spot here; the Library tab is not needed.",
+        "wb-note",
+        true,
+      ),
+    );
+  }
 
   body.append(button("Open in library", ["wb-fbtn", "wb-ghost"], () => props.onOpenLibrary(slot.group, slot.surface)));
 

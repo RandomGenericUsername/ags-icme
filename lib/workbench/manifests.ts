@@ -33,6 +33,7 @@ import {
 import type { IconGroup } from "ags-platform/ports/icon-source";
 import type { Corpus } from "./corpus.ts";
 import type { Surface } from "./layout.ts";
+import { SPOT_STATE_OWNED_WARNING, SPOT_STATE_UNKNOWN_WARNING } from "./copy.ts";
 import { parseYaml, toYaml, type YamlValue } from "./yaml.ts";
 
 /** One manifest text, as the caller read it. */
@@ -561,6 +562,91 @@ export function groupsServing(corpus: Corpus, surface: Surface): string[] {
   return Object.keys(corpus)
     .filter((name) => corpus[name].serves.includes(surface))
     .sort((left, right) => left.localeCompare(right));
+}
+
+/** Where a spot's live state key came from (REQ-024). */
+export type StateKeySource = "live" | "manifest" | "unknown";
+
+/** The spot's current state key, as far as the bench can honestly tell. */
+export interface SpotStateVocabulary {
+  key: string | null;
+  source: StateKeySource;
+}
+
+/**
+ * Read the spot's state key. The live bar descriptor wins; otherwise a literal
+ * `state` in the app's icon file is used. A `*StateKey` name is a code seam, not
+ * a key, so it stays unknown and the guard warns instead of blocking.
+ */
+export function spotStateVocabulary(slot: UsageSlot, liveStateKey?: string): SpotStateVocabulary {
+  const live = (liveStateKey ?? "").trim();
+  if (live !== "") return { key: live, source: "live" };
+  const declared = (slot.state ?? "").trim();
+  if (declared !== "" && !/StateKey$/.test(declared)) {
+    return { key: declared, source: "manifest" };
+  }
+  return { key: null, source: "unknown" };
+}
+
+/** The state-vocabulary guard's verdict for one candidate group. */
+export interface SpotStateGuard {
+  /** False means a guaranteed blank: the assignment is refused. */
+  ok: boolean;
+  /** True means the key is unknown: show the warning, still allow. */
+  warn: boolean;
+  key: string | null;
+  source: StateKeySource;
+  message?: string;
+}
+
+/**
+ * A candidate group must draw the spot's state key. When the group declares
+ * `bar_mappings.states`, that table is the app-owned vocabulary and the key
+ * must be in it; otherwise the group's variant states decide. An unknown key
+ * warns (never blocks) so the owner is not trapped when the descriptor is off.
+ */
+export function stateVocabularyGuard(
+  corpus: Corpus,
+  groupId: string,
+  vocabulary: SpotStateVocabulary,
+): SpotStateGuard {
+  const group = corpus[groupId];
+  if (group === undefined) {
+    return {
+      ok: false,
+      warn: false,
+      key: vocabulary.key,
+      source: vocabulary.source,
+      message: "This icon is missing from the library.",
+    };
+  }
+  const key = vocabulary.key;
+  if (key === null) {
+    return {
+      ok: true,
+      warn: true,
+      key,
+      source: vocabulary.source,
+      message: SPOT_STATE_UNKNOWN_WARNING,
+    };
+  }
+  const declaredStates = Object.keys(group.states);
+  const draws =
+    declaredStates.length > 0
+      ? Object.prototype.hasOwnProperty.call(group.states, key)
+      : Object.prototype.hasOwnProperty.call(group.cells, key) ||
+        Object.values(group.variants).some((row) => row.state === key) ||
+        Object.prototype.hasOwnProperty.call(group.variants, key);
+  if (!draws) {
+    return {
+      ok: false,
+      warn: false,
+      key,
+      source: vocabulary.source,
+      message: SPOT_STATE_OWNED_WARNING,
+    };
+  }
+  return { ok: true, warn: false, key, source: vocabulary.source };
 }
 
 export interface SlotLookup {

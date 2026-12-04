@@ -45,6 +45,8 @@ import {
   prepareAddSpot,
   prepareSlotEdit,
   readCategories,
+  spotStateVocabulary,
+  stateVocabularyGuard,
   usageByGroup,
   type AddPanelSpec,
   type AddSpotSpec,
@@ -52,6 +54,7 @@ import {
   type LibrarySection,
   type ManifestFile,
   type PreparedManifest,
+  type SlotLookup,
   type Taxonomy,
   type UsageConsumer,
   type UsageSlot,
@@ -72,6 +75,7 @@ import {
   SAVE_PROMOTION_NOTE,
 } from "../../lib/workbench/copy.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
+import { resolveEditState } from "../../lib/workbench/spot.ts";
 import {
   addPanelForm,
   addSpotForm,
@@ -376,6 +380,10 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   let selectedConsumer = "bar";
   let search = "";
   let showingManager = false;
+  /** True when the manager was opened from a spot; Back returns to that spot. */
+  let managerFromSpot = false;
+  /** The spot style axis' selection (REQ-024), separate from the library axis. */
+  let spotStyle: string | null = null;
   let form: { kind: "spot"; consumer: string; panel: string } | { kind: "panel"; consumer: string } | null = null;
 
   const notice = new Gtk.Label({ css_classes: ["wb-notice"], xalign: 0, wrap: true, visible: false });
@@ -416,6 +424,8 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     button.connect("clicked", () => {
       tab = id;
       showingManager = false;
+      managerFromSpot = false;
+      manager.setBack(null);
       form = null;
       render();
     });
@@ -655,6 +665,10 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         selectedConsumer = consumer.id;
         const first = consumer.panels.flatMap((panel) => panel.slots)[0];
         if (first !== undefined) selectedSlot = { consumer: consumer.id, slot: first.id };
+      }
+      if (spotStyle === null && selectedSlot !== null) {
+        const lookup = findUsageSlot(consumers, selectedSlot.consumer, selectedSlot.slot);
+        if (lookup !== null) spotStyle = engine.styleOf(lookup.slot.group, lookup.slot.surface);
       }
     }
   }
@@ -925,6 +939,8 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     clearHost(right);
     right.append(widget);
     showingManager = false;
+    managerFromSpot = false;
+    manager.setBack(null);
   }
 
   function showManager(): void {
@@ -933,11 +949,22 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     showingManager = true;
   }
 
+  /** Leave the drawing manager and return to the same consumer/spot (REQ-024). */
+  function backToSpot(): void {
+    managerFromSpot = false;
+    manager.setBack(null);
+    showingManager = false;
+    form = null;
+    render();
+  }
+
   function selectGroup(group: string, style: string, surface: Surface): void {
     selectedGroup = group;
     selectedStyle = style;
     selectedSurface = surface;
     showingManager = false;
+    managerFromSpot = false;
+    manager.setBack(null);
     form = null;
     render();
   }
@@ -945,7 +972,12 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   function selectSlot(consumer: string, slot: string): void {
     selectedSlot = { consumer, slot };
     selectedConsumer = consumer;
+    showingManager = false;
+    managerFromSpot = false;
+    manager.setBack(null);
     form = null;
+    const lookup = findUsageSlot(consumers, consumer, slot);
+    if (lookup !== null) spotStyle = engine.styleOf(lookup.slot.group, lookup.slot.surface);
     render();
   }
 
@@ -953,10 +985,31 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     selectedGroup = group;
     selectedStyle = style;
     selectedSurface = surface;
+    managerFromSpot = false;
+    manager.setBack(null);
     form = null;
     manager.showDrawing(group, state, style, surface);
     showManager();
     renderTree();
+  }
+
+  /** The state the drawing manager opens for a spot (live key first). */
+  function spotDrawingState(lookup: SlotLookup): string {
+    const vocabulary = spotStateVocabulary(lookup.slot, engine.slot(lookup.slot.id)?.stateKey);
+    return resolveEditState(engine, lookup.slot, vocabulary);
+  }
+
+  /** Open the existing drawing manager for a spot, with Back to spot (REQ-024). */
+  function showSpotManager(lookup: SlotLookup, mode: "edit" | "newStyle" | "loadArt", style: string): void {
+    const state = spotDrawingState(lookup);
+    managerFromSpot = true;
+    manager.setBack(() => backToSpot());
+    manager.showDrawing(lookup.slot.group, state, style, lookup.slot.surface);
+    if (mode === "newStyle") engine.beginNewStyle();
+    else if (mode === "loadArt") engine.beginStyleDrop(lookup.slot.group, lookup.slot.surface, style);
+    manager.rerender();
+    showManager();
+    render();
   }
 
   function openAssignForGroup(group: string, surface: Surface): void {
@@ -1040,6 +1093,9 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     if (selectedSlot === null) return { ok: false, message: "No spot selected." };
     const lookup = findUsageSlot(consumers, selectedSlot.consumer, selectedSlot.slot);
     if (lookup === null) return { ok: false, message: "The selected spot is no longer in the app's manifest." };
+    const vocabulary = spotStateVocabulary(lookup.slot, engine.slot(lookup.slot.id)?.stateKey);
+    const guard = stateVocabularyGuard(engine.groups, group, vocabulary);
+    if (!guard.ok) return { ok: false, message: guard.message ?? "This group does not draw the spot's state." };
     const prepared = prepareSlotEdit(lookup.consumer.manifest, lookup.slot.id, group, engine.groups);
     if (!prepared.ok) return { ok: false, message: prepared.reason };
     return writePrepared(lookup.consumer.id, prepared.prepared);
@@ -1152,11 +1208,37 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         showNode(emptyInspector());
         return;
       }
+      const style =
+        spotStyle !== null && engine.stylesOf(lookup.slot.group).includes(spotStyle)
+          ? spotStyle
+          : engine.styleOf(lookup.slot.group, lookup.slot.surface);
       showNode(
         slotInspector({
           engine,
           corpus: engine.groups,
           lookup,
+          style,
+          onStyle: (next) => {
+            spotStyle = next;
+            render();
+          },
+          onUseStyle: (next) => {
+            if (!engine.applyStyle(lookup.slot.group, next, lookup.slot.surface)) {
+              showToast(`${next} cannot render on ${lookup.slot.surface}`);
+              return;
+            }
+            spotStyle = next;
+            refreshAll();
+          },
+          onAddStyle: () => showSpotManager(lookup, "newStyle", style),
+          onLoadArt: (next) => showSpotManager(lookup, "loadArt", next),
+          onEditDrawing: (state, next) => {
+            managerFromSpot = true;
+            manager.setBack(() => backToSpot());
+            manager.showDrawing(lookup.slot.group, state, next, lookup.slot.surface);
+            showManager();
+            render();
+          },
           onOpenLibrary: (group, surface) => {
             tab = "library";
             selectGroup(group, engine.styleOf(group, surface), surface);
@@ -1202,7 +1284,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     }
     ensureSelection();
     renderTree();
-    if (showingManager && tab === "library") {
+    if (showingManager && (tab === "library" || managerFromSpot)) {
       // The drawing manager stays the right pane; the tree re-rendered above.
       showManager();
       return;

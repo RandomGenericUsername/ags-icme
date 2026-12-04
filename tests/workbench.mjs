@@ -13,7 +13,17 @@ import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
 import { normalizeSvgText, parseArt, canonicalize } from "../lib/workbench/serialize.ts";
-import { surfaceStyleActionLabel, surfaceStyleSummary } from "../lib/workbench/copy.ts";
+import {
+  SPOT_STATE_OWNED_WARNING,
+  SPOT_STATE_UNKNOWN_WARNING,
+  surfaceStyleActionLabel,
+  surfaceStyleSummary,
+} from "../lib/workbench/copy.ts";
+import { spotInspectorModel } from "../lib/workbench/spot.ts";
+import {
+  spotStateVocabulary,
+  stateVocabularyGuard,
+} from "../lib/workbench/manifests.ts";
 import {
   manifestAddGroupArgv,
   manifestAddStyleArgv,
@@ -25,6 +35,7 @@ import {
   BAR_LAYOUT,
   BAR_LAYOUT_PANELS,
   CORPUS,
+  LIBRARY_CORPUS,
   ROWS,
   SLOTS,
   SLOTS_PANELS,
@@ -827,6 +838,132 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
     false,
   );
   check("discard restores the bytes", workbench.render("volume", "lowest", "wallpaper"), before);
+}
+
+// ---- the one-stop spot inspector (REQ-024) -------------------------------
+const spotLayout = [
+  {
+    id: "panel-wifi",
+    group: "wifi-radio",
+    surface: "dark-glass",
+    stateKey: "wifi",
+    where: "panel row",
+  },
+  {
+    id: "bar-network",
+    group: "wifi",
+    surface: "wallpaper",
+    stateKey: "full",
+    where: "bar slot",
+  },
+];
+const wifiRadioSlot = {
+  consumer: "bar",
+  consumerLabel: "Bar",
+  panel: "panel-settings",
+  panelLabel: "Settings",
+  id: "panel-wifi",
+  group: "wifi-radio",
+  surface: "dark-glass",
+  state: "wifiRadioStateKey",
+  kind: "row",
+};
+const wifiSlot = {
+  consumer: "bar",
+  consumerLabel: "Bar",
+  panel: "panel-settings-wifi",
+  panelLabel: "Wi-Fi settings",
+  id: "bar-network",
+  group: "wifi",
+  surface: "wallpaper",
+  state: "networkWifiStateKey",
+  kind: "slot",
+};
+const spotBench = () =>
+  new Workbench({
+    corpus: structuredClone(LIBRARY_CORPUS),
+    palette: FALLBACK_PALETTE,
+    layout: spotLayout,
+  });
+
+{
+  const workbench = spotBench();
+  const model = spotInspectorModel(
+    workbench,
+    wifiRadioSlot,
+    "badge",
+    workbench.slot("panel-wifi")?.stateKey,
+  );
+  check("the spot reads its state key from the live descriptor", [model.state.key, model.state.source], ["wifi", "live"]);
+  check("wifi-radio offers its one style", model.style.styles, ["badge"]);
+  check("wifi-radio's style is selected", model.style.selected, "badge");
+  check("the spot can always add a style", [model.style.canAddStyle, model.addStyleLabel], [true, "+ style"]);
+  check("the use-on-surface action is absent when the surface already draws it", model.style.action?.available, false);
+  check("the spot can edit this icon", model.editLabel, "Edit this icon");
+  check("the spot can load art into the selected style", model.loadArtLabel, "Load art into badge");
+  check("the spot's edit state is the live key", model.editState, "wifi");
+  const wifiCandidate = model.candidates.find((candidate) => candidate.group === "wifi");
+  const radioCandidate = model.candidates.find((candidate) => candidate.group === "wifi-radio");
+  check("wifi-radio draws the spot's wifi state", radioCandidate.guard.ok, true);
+  check("wifi refuses the spot's wifi state", [wifiCandidate.guard.ok, wifiCandidate.guard.message], [
+    false,
+    SPOT_STATE_OWNED_WARNING,
+  ]);
+}
+{
+  const workbench = spotBench();
+  const model = spotInspectorModel(workbench, wifiSlot, "badge", workbench.slot("bar-network")?.stateKey);
+  check("the use-style label names the style and surface", model.style.action?.label, "Use badge on wallpaper");
+  check("the use-style action is offered when the surface draws bare", model.style.action?.available, true);
+  check("the spot's current style is stated", model.style.current, "bare");
+  check("applying from the spot stages one surface style", workbench.applyStyle("wifi", "badge", "wallpaper"), true);
+  const after = spotInspectorModel(workbench, wifiSlot, "badge", workbench.slot("bar-network")?.stateKey);
+  check("the spot preview resolves the staged style", [after.style.current, after.style.action?.available], ["badge", false]);
+}
+{
+  const unknown = stateVocabularyGuard(LIBRARY_CORPUS, "wifi", { key: null, source: "unknown" });
+  check("an unreadable state key warns instead of blocking", [unknown.ok, unknown.warn, unknown.message], [
+    true,
+    true,
+    SPOT_STATE_UNKNOWN_WARNING,
+  ]);
+  const declared = spotStateVocabulary({
+    ...wifiRadioSlot,
+    state: "wifiRadioStateKey",
+  });
+  check("a *StateKey code seam is not a literal key", [declared.key, declared.source], [null, "unknown"]);
+}
+{
+  const workbench = spotBench();
+  const edit = workbench.openDrawing("wifi-radio", "wifi", "badge", "dark-glass");
+  check("Edit this icon opens the drawing manager on the spot's row", [
+    edit.mode,
+    edit.library?.group,
+    edit.library?.state,
+    edit.tokens?.variant,
+    edit.tokens?.style,
+  ], ["tokens", "wifi-radio", "wifi", "wifi", "badge"]);
+  const back = spotInspectorModel(workbench, wifiRadioSlot, "badge", "wifi");
+  check("Back to spot keeps the spot's group, state and style", [back.group, back.state.key, back.style.selected], [
+    "wifi-radio",
+    "wifi",
+    "badge",
+  ]);
+}
+{
+  const workbench = spotBench();
+  workbench.openDrawing("wifi-radio", "wifi", "badge", "dark-glass");
+  check("+ style opens the existing new-style flow", workbench.beginNewStyle().mode, "newstyle");
+  check("a new style is created for the spot's group", workbench.createStyle("wifi-radio", "sharp"), true);
+  const drop = workbench.beginStyleDrop("wifi-radio", "dark-glass", "sharp");
+  check("Load art opens the existing style-art drop", [drop.mode, drop.drop?.target], ["drop", "wifi-radio/sharp"]);
+  const svg = fs.readFileSync("tests/fixtures/corpus/templates/status-bar/network/wifi-low/bold/icon.svg", "utf8");
+  const proposal = workbench.propose([svg]);
+  check("the dropped SVG is parsed", proposal.files.length, 1);
+  check("the SVG is staged into the new style", workbench.stageProposal("wifi", {}), true);
+  const model = spotInspectorModel(workbench, wifiRadioSlot, "sharp", "wifi");
+  check("the new style appears on the spot axis", model.style.styles.includes("sharp"), true);
+  check("the loaded art draws the spot's state", workbench.tilesForStyle("wifi-radio", "sharp").some((tile) => tile.state === "wifi"), true);
 }
 
 if (failures > 0) {

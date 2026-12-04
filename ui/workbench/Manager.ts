@@ -11,6 +11,7 @@ import { Gtk } from "ags/gtk4";
 import type { ManagerModel, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
 import { PIN_ROLES } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
+import { SPOT_BACK_LABEL } from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 export interface ManagerProps {
@@ -30,6 +31,8 @@ export interface ManagerView {
   show(slotId: string): void;
   /** Open one library drawing (group/state/style/surface). */
   showDrawing(group: string, state: string, style: string, surface: Surface): void;
+  /** Show a Back to spot control when opened from a spot (REQ-024). */
+  setBack(action: (() => void) | null, label?: string): void;
   rerender(): void;
   /** Show the "pick an icon" notice. */
   clear(): void;
@@ -100,6 +103,13 @@ export function Manager(props: ManagerProps): ManagerView {
   });
   host.append(scroll);
   let selectedSlot: string | null = null;
+  let backAction: (() => void) | null = null;
+  let backLabel = SPOT_BACK_LABEL;
+
+  function setBack(action: (() => void) | null, label?: string): void {
+    backAction = action;
+    if (label !== undefined) backLabel = label;
+  }
 
   function showEmpty(): void {
     scroll.set_child(
@@ -147,6 +157,11 @@ export function Manager(props: ManagerProps): ManagerView {
 
     // ---- head
     const head = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-manager-head"] });
+    if (backAction !== null) {
+      const backRow = new Gtk.Box({ spacing: 6 });
+      backRow.append(flatButton(backLabel, ["wb-fbtn", "wb-ghost"], () => backAction?.()));
+      head.append(backRow);
+    }
     const titleRow = new Gtk.Box({ spacing: 8 });
     const title = label(model.title, "wb-manager-title");
     title.set_hexpand(true);
@@ -664,6 +679,7 @@ export function Manager(props: ManagerProps): ManagerView {
     widget: host,
     show,
     showDrawing,
+    setBack,
     rerender,
     clear,
     selected: () => selectedSlot,

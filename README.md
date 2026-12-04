@@ -136,14 +136,24 @@ consumers and the prepared manifest edit beside it. The retired
   the system's and a group uses its primary surface.
 - **Consumers** - apps are discovered from their manifests. A consumer has
   panels, a panel has slots, and a slot binds a group on a surface with a
-  named state function or a literal variant. Selecting a slot opens the slot
-  inspector: consumer/panel/slot, surface, state/variant, the current group,
-  the compatible-group choice (only groups that serve the surface),
-  **Prepare manifest edit**, **Apply to desktop (temporary)**, and **Open in
-  library**. Prepare writes the authored full `icon-consumer.yaml` to the app
-  checkout when one is discoverable (uncommitted) and is always copyable; the
-  slot id and state never change. Apply validates that same edit and writes it
-  to the app's runtime projection (`runtimeConsumerManifestPath(id)`), then
+  named state function or a literal variant. Selecting a spot opens the
+  one-stop spot inspector: consumer/panel/slot, surface, state/variant, the
+  current group, the compatible-group choice (only groups that serve the
+  surface), the group's **style axis** with **Use <style> on <surface>**,
+  **+ style**, **Load art into <style>**, **Edit this icon**, **Prepare
+  manifest edit**, **Apply to desktop (temporary)**, and **Open in library**.
+  A spot's icon can be changed entirely here; the Library tab is only for
+  browsing. **Edit this icon** opens the existing drawing manager on the
+  spot's group/state/style/surface with **Back to spot**, which returns to the
+  same consumer/spot without switching tabs. The compatible-group choice
+  carries a state-vocabulary guard: when the app's state table or variants do
+  not draw the spot's state key (for example state `wifi` vs the `wifi`
+  group's full/high/medium/low), Prepare refuses with "This spot's state keys
+  are app-owned; this group does not draw them."; an unreadable key warns but
+  never blocks. Prepare writes the authored full `icon-consumer.yaml` to the
+  app checkout when one is discoverable (uncommitted) and is always copyable;
+  the slot id and state never change. Apply validates that same edit and writes
+  it to the app's runtime projection (`runtimeConsumerManifestPath(id)`), then
   restarts the bar. It is temporary: provisioning rewrites the projection from
   the authored manifest, and the UI says so.
 - **Add a spot / New panel** - a panel the app renders from its manifest
@@ -188,8 +198,9 @@ consumers and the prepared manifest edit beside it. The retired
 - **What can I do?** - an always-available toolbar button opens a short panel:
   browse the icon library and edit an icon's colors or art (Library); make a
   surface draw a different style (open an icon, pick a style, then use it on
-  that surface); see where an icon is used (Consumers); change which icon an
-  existing spot uses (open a spot in Consumers, then Assign); add a spot or a panel where the app draws
+  that surface); see where an icon is used (Consumers); change an existing
+  spot's icon, style or art (open the spot in Consumers, then assign a group
+  or use the style and Edit this icon actions there); add a spot or a panel where the app draws
   them from its icon file (Consumers, then Add a spot or New panel), choosing
   one of the app's registered actions for a button. Prepare
   writes the app's icon file; Apply to desktop (temporary) shows the edit now

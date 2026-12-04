@@ -54,7 +54,8 @@ import {
   prepareSlotEdit,
   regenerateConsumerJson,
 } from "../lib/workbench/manifests.ts";
-import { STRUCTURE_BOUNDARY } from "../lib/workbench/copy.ts";
+import { SPOT_STATE_OWNED_WARNING, STRUCTURE_BOUNDARY } from "../lib/workbench/copy.ts";
+import { spotInspectorModel } from "../lib/workbench/spot.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import {
   manifestSetSurfaceStyleArgv,
@@ -407,6 +408,60 @@ await fixture("surface-action", () => {
   assert(!workbench.applyStyle("bluetooth", "badge", "solid"), "an unserved surface was accepted");
   assert(workbench.stagedCount() === 1, "the refusal changed staging");
   return "the group inspector action is absent when selected, stages exactly one surfaceStyle, resolves the preview, and refuses an unserved surface";
+});
+
+// ---- fixture: spot-inspector (the one-stop icon edit, REQ-024) ------------
+await fixture("spot-inspector", () => {
+  const layout = [
+    { id: "panel-wifi", group: "wifi-radio", surface: "dark-glass", stateKey: "wifi", where: "panel row" },
+    { id: "bar-network", group: "wifi", surface: "wallpaper", stateKey: "full", where: "bar slot" },
+  ];
+  const workbench = new Workbench({ corpus: structuredClone(LIBRARY_CORPUS), layout });
+  const radioSlot = {
+    consumer: "bar",
+    consumerLabel: "Bar",
+    panel: "panel-settings",
+    panelLabel: "Settings",
+    id: "panel-wifi",
+    group: "wifi-radio",
+    surface: "dark-glass",
+    state: "wifiRadioStateKey",
+    kind: "row",
+  };
+  const wifiSlot = {
+    consumer: "bar",
+    consumerLabel: "Bar",
+    panel: "panel-settings-wifi",
+    panelLabel: "Wi-Fi settings",
+    id: "bar-network",
+    group: "wifi",
+    surface: "wallpaper",
+    state: "networkWifiStateKey",
+    kind: "slot",
+  };
+
+  const model = spotInspectorModel(workbench, radioSlot, "badge", workbench.slot("panel-wifi")?.stateKey);
+  assert(model.style.styles.join(",") === "badge", `wifi-radio styles moved: ${model.style.styles.join(",")}`);
+  assert(model.style.selected === "badge" && model.style.canAddStyle, "the spot's style axis is not selected/addable");
+  assert(model.style.action?.available === false, "the use action is offered when the surface already draws the style");
+  assert(model.addStyleLabel === "+ style", `the add-style label moved: ${model.addStyleLabel}`);
+  assert(model.editLabel === "Edit this icon" && model.loadArtLabel === "Load art into badge", "the spot edit/load labels moved");
+  assert(model.state.key === "wifi" && model.state.source === "live", "the spot did not read the live state key");
+  const wifi = model.candidates.find((candidate) => candidate.group === "wifi");
+  assert(wifi?.guard.ok === false, "the wifi group was not refused for the wifi-radio state");
+  assert(wifi?.guard.message === SPOT_STATE_OWNED_WARNING, "the state-vocabulary refusal copy moved");
+
+  const use = spotInspectorModel(workbench, wifiSlot, "badge", workbench.slot("bar-network")?.stateKey);
+  assert(use.style.action?.label === "Use badge on wallpaper", `the use action label moved: ${use.style.action?.label}`);
+  assert(use.style.action?.available === true && use.style.current === "bare", "the use action is not offered from the spot");
+  assert(workbench.applyStyle("wifi", "badge", "wallpaper"), "the spot action refused a served surface");
+  assert(workbench.styleOf("wifi", "wallpaper") === "badge", "the spot action did not stage the surface style");
+
+  const edit = workbench.openDrawing("wifi-radio", "wifi", "badge", "dark-glass");
+  assert(edit.mode === "tokens" && edit.tokens?.group === "wifi-radio" && edit.tokens?.variant === "wifi", "Edit this icon did not open the spot's row");
+  const back = spotInspectorModel(workbench, radioSlot, "badge", "wifi");
+  assert(back.group === "wifi-radio" && back.state.key === "wifi" && back.style.selected === "badge", "Back to spot lost the selection");
+  return "wifi-radio shows its one style and + style, the use action stages from the spot, Edit opens the spot row, Back keeps it, and wifi is refused for state wifi";
 });
 
 // ---- fixture 7: import (scope, ladder, placeholders, style, new group) ----

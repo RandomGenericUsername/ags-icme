@@ -329,6 +329,7 @@ test("the workbench is a manifest-driven library-first bench", () => {
   const manifests = stripComments(readText("lib", "workbench", "manifests.ts"));
   const copy = stripComments(readText("lib", "workbench", "copy.ts"));
   const inspector = stripComments(readText("ui", "workbench", "Inspector.ts"));
+  const spot = stripComments(readText("lib", "workbench", "spot.ts"));
   const descriptor = stripComments(readText("lib", "workbench", "descriptor.ts"));
   const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
   const manager = stripComments(readText("ui", "workbench", "Manager.ts"));
@@ -375,6 +376,19 @@ test("the workbench is a manifest-driven library-first bench", () => {
     /Make a surface draw a different style: open an icon, pick a style, then use it on that surface\./,
     "the help names the style action",
   );
+  assert.match(copy, /SPOT_EDIT_LABEL/, "the spot edit action is named in plain language");
+  assert.match(copy, /SPOT_BACK_LABEL/, "the return to the spot is named in plain language");
+  assert.match(copy, /SPOT_ADD_STYLE_LABEL/, "the spot add-style action is named");
+  assert.match(copy, /spotLoadArtLabel/, "the spot load-art action is named");
+  assert.match(
+    copy,
+    /This spot's state keys are app-owned; this group does not draw them\./,
+    "the state-vocabulary refusal copy is pinned",
+  );
+  assert.match(manifests, /spotStateVocabulary/, "the spot's state key is read honestly");
+  assert.match(manifests, /stateVocabularyGuard/, "the assignment guard is a pure model");
+  assert.match(spot, /spotInspectorModel/, "the spot inspector is a pure model");
+  assert.match(spot, /stateVocabularyGuard/, "the spot model carries the state guard");
   assert.match(copy, /ADD_SPOT_LABEL/, "the add-spot action is named in plain language");
   assert.match(copy, /ADD_PANEL_LABEL/, "the new-panel action is named in plain language");
   assert.match(copy, /STRUCTURE_BOUNDARY/, "the assignment boundary is declared");
@@ -430,6 +444,20 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(inspector, /surfaceStyleSummary/, "the group inspector states the current/default style");
   assert.match(inspector, /applyStyle\(/, "the action stages through the one engine apply");
   assert.match(inspector, /cannot render on/, "a refused style shows the toast");
+  assert.match(inspector, /spotInspectorModel/, "the slot inspector renders the pure spot model");
+  assert.match(inspector, /spot\.style\.styles/, "the slot inspector renders the spot style axis");
+  assert.match(inspector, /spot\.addStyleLabel/, "the spot adds a style without the Library");
+  assert.match(inspector, /spot\.loadArtLabel/, "the spot loads art without the Library");
+  assert.match(inspector, /spot\.editLabel/, "the spot opens the drawing manager");
+  assert.match(inspector, /onEditDrawing/, "the spot's edit action is wired");
+  assert.match(inspector, /guard\.message/, "a candidate group's state guard is shown");
+  assert.match(workbench, /managerFromSpot/, "the manager remembers it was opened from a spot");
+  assert.match(workbench, /function backToSpot/, "the manager can return to the spot");
+  assert.match(workbench, /manager\.setBack/, "the manager gets its Back to spot action");
+  assert.match(workbench, /showSpotManager/, "the spot opens the existing manager flows");
+  assert.match(workbench, /stateVocabularyGuard\(engine\.groups, group, vocabulary\)/, "Prepare refuses a guaranteed blank");
+  assert.match(manager, /setBack/, "the drawing manager can show Back to spot");
+  assert.match(manager, /SPOT_BACK_LABEL/, "Back to spot uses the shared plain label");
   assert.match(workbench, /onOpenLibrary:[\s\S]*?engine\.styleOf\(group, surface\)/, "open in library keeps the slot surface's current style");
   assert.match(inspector, /APP_DRAWN_PANEL/, "the bespoke/app-drawn refusal is shown");
   assert.match(inspector, /STRUCTURE_BOUNDARY/, "the no-creation boundary is visible where assignment happens");

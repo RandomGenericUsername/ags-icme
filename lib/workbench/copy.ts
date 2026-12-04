@@ -15,7 +15,7 @@ export const HELP_ACTIONS: readonly string[] = [
   "Browse the icon library and edit an icon's colors or art (Library).",
   "Make a surface draw a different style: open an icon, pick a style, then use it on that surface.",
   "See where an icon is used (Consumers).",
-  "Change which icon an existing spot uses: open a spot in Consumers, then Assign.",
+  "Change an existing spot's icon, style or art: open the spot in Consumers, then assign a group or use the style and Edit this icon actions there.",
   "Prepare writes the app's icon file. Apply to desktop (temporary) shows the edit now; the bar restarts to read it.",
   "Add a spot or a panel where the app draws them from its icon file: open Consumers, then Add a spot or New panel.",
   "A new button needs a label and an action the app registers.",
@@ -35,6 +35,31 @@ export function surfaceStyleSummary(current: string, defaultStyle: string): stri
 export const ADD_SPOT_LABEL = "Add a spot...";
 /** The label on the new-panel action. */
 export const ADD_PANEL_LABEL = "New panel...";
+
+/** The spot inspector's route into the drawing manager (REQ-024). */
+export const SPOT_EDIT_LABEL = "Edit this icon";
+
+/** The drawing manager's route back to the spot it was opened from. */
+export const SPOT_BACK_LABEL = "Back to spot";
+
+/** The spot style axis' add-a-style action (the existing new-style flow). */
+export const SPOT_ADD_STYLE_LABEL = "+ style";
+
+/** Load one SVG per state into the selected style (the existing art flow). */
+export function spotLoadArtLabel(style: string): string {
+  return `Load art into ${style}`;
+}
+
+/**
+ * A known state key the candidate group cannot draw. The spot's state keys are
+ * the app's, so a guaranteed blank is refused here rather than written.
+ */
+export const SPOT_STATE_OWNED_WARNING =
+  "This spot's state keys are app-owned; this group does not draw them.";
+
+/** The state key could not be read: warn, never block (REQ-024). */
+export const SPOT_STATE_UNKNOWN_WARNING =
+  "This spot's state is set by the app; check that this group draws it.";
 
 /** The plain-language rule shown wherever a button is composed (REQ-022). */
 export const BUTTON_ACTION_HELP =
