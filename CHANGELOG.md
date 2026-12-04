@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.18.3 - 2026-12-03
+
+- **The group inspector sets a surface's style (REQ-023).** The v0.18 group
+  inspector's style axis was preview-only. When the selected style differs
+  from the style the surface currently draws, it now offers **Use <style> on
+  <surface>**. It calls the existing `engine.applyStyle(group, style, surface)`
+  -> one `surfaceStyle` write -> `itr manifest set-surface-style` on Save; there
+  is no new write path. A style the surface cannot render is refused with the
+  toast and leaves staging untouched.
+- **Reachable from a spot.** The same action is there after a slot's **Open in
+  library**, because the inspector keeps the slot's surface; the bar's
+  `wallpaper` can be targeted from the Wi-Fi spot. The group inspector says
+  "This surface currently draws <style>. The default is <default>." and marks a
+  staged pick on the style axis.
+- **Per surface, not per slot.** The action changes only
+  `surface_styles[surface]`; it adds no per-slot `style` override.
+- **Tests.** `tests/workbench.mjs` and the new `surface-action` fixture cover
+  the action label/summary, one staged `surfaceStyle`, the Save plan, the
+  preview resolution, the absent action when the surface already draws the
+  style, the staged marker and the unserved refusal. The conformance guard pins
+  the plain copy and the slot-surface path.
+- **Release:** annotated tag `v0.18.3`; composition pin `icme: v0.18.3`.
+
 ## v0.18.2 - 2026-12-03
 
 - **A button chooses a registered action (REQ-022).** In **Add a spot** and

@@ -48,7 +48,7 @@ import {
   type GroupDef,
 } from "./corpus.ts";
 import { analyzeFiles, EMPTY_PROPOSAL, type ArtProposal } from "./import.ts";
-import { SAVE_PROMOTION_NOTE } from "./copy.ts";
+import { SAVE_PROMOTION_NOTE, surfaceStyleActionLabel } from "./copy.ts";
 import {
   CHROME,
   deriveSlots,
@@ -290,6 +290,23 @@ export interface StyleAxis {
   defaultStyle: string;
   /** True when this surface has a selection (persisted or staged) to clear. */
   canUseDefault: boolean;
+}
+
+/** The group inspector's "use this style on this surface" action (REQ-023). */
+export interface SurfaceStyleAction {
+  group: string;
+  surface: Surface;
+  style: string;
+  /** The style this surface draws now (staged choices included). */
+  current: string;
+  /** The group's fallback style (`styles[0]`). */
+  defaultStyle: string;
+  /** False when the surface already draws the selected style. */
+  available: boolean;
+  /** True when a pending surface_styles row selects this style here. */
+  staged: boolean;
+  /** The plain action label, for example "Use badge on wallpaper". */
+  label: string;
 }
 
 export interface TileInspection {
@@ -1207,6 +1224,30 @@ export class Workbench {
       );
     });
     this.stagedOps.push(op);
+  }
+
+  /**
+   * The group inspector's one plain style action. `available` is false when the
+   * surface already draws the selected style; `staged` marks a pending
+   * `surface_styles` row so the axis can show it. The action stays visible for
+   * a surface the group does not serve, because clicking it is an honest
+   * refusal (`applyStyle` returns false) rather than a hidden control.
+   */
+  surfaceStyleAction(groupName: string, style: string, surface: Surface): SurfaceStyleAction | undefined {
+    const group = this.groups[groupName];
+    if (!group) return undefined;
+    if (!this.stylesOf(groupName).includes(style)) return undefined;
+    const current = this.styleOf(groupName, surface);
+    return {
+      group: groupName,
+      surface,
+      style,
+      current,
+      defaultStyle: stylesOf(group)[0],
+      available: current !== style,
+      staged: this.stagedSurfaceStyles[groupName]?.[surface] === style,
+      label: surfaceStyleActionLabel(style, surface),
+    };
   }
 
   /**

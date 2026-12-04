@@ -13,12 +13,23 @@ export const HELP_TITLE = "What you can do";
 /** The things the bench can do, in the order the user meets them. */
 export const HELP_ACTIONS: readonly string[] = [
   "Browse the icon library and edit an icon's colors or art (Library).",
+  "Make a surface draw a different style: open an icon, pick a style, then use it on that surface.",
   "See where an icon is used (Consumers).",
   "Change which icon an existing spot uses: open a spot in Consumers, then Assign.",
   "Prepare writes the app's icon file. Apply to desktop (temporary) shows the edit now; the bar restarts to read it.",
   "Add a spot or a panel where the app draws them from its icon file: open Consumers, then Add a spot or New panel.",
   "A new button needs a label and an action the app registers.",
 ];
+
+/** The action that makes a surface draw the selected style (REQ-023). */
+export function surfaceStyleActionLabel(style: string, surface: string): string {
+  return `Use ${style} on ${surface}`;
+}
+
+/** What a surface draws now and the group's fallback, in plain copy. */
+export function surfaceStyleSummary(current: string, defaultStyle: string): string {
+  return `This surface currently draws ${current}. The default is ${defaultStyle}.`;
+}
 
 /** The label on the panel action. */
 export const ADD_SPOT_LABEL = "Add a spot...";

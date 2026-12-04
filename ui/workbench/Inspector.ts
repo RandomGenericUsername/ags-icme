@@ -42,6 +42,7 @@ import {
   BUTTON_ACTION_HELP,
   NO_REGISTERED_ACTIONS,
   STRUCTURE_BOUNDARY,
+  surfaceStyleSummary,
 } from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
@@ -97,6 +98,10 @@ export interface GroupInspectorProps {
   onDrawing(state: string, style: string): void;
   onOpenSlot(slot: UsageSlot): void;
   onAssign(group: string, surface: Surface): void;
+  /** Re-render the pane and footer after a staged style pick. */
+  onChanged(): void;
+  /** Show a refusal for a style the surface cannot render. */
+  onToast(message: string): void;
 }
 
 export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
@@ -130,6 +135,9 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
   for (const style of group.styles) {
     const tab = button(style, ["wb-axisbtn"], () => props.onStyle(style));
     if (style === props.style) tab.add_css_class("wb-sel");
+    if (props.engine.surfaceStyleAction(group.id, style, props.surface)?.staged === true) {
+      tab.add_css_class("wb-staged-new");
+    }
     tabs.append(tab);
   }
   body.append(tabs);
@@ -140,6 +148,21 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
       true,
     ),
   );
+  const surfaceStyle = props.engine.surfaceStyleAction(group.id, props.style, props.surface);
+  if (surfaceStyle !== undefined) {
+    body.append(label(surfaceStyleSummary(surfaceStyle.current, surfaceStyle.defaultStyle), "wb-note", true));
+    if (surfaceStyle.available) {
+      const useStyle = button(surfaceStyle.label, ["wb-fbtn"], () => {
+        if (!props.engine.applyStyle(group.id, props.style, props.surface)) {
+          props.onToast(`${props.style} cannot render on ${props.surface}`);
+          return;
+        }
+        props.onChanged();
+      });
+      if (surfaceStyle.staged) useStyle.add_css_class("wb-staged-new");
+      body.append(useStyle);
+    }
+  }
 
   body.append(section(`States - ${props.style}`));
   const grid = new Gtk.Grid({ column_spacing: 8, row_spacing: 8, column_homogeneous: true });

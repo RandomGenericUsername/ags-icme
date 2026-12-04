@@ -638,7 +638,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
         const first = library.flatMap((section) => section.groups)[0];
         if (first !== undefined) {
           selectedGroup = first.id;
-          selectedStyle = first.styles[0] ?? "default";
+          selectedStyle = engine.styleOf(first.id, first.surface);
           selectedSurface = first.surface;
         }
       }
@@ -701,7 +701,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     const click = new Gtk.GestureClick();
     click.set_button(1);
     row.add_controller(click);
-    click.connect("pressed", () => selectGroup(group.id, group.styles[0] ?? "default", group.surface));
+    click.connect("pressed", () => selectGroup(group.id, engine.styleOf(group.id, group.surface), group.surface));
     return row;
   }
 
@@ -1159,8 +1159,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
           lookup,
           onOpenLibrary: (group, surface) => {
             tab = "library";
-            const found = library.flatMap((section) => section.groups).find((entry) => entry.id === group);
-            selectGroup(group, found?.styles[0] ?? "default", surface);
+            selectGroup(group, engine.styleOf(group, surface), surface);
           },
           onPrepare: (group) => prepareAssignment(group),
           onApply: (prepared) => applyEdit(lookup.consumer.id, prepared),
@@ -1190,6 +1189,8 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
           selectSlot(slot.consumer, slot.id);
         },
         onAssign: (id, surface) => openAssignForGroup(id, surface),
+        onChanged: () => refreshAll(),
+        onToast: (message) => showToast(message),
       }),
     );
   }

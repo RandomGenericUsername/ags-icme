@@ -363,6 +363,18 @@ test("the workbench is a manifest-driven library-first bench", () => {
     /Buttons need an action registered by the app; the bench offers the app's actions\./,
     "the button/action sentence is pinned",
   );
+  assert.match(copy, /surfaceStyleActionLabel/, "the use-style action is plain copy");
+  assert.match(copy, /surfaceStyleSummary/, "the current/default style sentence is plain copy");
+  assert.match(
+    copy,
+    /This surface currently draws \$\{current\}\. The default is \$\{defaultStyle\}\./,
+    "the current/default style sentence is pinned",
+  );
+  assert.match(
+    copy,
+    /Make a surface draw a different style: open an icon, pick a style, then use it on that surface\./,
+    "the help names the style action",
+  );
   assert.match(copy, /ADD_SPOT_LABEL/, "the add-spot action is named in plain language");
   assert.match(copy, /ADD_PANEL_LABEL/, "the new-panel action is named in plain language");
   assert.match(copy, /STRUCTURE_BOUNDARY/, "the assignment boundary is declared");
@@ -414,6 +426,11 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(inspector, /buttonActionFields/, "a button offers the app's actions");
   assert.match(inspector, /BUTTON_ACTION_HELP/, "the button form states the action rule");
   assert.match(inspector, /NO_REGISTERED_ACTIONS/, "an app with no actions says so in the form");
+  assert.match(inspector, /surfaceStyleAction\(/, "the group inspector offers the surface style action");
+  assert.match(inspector, /surfaceStyleSummary/, "the group inspector states the current/default style");
+  assert.match(inspector, /applyStyle\(/, "the action stages through the one engine apply");
+  assert.match(inspector, /cannot render on/, "a refused style shows the toast");
+  assert.match(workbench, /onOpenLibrary:[\s\S]*?engine\.styleOf\(group, surface\)/, "open in library keeps the slot surface's current style");
   assert.match(inspector, /APP_DRAWN_PANEL/, "the bespoke/app-drawn refusal is shown");
   assert.match(inspector, /STRUCTURE_BOUNDARY/, "the no-creation boundary is visible where assignment happens");
   assert.match(inspector, /system palette is used/, "the skin/surface picker is gone");

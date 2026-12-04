@@ -126,10 +126,14 @@ consumers and the prepared manifest edit beside it. The retired
   library taxonomy) and lists one entry per corpus group: states, styles and
   the manifest slots that draw it ("used by"). Expanding a group shows its
   **style tabs** (bare / badge) with the selected style's states; clicking a
-  state opens the drawing manager. A group absent from `categories.yaml` lands
-  under `Uncategorized`; a category naming a missing group is a notice. There
-  is no skin/surface picker: the palette is the system's and a group uses its
-  primary surface.
+  state opens the drawing manager. The group inspector says which style the
+  surface currently draws and offers **Use <style> on <surface>** when a
+  different style is selected; that stages the surface's `surface_styles` row
+  for Save (no new write path). **Open in library** from a spot keeps that
+  spot's surface, so the bar's icons can be targeted from a bar spot. A group
+  absent from `categories.yaml` lands under `Uncategorized`; a category naming
+  a missing group is a notice. There is no skin/surface picker: the palette is
+  the system's and a group uses its primary surface.
 - **Consumers** - apps are discovered from their manifests. A consumer has
   panels, a panel has slots, and a slot binds a group on a surface with a
   named state function or a literal variant. Selecting a slot opens the slot
@@ -182,9 +186,10 @@ consumers and the prepared manifest edit beside it. The retired
   `$XDG_STATE_HOME/ags/bar-layout.json` is still read for the current state and
   selection, never for structure.
 - **What can I do?** - an always-available toolbar button opens a short panel:
-  browse the icon library and edit an icon's colors or art (Library); see where
-  an icon is used (Consumers); change which icon an existing spot uses (open a
-  spot in Consumers, then Assign); add a spot or a panel where the app draws
+  browse the icon library and edit an icon's colors or art (Library); make a
+  surface draw a different style (open an icon, pick a style, then use it on
+  that surface); see where an icon is used (Consumers); change which icon an
+  existing spot uses (open a spot in Consumers, then Assign); add a spot or a panel where the app draws
   them from its icon file (Consumers, then Add a spot or New panel), choosing
   one of the app's registered actions for a button. Prepare
   writes the app's icon file; Apply to desktop (temporary) shows the edit now

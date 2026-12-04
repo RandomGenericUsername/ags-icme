@@ -382,7 +382,34 @@ await fixture("surface", () => {
   return "same group, two surfaces: panel tile = badge, bar tile = rune - both kept - a badge flip on the bar is exactly one set-surface-style write, use default is one --unset and the bytes return";
 });
 
-// ---- fixture 6: import (scope, ladder, placeholders, style, new group) ----
+// ---- fixture 6: surface-action (the group inspector's plain style action) --
+await fixture("surface-action", () => {
+  const workbench = bench();
+  const absent = workbench.surfaceStyleAction("bluetooth", "badge", "dark-glass");
+  assert(absent?.available === false, "the action must be absent when the surface already draws the style");
+  assert(absent?.current === "badge", `the current pick is ${absent?.current}`);
+
+  const action = workbench.surfaceStyleAction("bluetooth", "badge", "wallpaper");
+  assert(action?.label === "Use badge on wallpaper", `the action label is ${action?.label}`);
+  assert(action?.current === "rune" && action?.defaultStyle === "rune", "the action lost the current/default style");
+  assert(action?.available === true && action?.staged === false, "the action did not start available and unstaged");
+
+  assert(workbench.applyStyle("bluetooth", "badge", "wallpaper"), "the action refused a served surface");
+  assert(workbench.styleOf("bluetooth", "wallpaper") === "badge", "the preview did not resolve the staged style");
+  const plan = workbench.writeInstructions();
+  assert(
+    plan.length === 1 && plan[0].kind === "surfaceStyle" &&
+      plan[0].group === "bluetooth" && plan[0].surface === "wallpaper" && plan[0].style === "badge",
+    `the action is not exactly one surfaceStyle write: ${JSON.stringify(plan)}`,
+  );
+  const staged = workbench.surfaceStyleAction("bluetooth", "badge", "wallpaper");
+  assert(staged?.available === false && staged?.staged === true, "the staged pick is not marked/absent");
+  assert(!workbench.applyStyle("bluetooth", "badge", "solid"), "an unserved surface was accepted");
+  assert(workbench.stagedCount() === 1, "the refusal changed staging");
+  return "the group inspector action is absent when selected, stages exactly one surfaceStyle, resolves the preview, and refuses an unserved surface";
+});
+
+// ---- fixture 7: import (scope, ladder, placeholders, style, new group) ----
 await fixture("import", () => {
   const workbench = bench();
   const star =

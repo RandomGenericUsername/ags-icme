@@ -13,6 +13,7 @@ import { rowForState, stylesOf, variantsOf } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
 import { normalizeSvgText, parseArt, canonicalize } from "../lib/workbench/serialize.ts";
+import { surfaceStyleActionLabel, surfaceStyleSummary } from "../lib/workbench/copy.ts";
 import {
   manifestAddGroupArgv,
   manifestAddStyleArgv,
@@ -440,6 +441,45 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   check("use default twice is refused", workbench.useDefaultStyle("bluetooth", "wallpaper"), false);
   workbench.discard();
   check("discard restores the persisted pick", workbench.styleOf("bluetooth", "wallpaper"), "rune");
+}
+
+// ---- the group inspector's use-on-surface action (REQ-023) ---------------
+{
+  const workbench = bench();
+  check(
+    "the action label is plain and names style + surface",
+    surfaceStyleActionLabel("badge", "wallpaper"),
+    "Use badge on wallpaper",
+  );
+  check(
+    "the summary states the current style and the default",
+    surfaceStyleSummary("rune", "badge"),
+    "This surface currently draws rune. The default is badge.",
+  );
+  const absent = workbench.surfaceStyleAction("bluetooth", "badge", "dark-glass");
+  check("the action is absent when the surface already draws the style", absent?.available, false);
+  check("the absent action still reports the current pick", absent?.current, "badge");
+  check("the absent action reports the default", absent?.defaultStyle, "rune");
+
+  const action = workbench.surfaceStyleAction("bluetooth", "badge", "wallpaper");
+  check("the action names the selected style", action?.label, "Use badge on wallpaper");
+  check("the action reads the current surface style", action?.current, "rune");
+  check("the action is available while the surface draws another style", action?.available, true);
+  check("the action starts unstaged", action?.staged, false);
+  check(
+    "clicking the action stages one surfaceStyle",
+    (workbench.applyStyle("bluetooth", "badge", "wallpaper"), workbench.ops().map((op) => op.kind)),
+    ["surfaceStyle"],
+  );
+  check("the staged style resolves for the preview", workbench.styleOf("bluetooth", "wallpaper"), "badge");
+  check("the save plan carries the surfaceStyle write", workbench.writeInstructions(), [
+    { kind: "surfaceStyle", group: "bluetooth", surface: "wallpaper", style: "badge" },
+  ]);
+  const staged = workbench.surfaceStyleAction("bluetooth", "badge", "wallpaper");
+  check("the action is absent after staging its own style", staged?.available, false);
+  check("the axis marks the staged pick", staged?.staged, true);
+  check("a style cannot render on an unserved surface", workbench.applyStyle("bluetooth", "badge", "solid"), false);
+  check("a refusal leaves the staged pick intact", workbench.stagedCount(), 1);
 }
 
 // ---- categories ----------------------------------------------------------
