@@ -31,6 +31,7 @@
 - [REQ-021-apply-manifest-live/ticket.md](./REQ-021-apply-manifest-live/ticket.md) — Apply a prepared manifest edit to the running desktop | `done` | tag: v0.18.1 | links: worktree .worktrees/REQ-021/, branch ticket/REQ-021-apply-manifest-live
 - [REQ-022-button-action/ticket.md](./REQ-022-button-action/ticket.md) — Let a manifest-only button choose the app's registered action | `done` | tag: v0.18.2 | links: worktree .worktrees/REQ-022/, branch ticket/REQ-022-button-action
 - [REQ-023-surface-style-action/ticket.md](./REQ-023-surface-style-action/ticket.md) — Set a group's surface style from the group inspector | `done` | tag: v0.18.3 | links: worktree .worktrees/REQ-023/, branch ticket/REQ-023-surface-style-action
+- [REQ-024-spot-inspector-icon-edit/ticket.md](./REQ-024-spot-inspector-icon-edit/ticket.md) — Change a spot's icon from the spot inspector | `in-progress` | links: worktree .worktrees/REQ-024/, branch ticket/REQ-024-spot-inspector-icon-edit
 
 ## Bugs
 
