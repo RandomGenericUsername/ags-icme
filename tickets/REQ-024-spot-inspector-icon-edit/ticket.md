@@ -100,7 +100,7 @@ Baseline: `main` at `6b0822d` (clean, `v0.18.3`), worktree
 | add style / load art | same | "+ style opens the existing new-style flow"; "Load art opens the existing style-art drop"; "the loaded art draws the spot's state" |
 | fixture | `node tests/workbench-fixtures.mjs` | `fixture spot-inspector: PASS`; `24 / 24 PASS` |
 | release | `git rev-parse v0.18.4` / `git rev-parse v0.18.4^{commit}` | tag object `bd3a6f5f4b80106b9311194d3097e34f353ef550`; commit `5255ab807769b52e2a4c675cab002026525e68ed` |
-| pushed | `git ls-remote origin main refs/tags/v0.18.4` | main `4fa3df1069b34163715a685d8d7b7bade8aac442`; tag `bd3a6f5f4b80106b9311194d3097e34f353ef550` |
+| pushed | `git push origin main` + `git ls-remote origin refs/tags/v0.18.4` | main push accepted; tag `bd3a6f5f4b80106b9311194d3097e34f353ef550` |
 
 `make gates` needs `CONTRACTS_ROOT` and `AGS_PLATFORM_DEV` inside a worktree
 (the Makefile defaults resolve under `.worktrees/`); this is the documented
