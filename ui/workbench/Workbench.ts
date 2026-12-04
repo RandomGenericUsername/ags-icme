@@ -35,7 +35,9 @@ import {
   buildUsage,
   consumerActions,
   consumerSupportsManifestPanels,
+  filterUsageSpots,
   findUsageSlot,
+  groupUsageSlots,
   groupsServing,
   labelForId,
   lintManifests,
@@ -45,6 +47,7 @@ import {
   prepareAddSpot,
   prepareSlotEdit,
   readCategories,
+  spotModeLabel,
   spotStateVocabulary,
   stateVocabularyGuard,
   usageByGroup,
@@ -58,10 +61,12 @@ import {
   type Taxonomy,
   type UsageConsumer,
   type UsageSlot,
+  type UsageSpot,
 } from "../../lib/workbench/manifests.ts";
 import {
   ADD_PANEL_LABEL,
   ADD_SPOT_LABEL,
+  CONSUMERS_HEADING,
   CONSUMERS_INTRO,
   EMPTY_LIBRARY,
   EMPTY_MANIFESTS,
@@ -69,7 +74,9 @@ import {
   HELP_ACTIONS,
   HELP_BUTTON_LABEL,
   HELP_TITLE,
+  LIBRARY_HEADING,
   LIBRARY_INTRO,
+  MANIFEST_HEADING,
   MANIFEST_INTRO,
   NO_COMPATIBLE_SLOT,
   SAVE_PROMOTION_NOTE,
@@ -465,7 +472,8 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
 
   const body = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, vexpand: true, css_classes: ["wb-inv-body"] });
   const left = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-inv-left"], width_request: 420 });
-  left.append(new Gtk.Label({ label: "ICONS - FAMILIES, STYLES, STATES", css_classes: ["wb-inv-title"], xalign: 0 }));
+  const leftTitle = new Gtk.Label({ label: LIBRARY_HEADING, css_classes: ["wb-inv-title"], xalign: 0 });
+  left.append(leftTitle);
   const treeHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, css_classes: ["wb-inv-tree"] });
   const treeScroll = new Gtk.ScrolledWindow({
     hscrollbar_policy: Gtk.PolicyType.NEVER,
@@ -772,29 +780,48 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     if (library.length === 0) host.append(label(EMPTY_LIBRARY, "wb-hint", true));
   }
 
-  function slotRow(consumer: UsageConsumer, panelLabel: string, slot: UsageSlot): Gtk.Widget {
-    const row = new Gtk.Box({ spacing: 7, css_classes: ["wb-inv-row", "wb-use"] });
-    const group = engine.groups[slot.group];
-    row.append(iconPicture(slotArt(slot), 18));
+  function spotRow(consumer: UsageConsumer, panelLabel: string, spot: UsageSpot): Gtk.Widget {
+    const selected =
+      selectedSlot !== null &&
+      selectedSlot.consumer === consumer.id &&
+      spot.slots.some((slot) => slot.id === selectedSlot?.slot);
+    const mode =
+      (selected ? spot.slots.find((slot) => slot.id === selectedSlot?.slot) : undefined) ?? spot.slots[0];
+    const row = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-inv-row", "wb-use"] });
+    const head = new Gtk.Box({ spacing: 7 });
+    head.append(iconPicture(slotArt(mode), 18));
     const text = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 0, hexpand: true });
-    text.append(label(group === undefined ? slot.group : labelForId(slot.group), "wb-inv-name"));
+    text.append(label(spot.label, "wb-inv-name"));
+    const detail =
+      spot.slots.length > 1
+        ? `${spot.key} - ${spot.slots.length} modes - ${panelLabel}`
+        : `${mode.id} - ${mode.state !== undefined ? `state ${mode.state}` : `variant ${mode.variant}`} - ${panelLabel}`;
     text.append(
       new Gtk.Label({
-        label: `${slot.id} - ${slot.state !== undefined ? `state ${slot.state}` : `variant ${slot.variant}`} - ${panelLabel}`,
+        label: detail,
         xalign: 0,
         css_classes: ["wb-inv-where"],
         ellipsize: Pango.EllipsizeMode.END,
       }),
     );
-    row.append(text);
-    row.append(new Gtk.Label({ label: slot.surface, css_classes: ["wb-chip", `wb-chip-${slot.surface}`] }));
-    if (selectedSlot !== null && selectedSlot.consumer === consumer.id && selectedSlot.slot === slot.id) {
-      row.add_css_class("wb-inv-sel");
+    head.append(text);
+    head.append(new Gtk.Label({ label: mode.surface, css_classes: ["wb-chip", `wb-chip-${mode.surface}`] }));
+    row.append(head);
+    if (spot.slots.length > 1) {
+      const modes = new Gtk.Box({ spacing: 4, css_classes: ["wb-axis", "wb-spot-modes"] });
+      for (const candidate of spot.slots) {
+        const modeButton = new Gtk.Button({ label: spotModeLabel(candidate), css_classes: ["wb-axisbtn"] });
+        if (candidate.id === mode.id) modeButton.add_css_class("wb-sel");
+        modeButton.connect("clicked", () => selectSlot(consumer.id, candidate.id));
+        modes.append(modeButton);
+      }
+      row.append(modes);
     }
+    if (selected) row.add_css_class("wb-inv-sel");
     const click = new Gtk.GestureClick();
     click.set_button(1);
-    row.add_controller(click);
-    click.connect("pressed", () => selectSlot(consumer.id, slot.id));
+    head.add_controller(click);
+    click.connect("pressed", () => selectSpot(consumer.id, spot));
     return row;
   }
 
@@ -805,14 +832,18 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       const consumerBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2 });
       let visibleSlots = 0;
       for (const panel of consumer.panels) {
-        const slots = panel.slots.filter((slot) => matches(`${slot.id} ${slot.group} ${panel.label} ${consumermatch(consumer)}`));
-        if (slots.length === 0 && search !== "" && !consumerMatch) continue;
-        visibleSlots += slots.length;
+        const panelMatch = matches(panel.label);
+        const spots = groupUsageSlots(panel.slots);
+        const shown = consumerMatch || panelMatch ? spots : filterUsageSpots(spots, search);
+        if (shown.length === 0 && search !== "" && !consumerMatch) continue;
+        const modeCount = shown.reduce((total, spot) => total + spot.slots.length, 0);
+        visibleSlots += modeCount;
         const header = new Gtk.Box({ spacing: 6, css_classes: ["wb-inv-row", "wb-panel"] });
         const title = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 0, hexpand: true });
         title.append(label(panel.label, "wb-inv-name"));
         const trigger = panel.trigger === undefined ? "" : ` - opens from ${panel.trigger.slot}`;
-        title.append(new Gtk.Label({ label: `${slots.length} slots${trigger}`, xalign: 0, css_classes: ["wb-inv-where"] }));
+        const count = `${shown.length} spot${shown.length === 1 ? "" : "s"}${modeCount === shown.length ? "" : ` - ${modeCount} modes`}`;
+        title.append(new Gtk.Label({ label: `${count}${trigger}`, xalign: 0, css_classes: ["wb-inv-where"] }));
         header.append(title);
         const manifestPanel = consumer.manifest.panels.find((entry) => entry.id === panel.id);
         const eligibility = manifestPanel === undefined ? null : addSpotEligibility(manifestPanel);
@@ -836,7 +867,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
           header.append(drawn);
         }
         const panelBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2 });
-        for (const slot of slots) panelBox.append(slotRow(consumer, panel.label, slot));
+        for (const spot of shown) panelBox.append(spotRow(consumer, panel.label, spot));
         addExpander(consumerBox, `${consumer.id}:${panel.id}`, header, panelBox, true);
       }
       if (visibleSlots === 0 && search !== "" && !consumerMatch) continue;
@@ -875,10 +906,6 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       addExpander(host, consumer.id, consumerHeader, consumerBox, true);
     }
     if (consumers.length === 0) host.append(label(EMPTY_MANIFESTS, "wb-hint", true));
-  }
-
-  function consumermatch(consumer: UsageConsumer): string {
-    return `${consumer.label} ${consumer.id}`;
   }
 
   function renderManifest(host: Gtk.Box): void {
@@ -979,6 +1006,16 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     const lookup = findUsageSlot(consumers, consumer, slot);
     if (lookup !== null) spotStyle = engine.styleOf(lookup.slot.group, lookup.slot.surface);
     render();
+  }
+
+  /** Select a spot while keeping the mode already chosen inside it (REQ-025). */
+  function selectSpot(consumer: string, spot: UsageSpot): void {
+    const current =
+      selectedSlot !== null && selectedSlot.consumer === consumer
+        ? spot.slots.find((slot) => slot.id === selectedSlot?.slot)
+        : undefined;
+    const mode = current ?? spot.slots[0];
+    if (mode !== undefined) selectSlot(consumer, mode.id);
   }
 
   function openDrawing(group: string, state: string, style: string, surface: Surface): void {
@@ -1278,6 +1315,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function render(): void {
+    leftTitle.set_label(tab === "consumers" ? CONSUMERS_HEADING : tab === "manifest" ? MANIFEST_HEADING : LIBRARY_HEADING);
     for (const [id, button] of tabButtons) {
       if (id === tab) button.add_css_class("wb-sel");
       else button.remove_css_class("wb-sel");

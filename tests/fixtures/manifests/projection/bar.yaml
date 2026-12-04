@@ -52,16 +52,19 @@ slots:
     group: wifi
     surface: wallpaper
     state: networkWifiStateKey
+    spot: network
     size: 28
   - id: bar-network-wifi-status
     group: wifi-status
     surface: wallpaper
     state: networkWifiStatusStateKey
+    spot: network
     size: 28
   - id: bar-network-ethernet
     group: ethernet
     surface: wallpaper
     state: networkEthernetStateKey
+    spot: network
     size: 28
   - id: bar-btop
     group: btop

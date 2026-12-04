@@ -109,6 +109,15 @@ export const CONSUMERS_INTRO =
 export const LIBRARY_INTRO =
   "Each icon family appears once. Open a family to see its styles and states.";
 
+/** The left-pane heading for the Library tab (the view is unchanged). */
+export const LIBRARY_HEADING = "ICONS - FAMILIES, STYLES, STATES";
+
+/** The left-pane heading for the Consumers tab: spots, not library families. */
+export const CONSUMERS_HEADING = "SPOTS - ICONS IN THIS CONSUMER";
+
+/** The left-pane heading for the Manifest tab. */
+export const MANIFEST_HEADING = "MANIFEST - THE SELECTED APP'S ICON FILE";
+
 /** The empty state when the icon corpus itself did not load. */
 export const EMPTY_LIBRARY = "No icons found. Run provisioning, then reopen.";
 

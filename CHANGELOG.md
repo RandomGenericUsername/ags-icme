@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.18.5 - 2026-12-04
+
+- **One spot, several runtime modes (REQ-025).** `ags-platform v1.9.2` adds an
+  optional slot `spot`; slots sharing it are modes of one visual place. The
+  Consumers view now groups them: the bar's `wifi`, `wifi-status` and
+  `ethernet` slots render as one **Network** spot with a
+  **Wi-Fi · Wi-Fi status · Ethernet** mode selector. A slot without `spot`
+  stays its own spot.
+- **The inspector edits the selected mode.** Clicking a mode selects that
+  slot; the existing spot inspector (group, style, **Use <style> on
+  <surface>**, **+ style**, **Load art into <style>**, **Edit this icon**,
+  Prepare/Apply) follows it. Selecting a spot keeps the mode already chosen
+  instead of resetting to the first.
+- **Consumers has its own heading.** The left pane reads **SPOTS - ICONS IN
+  THIS CONSUMER** on the Consumers tab; the Library heading
+  (**ICONS - FAMILIES, STYLES, STATES**) and view are unchanged. Search
+  matches the place and its modes: a place query keeps every mode, a mode
+  query filters the selector to the matching modes.
+- **Tests.** The bar fixture's three network slots share `spot: network`; the
+  consumers fixture proves one Network spot with three modes, the mode-driven
+  inspector model, an unspotted slot as its own spot, and spot/mode search.
+  The unit suite pins the platform reader/round-trip and the conformance guard
+  pins the grouping model, the heading and the selector wiring. The fixture
+  suite stays at 24/24.
+- **Platform pin.** `ags-platform v1.9.2` (the optional slot `spot`);
+  `contracts` stays `v0.14.0`.
+- **Release:** annotated tag `v0.18.5`; composition pin `icme: v0.18.5`.
+
 ## v0.18.4 - 2026-12-04
 
 - **The spot inspector is the one-stop icon editor (REQ-024).** From

@@ -34,9 +34,9 @@ slots:
 
   # One network POSITION, three families: the bar draws exactly one of these
   # and the app picks the active one from the reading (`networkSlotId`).
-  - { id: bar-network, group: wifi, surface: wallpaper, state: networkWifiStateKey, size: 28 }
-  - { id: bar-network-wifi-status, group: wifi-status, surface: wallpaper, state: networkWifiStatusStateKey, size: 28 }
-  - { id: bar-network-ethernet, group: ethernet, surface: wallpaper, state: networkEthernetStateKey, size: 28 }
+  - { id: bar-network, group: wifi, surface: wallpaper, state: networkWifiStateKey, spot: network, size: 28 }
+  - { id: bar-network-wifi-status, group: wifi-status, surface: wallpaper, state: networkWifiStatusStateKey, spot: network, size: 28 }
+  - { id: bar-network-ethernet, group: ethernet, surface: wallpaper, state: networkEthernetStateKey, spot: network, size: 28 }
 
   - { id: bar-btop, group: btop, surface: wallpaper, variant: btop, size: 28 }
   - { id: bar-thunderbird, group: thunderbird, surface: wallpaper, variant: thunderbird, size: 28 }

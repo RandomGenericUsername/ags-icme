@@ -379,6 +379,8 @@ export interface UsageSlot {
   id: string;
   group: string;
   surface: Surface;
+  /** The visual place shared by runtime modes; absent means the slot is its own. */
+  spot?: string;
   state?: string;
   variant?: string;
   style?: string;
@@ -440,6 +442,7 @@ function usageSlot(
     id,
     group: binding.group,
     surface: binding.surface,
+    ...("spot" in binding && typeof binding.spot === "string" ? { spot: binding.spot } : {}),
     ...(state === undefined ? {} : { state }),
     ...(variant === undefined ? {} : { variant }),
     ...(binding.style === undefined ? {} : { style: binding.style }),
@@ -474,6 +477,7 @@ function addElementSlots(
         id: element.id,
         group: slot.group,
         surface: slot.surface,
+        ...(slot.spot === undefined ? {} : { spot: slot.spot }),
         ...(slot.state === undefined ? {} : { state: slot.state }),
         ...(slot.variant === undefined ? {} : { variant: slot.variant }),
         ...(slot.style === undefined ? {} : { style: slot.style }),
@@ -542,6 +546,89 @@ export function buildUsage(manifests: readonly ConsumerManifest[]): UsageConsume
       };
     })
     .sort((left, right) => left.id.localeCompare(right.id));
+}
+
+// ---------------------------------------------------------------------------
+// Spots and their runtime modes (REQ-025)
+// ---------------------------------------------------------------------------
+
+/** One visual place: a manifest `spot`, or the slot itself when it has none. */
+export interface UsageSpot {
+  /** The manifest `spot` value, else the slot id. Unique within a panel. */
+  key: string;
+  /** The place's name: the explicit spot, else the slot's group. */
+  label: string;
+  /** The slot(s) this place draws; more than one means runtime modes. */
+  slots: UsageSlot[];
+}
+
+/** The visual place a slot occupies (the manifest `spot`, else its own id). */
+export function spotGroupKey(slot: UsageSlot): string {
+  return slot.spot ?? slot.id;
+}
+
+/**
+ * A mode's human label. The group is the app's own name for the mode, so
+ * `wifi` / `wifi-status` / `ethernet` read as "Wi-Fi" / "Wi-Fi status" /
+ * "Ethernet" inside the one Network spot.
+ */
+export function spotModeLabel(slot: UsageSlot): string {
+  return slot.group
+    .split("-")
+    .filter((word) => word !== "")
+    .map((word, index) => {
+      if (word === "wifi") return "Wi-Fi";
+      return index === 0 ? word[0].toUpperCase() + word.slice(1) : word;
+    })
+    .join(" ");
+}
+
+/**
+ * Group slots by their visual place, preserving slot order. A slot without a
+ * `spot` is one place keyed by its id, so an unspotted consumer is unchanged.
+ */
+export function groupUsageSlots(slots: readonly UsageSlot[]): UsageSpot[] {
+  const order: string[] = [];
+  const grouped = new Map<string, UsageSlot[]>();
+  for (const slot of slots) {
+    const key = spotGroupKey(slot);
+    if (!grouped.has(key)) {
+      order.push(key);
+      grouped.set(key, []);
+    }
+    grouped.get(key)?.push(slot);
+  }
+  return order.map((key) => {
+    const group = grouped.get(key) ?? [];
+    const explicit = group[0]?.spot;
+    return {
+      key,
+      label: explicit === undefined ? labelForId(group[0]?.group ?? key) : labelForId(explicit),
+      slots: group,
+    };
+  });
+}
+
+/**
+ * Filter spots by the Consumers search. A query matching the place itself keeps
+ * every mode; otherwise only the matching modes remain (a spot with no matching
+ * mode disappears).
+ */
+export function filterUsageSpots(spots: readonly UsageSpot[], query: string): UsageSpot[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return [...spots];
+  const out: UsageSpot[] = [];
+  for (const spot of spots) {
+    if (`${spot.key} ${spot.label}`.toLowerCase().includes(needle)) {
+      out.push(spot);
+      continue;
+    }
+    const slots = spot.slots.filter((slot) =>
+      `${slot.id} ${slot.group} ${spotModeLabel(slot)} ${slot.surface}`.toLowerCase().includes(needle),
+    );
+    if (slots.length > 0) out.push({ ...spot, slots });
+  }
+  return out;
 }
 
 /** Every group -> the manifest slots that draw it. */

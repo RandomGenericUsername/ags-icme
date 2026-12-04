@@ -136,9 +136,12 @@ consumers and the prepared manifest edit beside it. The retired
   the system's and a group uses its primary surface.
 - **Consumers** - apps are discovered from their manifests. A consumer has
   panels, a panel has slots, and a slot binds a group on a surface with a
-  named state function or a literal variant. Selecting a spot opens the
-  one-stop spot inspector: consumer/panel/slot, surface, state/variant, the
-  current group, the compatible-group choice (only groups that serve the
+  named state function or a literal variant. Slots that share a manifest
+  `spot` are **modes of one visual place**: the bar's `wifi`, `wifi-status`
+  and `ethernet` slots render as one **Network** spot with a mode selector.
+  A slot without `spot` is its own spot. Selecting a mode opens the one-stop
+  spot inspector for that mode: consumer/panel/slot, surface, state/variant,
+  the current group, the compatible-group choice (only groups that serve the
   surface), the group's **style axis** with **Use <style> on <surface>**,
   **+ style**, **Load art into <style>**, **Edit this icon**, **Prepare
   manifest edit**, **Apply to desktop (temporary)**, and **Open in library**.
@@ -427,11 +430,12 @@ substitution change lands in both repos plus the fixture.
 
 ## Local development
 
-The program tuple is `ags-platform` `v1.9.1` (Generations v3 Appearance
+The program tuple is `ags-platform` `v1.9.2` (Generations v3 Appearance
 consumer with the required `surface.window` role, the desktop descriptor types
 with the full panel inventory, the consumer-manifest contract:
 `readConsumerManifest`, `readConsumerRegistry`, `lintConsumerManifest`,
-`lintConsumerNames`, and the runtime projection loader:
+`lintConsumerNames`, and the optional slot `spot` that groups runtime modes of
+one visual place, plus the runtime projection loader:
 `runtimeConsumerManifestPath`, `loadRuntimeConsumerManifest`) / `contracts`
 `v0.14.0` (generation + appearance token vocabulary plus the host-defaults,
 format-aware-consumer and window-role vocabulary) / `dotfiles-assets`. Those
@@ -439,7 +443,7 @@ tags are local-only in this run; the local gates use a gitignored symlink under
 `.dev/`.
 
 ```sh
-ln -s ../../../ags-platform .dev/ags-platform/v1.9.1   # or use AGS_PLATFORM_DEV
+ln -s ../../../ags-platform .dev/ags-platform/v1.9.2   # or use AGS_PLATFORM_DEV
 make test          # pure unit tests (Node only)
 make conformance   # manifest + handler + template gate
 make drift         # shared event client <-> contracts drift gate

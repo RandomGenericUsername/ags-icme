@@ -15,7 +15,9 @@ import {
   buildLibrary,
   buildUsage,
   consumerSupportsManifestPanels,
+  filterUsageSpots,
   findUsageSlot,
+  groupUsageSlots,
   groupsServing,
   iconGroupLookup,
   isManifestOnlyPanel,
@@ -30,6 +32,7 @@ import {
   readManifestText,
   regenerateConsumerJson,
   regenerateConsumerRegistry,
+  spotModeLabel,
   usageByGroup,
 } from "../lib/workbench/manifests.ts";
 import { parseYaml } from "../lib/workbench/yaml.ts";
@@ -226,6 +229,43 @@ check("the usage view has every consumer", MANIFEST_USAGE.map((entry) => entry.i
     usageById("wlogout").panels.reduce((total, panel) => total + panel.slots.length, 0),
   ], [3, 0]);
   check("the used-by map keys every slot group", Object.keys(usageByGroup(MANIFEST_USAGE)).sort(), [...new Set(MANIFEST_USAGE.flatMap((consumer) => consumer.panels.flatMap((panel) => panel.slots.map((slot) => slot.group))))].sort());
+}
+
+// ---- spots group the runtime modes (REQ-025) -----------------------------
+{
+  const bar = usageById("bar");
+  const strip = bar.panels[0];
+  const networkSlot = strip.slots.find((slot) => slot.id === "bar-network");
+  check("the platform reader keeps a slot's spot", byId("bar").slots.find((slot) => slot.id === "bar-network").spot, "network");
+  check("the usage slot carries the spot", networkSlot.spot, "network");
+  const spots = groupUsageSlots(strip.slots);
+  const network = spots.find((spot) => spot.key === "network");
+  ok("three network slots are one spot", network !== undefined);
+  check("the network spot holds every runtime mode", network.slots.map((slot) => slot.id), [
+    "bar-network",
+    "bar-network-wifi-status",
+    "bar-network-ethernet",
+  ]);
+  check("the grouped spot is named Network", network.label, "Network");
+  check("the mode labels come from the groups", network.slots.map((slot) => spotModeLabel(slot)), [
+    "Wi-Fi",
+    "Wi-Fi status",
+    "Ethernet",
+  ]);
+  check("an unspotted slot is its own spot", spots.find((spot) => spot.key === "bar-audio").slots.map((slot) => slot.id), ["bar-audio"]);
+  check("grouping keeps every strip slot", spots.reduce((total, spot) => total + spot.slots.length, 0), strip.slots.length);
+  check("searching the place keeps all modes", filterUsageSpots(spots, "network").find((spot) => spot.key === "network").slots.length, 3);
+  check("searching a mode filters the spot to it", filterUsageSpots(spots, "ethernet").find((spot) => spot.key === "network").slots.map((slot) => slot.id), [
+    "bar-network-ethernet",
+  ]);
+  check("searching a mode label matches the same family", filterUsageSpots(spots, "wifi").find((spot) => spot.key === "network").slots.map((slot) => slot.group), [
+    "wifi",
+    "wifi-status",
+  ]);
+  check("searching an unspotted slot keeps its own spot", filterUsageSpots(spots, "bar-audio").map((spot) => spot.key), ["bar-audio"]);
+  const prepared = prepareSlotEdit(byId("bar"), "bar-network", "wifi", LIBRARY_CORPUS);
+  ok("an assignment keeps the spot", prepared.ok && prepared.prepared.manifest.slots.find((slot) => slot.id === "bar-network").spot === "network");
+  ok("the prepared YAML keeps the spot", prepared.ok && /spot: network/.test(prepared.prepared.yaml));
 }
 
 // ---- assignment: only groups serving the slot surface --------------------

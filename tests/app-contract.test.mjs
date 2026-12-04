@@ -239,13 +239,13 @@ test("the contracts v0.14.0 schema keeps restart invalid for this app", () => {
   assert.equal(IDENTITY.holdsUnsavedState, true);
 });
 
-test("the Makefile pins the v1.9.1 consumer contract and v0.14.0 contracts", () => {
+test("the Makefile pins the v1.9.2 consumer contract and v0.14.0 contracts", () => {
   const makefile = readText("Makefile");
-  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.9\.1$/m);
+  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.9\.2$/m);
   assert.match(makefile, /^CONTRACTS_VERSION := v0\.14\.0$/m);
   const ci = readText(".github", "workflows", "ci.yml");
-  assert.match(ci, /ref: v1\.9\.1/, "CI checks out the pinned platform tag");
-  assert.match(ci, /\.dev\/ags-platform\/v1\.9\.1/, "CI uses the pinned checkout path");
+  assert.match(ci, /ref: v1\.9\.2/, "CI checks out the pinned platform tag");
+  assert.match(ci, /\.dev\/ags-platform\/v1\.9\.2/, "CI uses the pinned checkout path");
 });
 
 // ── 3. App-scoped Appearance consumption ───────────────────────────────────
@@ -347,6 +347,25 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(manifests, /readCategories/, "categories.yaml is the library taxonomy");
   assert.match(manifests, /buildLibrary/, "the library view is a pure model");
   assert.match(manifests, /buildUsage/, "the consumer/panel/slot view is a pure model");
+  assert.match(manifests, /groupUsageSlots/, "the Consumers view groups runtime modes into spots");
+  assert.match(manifests, /filterUsageSpots/, "search filters spots and their modes");
+  assert.match(manifests, /spotModeLabel/, "a grouped mode gets a plain label");
+  assert.match(copy, /LIBRARY_HEADING/, "the Library keeps its own heading");
+  assert.match(
+    copy,
+    /ICONS - FAMILIES, STYLES, STATES/,
+    "the Library heading is unchanged",
+  );
+  assert.match(copy, /CONSUMERS_HEADING/, "the Consumers tab has its own heading");
+  assert.match(
+    copy,
+    /SPOTS - ICONS IN THIS CONSUMER/,
+    "the Consumers heading names spots, not library families",
+  );
+  assert.match(workbench, /CONSUMERS_HEADING/, "the Consumers tree renders the Consumers heading");
+  assert.match(workbench, /spotRow\(/, "a spot renders as one row with its modes");
+  assert.match(workbench, /selectSpot\(/, "selecting a spot keeps the selected mode");
+  assert.match(workbench, /spotModeLabel\(/, "the mode selector labels its modes");
   assert.match(manifests, /prepareSlotEdit/, "the prepared manifest edit is a pure model");
   assert.match(manifests, /prepareAddSpot/, "a static spot is a pure prepared edit");
   assert.match(manifests, /prepareAddPanel/, "a manifest-only panel is a pure prepared edit");

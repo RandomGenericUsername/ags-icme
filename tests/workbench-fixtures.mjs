@@ -43,7 +43,9 @@ import {
   buildUsage,
   consumerActions,
   consumerSupportsManifestPanels,
+  filterUsageSpots,
   findUsageSlot,
+  groupUsageSlots,
   groupsServing,
   isManifestOnlyPanel,
   lintManifests,
@@ -53,6 +55,7 @@ import {
   prepareAddSpot,
   prepareSlotEdit,
   regenerateConsumerJson,
+  spotModeLabel,
 } from "../lib/workbench/manifests.ts";
 import { SPOT_STATE_OWNED_WARNING, STRUCTURE_BOUNDARY } from "../lib/workbench/copy.ts";
 import { spotInspectorModel } from "../lib/workbench/spot.ts";
@@ -802,12 +805,24 @@ await fixture("library-drawing", () => {
   return "wifi/high badge: style tabs + group/staged origin; COLOR_FOREGROUND surface-owned; style switch reopens the same state";
 });
 
-// ---- fixture 13: consumers (consumer -> panels -> slots) ------------------
+// ---- fixture 13: consumers (consumer -> panels -> spots/modes) -----------
 await fixture("consumers", () => {
   assert(MANIFEST_USAGE.map((entry) => entry.id).join(",") === "bar,capture,clipboard,notifications,wallpaper-selector,wlogout", "consumer order moved");
   const bar = usageConsumer("bar");
   assert(bar.panels.length === 11, `bar panels: ${bar.panels.length}`);
   assert(bar.panels[0].label === "Icon slots" && bar.panels[0].slots.length === 17, "the bar strip is not 17 slots");
+  const spots = groupUsageSlots(bar.panels[0].slots);
+  const network = spots.find((spot) => spot.key === "network");
+  assert(network !== undefined, "the network spot is missing");
+  assert(network.slots.map((slot) => slot.id).join(",") === "bar-network,bar-network-wifi-status,bar-network-ethernet", "the network modes moved");
+  assert(network.label === "Network", `the network spot label is ${network.label}`);
+  assert(network.slots.map(spotModeLabel).join(",") === "Wi-Fi,Wi-Fi status,Ethernet", "the mode labels moved");
+  assert(spots.find((spot) => spot.key === "bar-audio")?.slots.length === 1, "an unspotted slot is not its own spot");
+  assert(filterUsageSpots(spots, "network")[0]?.slots.length === 3, "searching the spot does not keep all modes");
+  assert(filterUsageSpots(spots, "ethernet")[0]?.slots.map((slot) => slot.id).join(",") === "bar-network-ethernet", "searching a mode does not filter the spot");
+  const bench = manifestBench();
+  const models = network.slots.map((slot) => spotInspectorModel(bench, slot, bench.styleOf(slot.group, slot.surface)));
+  assert(models.map((model) => model.group).join(",") === "wifi,wifi-status,ethernet", "the selected mode does not drive the spot inspector");
   const settings = bar.panels.find((panel) => panel.id === "panel-settings");
   assert(settings !== undefined && settings.slots.length === 5, "the settings panel lost a slot");
   assert(settings.slots.map((slot) => slot.id).join(",") === "panel-wifi,panel-bluetooth,panel-hyprmod,panel-display,panel-sound", "settings slot order moved");
@@ -817,7 +832,7 @@ await fixture("consumers", () => {
   assert(capture.scripts.length === 3, "capture scripts are not read-only references");
   const clipboard = usageConsumer("clipboard");
   assert(clipboard.panels[1].slots.every((slot) => slot.surface === "solid"), "clipboard slots moved off solid");
-  return `${MANIFEST_USAGE.length} consumers; bar strip 17 + 10 panels; settings 5 rows; capture 3 scripts`;
+  return `${MANIFEST_USAGE.length} consumers; bar strip 17 slots -> ${spots.length} spots; network 3 modes; search filters spots/modes`;
 });
 
 // ---- fixture 14: slot-assign (group-only prepared edit) ------------------
