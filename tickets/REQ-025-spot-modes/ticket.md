@@ -89,6 +89,7 @@ Baseline: `main` at `11bc980` (clean, `v0.18.4`), worktree
 | gates | `AGS_PLATFORM_DEV=... CONTRACTS_ROOT=... make gates` | exit 0; `24 / 24 PASS`; conformance `21/21`; drift `all checks passed`; `bundle OK: build/ags-icme.js (2504284 bytes)`; `typecheck OK: 0 errors in the ags-icme tree` |
 | stock CI | `AGS_PLATFORM_DEV=... CONTRACTS_ROOT=... make ci` | exit 0; `24 / 24 PASS`; conformance `21/21`; drift `all checks passed` |
 | release | `git rev-parse v0.18.5` / `git rev-parse v0.18.5^{commit}` | tag object `7abe27ace4f0b79d6b4ae2a57ef3c9e2767b8926`; commit `48eace0aa6f94bbd6ba7196027c4244f3104b717` |
+| pushed | `git push origin main` + `git push origin v0.18.5` + `git ls-remote origin refs/heads/main refs/tags/v0.18.5` | main `11bc980..3fb5174`; tag `[new tag] v0.18.5`; remote main `3fb51748b4e50c6fe35dd7ae1e0dc86cdc9e21b9`, remote tag `7abe27ace4f0b79d6b4ae2a57ef3c9e2767b8926` |
 
 `make gates` needs `CONTRACTS_ROOT` and `AGS_PLATFORM_DEV` inside a worktree
 (the Makefile defaults resolve under `.worktrees/`); this is the documented
