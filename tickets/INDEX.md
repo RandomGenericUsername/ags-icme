@@ -43,6 +43,7 @@
 - [BUG-003-workbench-style-filter-panel-control/ticket.md](./BUG-003-workbench-style-filter-panel-control/ticket.md) — Filter the variant grid by the selected style and move the panel opener off the Wi-Fi slot | `done` | severity: high | fixed in v0.11.2; links: worktree .worktrees/BUG-003/, branch ticket/BUG-003-workbench-style-filter-panel-control
 - [BUG-004-live-window-not-registered/ticket.md](./BUG-004-live-window-not-registered/ticket.md) — The live editor window grows past the screen and never looks registered | `done` | severity: high | tag: v0.12.1 | links: worktree .worktrees/BUG-004/, branch ticket/BUG-004-live-window-not-registered
 - [BUG-005-workbench-plain-language-help/ticket.md](./BUG-005-workbench-plain-language-help/ticket.md) — The workbench shows developer jargon and no plain-language help | `done` | severity: medium | tag: v0.17.1 | links: worktree .worktrees/BUG-005/, branch ticket/BUG-005-workbench-plain-language-help
+- [BUG-006-staged-save-feedback/ticket.md](./BUG-006-staged-save-feedback/ticket.md) — The spot inspector gives no feedback that a style pick was only staged | `in-progress` | severity: medium | links: worktree .worktrees/BUG-006/, branch ticket/BUG-006-staged-save-feedback
 
 ## Ops tasks
 
