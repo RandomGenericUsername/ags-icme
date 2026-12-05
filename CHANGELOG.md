@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.18.8 - 2026-12-05
+
+- **Staging now says so (BUG-006).** The owner clicked **Use badge on
+  wallpaper**, saw no response and assumed it failed; the action only staged
+  `surface_styles` and the UI never said a Save was required. Every staging
+  action in the spot/group inspector now shows a plain toast:
+  `Staged — Save & regenerate to apply`; **Use <style> on <surface>** names the
+  result (`Staged: <surface> now draws <style> — Save & regenerate`).
+- **The pending state is loud.** The footer count updates on every staging
+  action, **review changes** becomes `review changes (N)`, a staged style tab
+  shows `*`, and **Save & regenerate** gains a `wb-save-staged` outline/dot
+  while ops are pending. The tokens/pins and style-add/load-art manager flows
+  acknowledge themselves too.
+- **Still staged, never auto-saved.** Staging remains the only mutation and
+  Save the only write; the drawer does not open automatically (a toast plus the
+  button emphasis is enough).
+- **Tests.** The new `staged-feedback` fixture pins the generic and use-style
+  toast text, the footer count/staged flag/review count per staging op, and that
+  staging leaves an injected fake writer untouched while Save makes the only
+  call. Conformance asserts the toast wiring, the starred staged tab, the
+  save-button class and the `wb-save-staged` CSS.
+- **Release:** annotated tag `v0.18.8`; composition pin `icme: v0.18.8`.
+
 ## v0.18.7 - 2026-12-04
 
 - **The workbench fills its window (REQ-027).** The root is a vexpand child of

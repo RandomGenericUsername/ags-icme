@@ -673,6 +673,11 @@ window#icon-color-mapping-editor-window {
 .wb-ghost { background-color: transparent; border: 1px solid alpha(@on_surface, 0.09); border-radius: 8px; color: @on_surface_variant; font-size: 11.5px; padding: 4px 11px; }
 .wb-ghost:hover { color: @on_surface; }
 .wb-savebtn { background-color: @primary; color: @on_primary; border: none; border-radius: 8px; padding: 5px 13px; font-weight: 700; }
+.wb-savebtn.wb-save-staged {
+  outline: 2px solid @tertiary;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px alpha(@tertiary, 0.22);
+}
 .wb-savebtn:disabled, .wb-ghost:disabled { opacity: 0.4; }
 
 /* changes drawer: a capped bottom panel, zero height while hidden */

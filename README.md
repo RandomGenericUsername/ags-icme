@@ -159,6 +159,14 @@ consumers and the prepared manifest edit beside it. The retired
   it to the app's runtime projection (`runtimeConsumerManifestPath(id)`), then
   restarts the bar. It is temporary: provisioning rewrites the projection from
   the authored manifest, and the UI says so.
+- **Staged means not saved** - every staging action in the spot/group inspector
+  acknowledges itself with `Staged — Save & regenerate to apply`; **Use
+  <style> on <surface>** names the result (`Staged: <surface> now draws
+  <style> — Save & regenerate`). The footer count updates on every staging
+  action, **review changes** carries the count, a staged style tab shows `*`,
+  and **Save & regenerate** gains a visible staged outline/dot while ops are
+  pending. Staging never writes, never auto-saves and never opens the drawer;
+  Save remains the only write.
 - **Add a spot / New panel** - a panel the app renders from its manifest
   (a manifest-only panel with no `component` elements) offers **Add a spot**:
   pick an element kind, a static slot (surface-compatible group, literal

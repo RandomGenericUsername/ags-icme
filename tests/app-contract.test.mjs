@@ -414,6 +414,30 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(copy, /ADD_PANEL_LABEL/, "the new-panel action is named in plain language");
   assert.match(copy, /STRUCTURE_BOUNDARY/, "the assignment boundary is declared");
   assert.match(copy, /NO_COMPATIBLE_SLOT/, "the no-compatible-spot toast is declared");
+  assert.match(copy, /STAGED_TOAST/, "the staged acknowledgement is declared");
+  assert.match(copy, /stagedStyleToast/, "the use-style acknowledgement is a plain helper");
+  assert.match(copy, /reviewChangesLabel/, "the review affordance count is a plain helper");
+  assert.match(
+    workbench,
+    /stagedStyleToast\(lookup\.slot\.surface, next\)/,
+    "the spot use-style action names its result",
+  );
+  assert.match(workbench, /reviewButton\.set_label\(model\.reviewLabel\)/, "review changes shows the count");
+  assert.match(workbench, /saveButton\.add_css_class\("wb-save-staged"\)/, "the save button shows a staged emphasis");
+  assert.match(workbench, /model\.saveStaged/, "the staged emphasis comes from the footer model");
+  assert.match(
+    inspector,
+    /stagedStyleToast\(props\.surface, props\.style\)/,
+    "the group use-style action names its result",
+  );
+  assert.match(inspector, /staged \? " \*" : ""/, "a staged style tab is starred");
+  assert.match(manager, /STAGED_TOAST/, "manager staging actions acknowledge themselves");
+  assert.match(css, /\.wb-savebtn\.wb-save-staged\b/, "the staged save button is visually emphasised");
+  assert.doesNotMatch(
+    workbench.slice(workbench.indexOf("onUseStyle:"), workbench.indexOf("onAddStyle:")),
+    /void save\(\)|set_reveal_child/,
+    "the staged style action neither saves nor opens the drawer",
+  );
   assert.match(copy, /EMPTY_MANIFESTS/, "the empty manifest state is declared");
   assert.match(copy, /APPLY_LABEL/, "the temporary apply action is named in plain language");
   assert.match(copy, /APPLY_NOTE/, "the apply keeps its permanence boundary");

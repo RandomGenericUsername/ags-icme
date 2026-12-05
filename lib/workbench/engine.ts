@@ -48,7 +48,7 @@ import {
   type GroupDef,
 } from "./corpus.ts";
 import { analyzeFiles, EMPTY_PROPOSAL, type ArtProposal } from "./import.ts";
-import { SAVE_PROMOTION_NOTE, surfaceStyleActionLabel } from "./copy.ts";
+import { SAVE_PROMOTION_NOTE, reviewChangesLabel, surfaceStyleActionLabel } from "./copy.ts";
 import {
   CHROME,
   deriveSlots,
@@ -447,6 +447,10 @@ export interface FooterModel {
   text: string;
   saveEnabled: boolean;
   discardEnabled: boolean;
+  /** True while ops are pending: the Save button carries a visible emphasis. */
+  saveStaged: boolean;
+  /** The review-changes label, with the pending count when there is one. */
+  reviewLabel: string;
 }
 
 export interface DrawerModel {
@@ -1236,6 +1240,8 @@ export class Workbench {
       text: count > 0 ? `${count} staged - review, then save` : "nothing staged - click any icon in the inventory",
       saveEnabled: count > 0 && !this.busy,
       discardEnabled: count > 0 && !this.busy,
+      saveStaged: count > 0,
+      reviewLabel: reviewChangesLabel(count),
     };
   }
 

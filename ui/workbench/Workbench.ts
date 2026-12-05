@@ -80,6 +80,7 @@ import {
   MANIFEST_INTRO,
   NO_COMPATIBLE_SLOT,
   SAVE_PROMOTION_NOTE,
+  stagedStyleToast,
 } from "../../lib/workbench/copy.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import { resolveEditState } from "../../lib/workbench/spot.ts";
@@ -1323,6 +1324,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
             }
             spotStyle = next;
             refreshAll();
+            showToast(stagedStyleToast(lookup.slot.surface, next));
           },
           onAddStyle: () => showSpotManager(lookup, "newStyle", style),
           onLoadArt: (next) => showSpotManager(lookup, "loadArt", next),
@@ -1391,8 +1393,20 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   function syncFooter(): void {
     const model = engine.footer();
     stagedLabel.set_label(model.text);
+    reviewButton.set_label(model.reviewLabel);
     saveButton.set_sensitive(model.saveEnabled);
     discardButton.set_sensitive(model.discardEnabled);
+    // The write only happens on Save, so make the pending state visible on the
+    // button itself, not just in the count (BUG-006).
+    if (model.saveStaged) {
+      saveButton.add_css_class("wb-save-staged");
+      saveButton.set_label("Save & regenerate •");
+      saveButton.set_tooltip_text("staged changes are written when you save");
+    } else {
+      saveButton.remove_css_class("wb-save-staged");
+      saveButton.set_label("Save & regenerate");
+      saveButton.set_tooltip_text(null);
+    }
   }
 
   function refreshDrawer(): void {

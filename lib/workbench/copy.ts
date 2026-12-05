@@ -31,6 +31,23 @@ export function surfaceStyleSummary(current: string, defaultStyle: string): stri
   return `This surface currently draws ${current}. The default is ${defaultStyle}.`;
 }
 
+/**
+ * The acknowledgement after any staging action. Staging is the only mutation;
+ * the write happens on Save, so say that plainly instead of leaving the click
+ * looking inert (BUG-006).
+ */
+export const STAGED_TOAST = "Staged — Save & regenerate to apply";
+
+/** The use-style acknowledgement names the exact surface and style. */
+export function stagedStyleToast(surface: string, style: string): string {
+  return `Staged: ${surface} now draws ${style} — Save & regenerate`;
+}
+
+/** The review-changes affordance carries the pending count. */
+export function reviewChangesLabel(count: number): string {
+  return count > 0 ? `review changes (${count})` : "review changes";
+}
+
 /** The label on the panel action. */
 export const ADD_SPOT_LABEL = "Add a spot...";
 /** The label on the new-panel action. */

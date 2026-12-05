@@ -10,7 +10,7 @@ import { Gtk } from "ags/gtk4";
 import type { ManagerModel, PinScope, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
 import { PIN_ROLES } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
-import { SPOT_BACK_LABEL } from "../../lib/workbench/copy.ts";
+import { SPOT_BACK_LABEL, STAGED_TOAST, stagedStyleToast } from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 
 /** The three placeholder-pin scopes (REQ-026), in the order the editor shows. */
@@ -222,6 +222,7 @@ export function Manager(props: ManagerProps): ManagerView {
             return;
           }
           props.onChanged();
+          props.onToast(stagedStyleToast(model.surface, item.style));
           rerender();
         });
         if (item.selected) button.add_css_class("wb-sel");
@@ -235,6 +236,7 @@ export function Manager(props: ManagerProps): ManagerView {
             return;
           }
           props.onChanged();
+          props.onToast(STAGED_TOAST);
           rerender();
         });
         useDefault.set_tooltip_text(
@@ -328,8 +330,12 @@ export function Manager(props: ManagerProps): ManagerView {
       tools.append(
         glyphButton(GLYPHS.close(), ["wb-iconbtn", "wb-danger"], "remove variant", () => {
           const result = props.engine.deleteVariant(groupOf(model), tile.variant);
-          if (!result.ok) props.onToast(result.reason ?? "cannot delete");
+          if (!result.ok) {
+            props.onToast(result.reason ?? "cannot delete");
+            return;
+          }
           props.onChanged();
+          props.onToast(STAGED_TOAST);
           rerender();
         }),
       );
@@ -465,6 +471,7 @@ export function Manager(props: ManagerProps): ManagerView {
       flatButton("Stage this variant", ["wb-fbtn"], () => {
         props.engine.stageProposal(nameInput.get_text(), Object.fromEntries(values));
         props.onChanged();
+        props.onToast(STAGED_TOAST);
         rerender();
       }),
     );
@@ -571,6 +578,7 @@ export function Manager(props: ManagerProps): ManagerView {
         props.engine.createGroup(name.get_text(), chosenSurface, chosen);
         props.engine.beginStyleDrop(name.get_text().trim(), chosenSurface, "default");
         props.onChanged();
+        props.onToast(STAGED_TOAST);
         rerender();
       }),
     );
@@ -597,6 +605,7 @@ export function Manager(props: ManagerProps): ManagerView {
         if (!group || !props.engine.createStyle(group.group, value)) return;
         props.engine.beginStyleDrop(group.group, slot?.surface ?? "wallpaper", value);
         props.onChanged();
+        props.onToast(STAGED_TOAST);
         rerender();
       }),
     );
@@ -657,6 +666,7 @@ export function Manager(props: ManagerProps): ManagerView {
           ),
         );
         props.onChanged();
+        props.onToast(STAGED_TOAST);
         rerender();
       }),
     );
@@ -732,6 +742,7 @@ export function Manager(props: ManagerProps): ManagerView {
           return;
         }
         props.onChanged();
+        props.onToast(STAGED_TOAST);
         rerender();
       }),
     );

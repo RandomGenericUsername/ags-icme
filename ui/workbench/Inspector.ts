@@ -42,6 +42,7 @@ import {
   BUTTON_ACTION_HELP,
   NO_REGISTERED_ACTIONS,
   STRUCTURE_BOUNDARY,
+  stagedStyleToast,
   surfaceStyleSummary,
 } from "../../lib/workbench/copy.ts";
 import { spotInspectorModel } from "../../lib/workbench/spot.ts";
@@ -134,11 +135,10 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
   body.append(section("Style - how this icon is drawn"));
   const tabs = new Gtk.Box({ spacing: 5, css_classes: ["wb-axis"] });
   for (const style of group.styles) {
-    const tab = button(style, ["wb-axisbtn"], () => props.onStyle(style));
+    const staged = props.engine.surfaceStyleAction(group.id, style, props.surface)?.staged === true;
+    const tab = button(style + (staged ? " *" : ""), ["wb-axisbtn"], () => props.onStyle(style));
     if (style === props.style) tab.add_css_class("wb-sel");
-    if (props.engine.surfaceStyleAction(group.id, style, props.surface)?.staged === true) {
-      tab.add_css_class("wb-staged-new");
-    }
+    if (staged) tab.add_css_class("wb-staged-new");
     tabs.append(tab);
   }
   body.append(tabs);
@@ -159,6 +159,7 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
           return;
         }
         props.onChanged();
+        props.onToast(stagedStyleToast(props.surface, props.style));
       });
       if (surfaceStyle.staged) useStyle.add_css_class("wb-staged-new");
       body.append(useStyle);
@@ -443,11 +444,10 @@ export function slotInspector(props: SlotInspectorProps): Gtk.Widget {
     body.append(section("Style - how this icon is drawn"));
     const axis = new Gtk.Box({ spacing: 5, css_classes: ["wb-axis"] });
     for (const style of spot.style.styles) {
-      const tab = button(style, ["wb-axisbtn"], () => props.onStyle(style));
+      const staged = props.engine.surfaceStyleAction(spot.group, style, spot.surface)?.staged === true;
+      const tab = button(style + (staged ? " *" : ""), ["wb-axisbtn"], () => props.onStyle(style));
       if (style === spot.style.selected) tab.add_css_class("wb-sel");
-      if (spot.style.action?.staged === true && style === spot.style.selected) {
-        tab.add_css_class("wb-staged-new");
-      }
+      if (staged) tab.add_css_class("wb-staged-new");
       axis.append(tab);
     }
     axis.append(button(spot.addStyleLabel, ["wb-axisbtn", "wb-dashed"], () => props.onAddStyle()));
