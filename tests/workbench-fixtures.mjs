@@ -58,7 +58,13 @@ import {
   regenerateConsumerJson,
   spotModeLabel,
 } from "../lib/workbench/manifests.ts";
-import { SPOT_STATE_OWNED_WARNING, STRUCTURE_BOUNDARY } from "../lib/workbench/copy.ts";
+import {
+  STAGED_TOAST,
+  SPOT_STATE_OWNED_WARNING,
+  STRUCTURE_BOUNDARY,
+  reviewChangesLabel,
+  stagedStyleToast,
+} from "../lib/workbench/copy.ts";
 import { spotInspectorModel } from "../lib/workbench/spot.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import {
@@ -596,6 +602,44 @@ await fixture("import", () => {
   assert(row?.yaml.includes("email:") && row?.yaml.includes("serves"), "new-group yaml row missing");
   workbench.close();
   return "import staged into bluetooth only - ladder = one template + OPACITY_* - pins staged on volume max - style created name-only then art loaded on network - new category staged";
+});
+
+// ---- fixture: staged-feedback (BUG-006) ---------------------------------
+await fixture("staged-feedback", async () => {
+  assert(
+    STAGED_TOAST === "Staged — Save & regenerate to apply",
+    `the generic staged toast moved: ${STAGED_TOAST}`,
+  );
+  assert(
+    stagedStyleToast("wallpaper", "badge") === "Staged: wallpaper now draws badge — Save & regenerate",
+    `the use-style toast does not name the result: ${stagedStyleToast("wallpaper", "badge")}`,
+  );
+  assert(reviewChangesLabel(0) === "review changes", `empty review label moved: ${reviewChangesLabel(0)}`);
+  assert(reviewChangesLabel(2) === "review changes (2)", `review label lost its count: ${reviewChangesLabel(2)}`);
+
+  const workbench = bench();
+  assert(workbench.footer().staged === 0 && workbench.footer().saveStaged === false, "the bench starts with staged emphasis");
+  const calls = [];
+  const writer = {
+    async apply(plan) {
+      calls.push(plan);
+    },
+  };
+  assert(workbench.applyStyle("bluetooth", "badge", "wallpaper"), "the style pick refused");
+  assert(workbench.footer().staged === 1, `the footer did not count the style pick: ${workbench.footer().staged}`);
+  assert(workbench.footer().text.includes("1 staged"), `the footer text lost the count: ${workbench.footer().text}`);
+  assert(workbench.footer().saveStaged === true, "the save button did not enter its staged state");
+  assert(workbench.footer().reviewLabel === "review changes (1)", `review changes lost the count: ${workbench.footer().reviewLabel}`);
+  workbench.stageTokens("volume", "max", { COLOR_FOREGROUND: "error" });
+  assert(workbench.footer().staged === 2, `the footer did not count the pin edit: ${workbench.footer().staged}`);
+  assert(calls.length === 0, "staging called the writer - staging must never write");
+  assert(workbench.writeInstructions().length >= 2, "staging did not leave a pending write plan");
+  assert(workbench.stagedCount() === 2, "staging did not leave the ops pending");
+  const result = await workbench.save(writer);
+  assert(result.ok, `save failed: ${result.error}`);
+  assert(calls.length === 1, "save is not the first writer call");
+  assert(workbench.footer().staged === 0 && workbench.footer().saveStaged === false, "the staged emphasis survived save");
+  return "generic + use-style toasts pinned; footer count, staged flag and review count update per staging op; staging left the fake writer untouched and Save made the only call";
 });
 
 // ---- fixture 7: save (diff, typed verb plan, staging cleared) ------------
