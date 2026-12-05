@@ -96,6 +96,9 @@ writer untouched. The existing save guard (failed save keeps staging) stays.
 - `make typecheck` exit 0 (`OK: 0 errors in the ags-icme tree`).
 - `make bundle` exit 0 (`build/ags-icme.js` 2560892 bytes).
 - `make ci` exit 0.
+- Pushed `main` (`691ddf1..64c014e`) and tag `v0.18.8`; remote main
+  `64c014ea7cdfc25cb4c6580f7031131659905b5b`, remote tag
+  `14679bd7e85059898678986f1c523d1889d3e733`.
 - Guard: the existing save guard (a refused surface verb keeps staging and the
   preview) stays green; the new fixture proves staging left the fake writer
   untouched and Save made the only call.
