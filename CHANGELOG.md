@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.18.11 - 2026-12-06
+
+- **The pin role dropdown is the live skin palette (BUG-008).** The shipped
+  Wi-Fi badge's `surface_container_high` background was unselectable after the
+  first change because the dropdown came from a hardcoded `PIN_ROLES` subset
+  (`primary`, `error`, `on_surface`, ...). The options are now derived from the
+  Theme provider's role -> hex map, sorted, with **Computed - no pin** first.
+  Every skin role is offered, so `surface_container_high`, `tertiary`,
+  `on_backdrop`, `on_primary`, `surface_container`, ... all stay reachable.
+- **Unavailable roles stay visible.** The row's current pin is always listed
+  even when the skin does not resolve it, and a role declared by the corpus
+  `vocabulary.json` but missing from the skin is kept too. Both are labelled
+  `not in skin palette` (and tinted with the error role in the row), because
+  selecting one renders `icme-unresolved`; neither is silently dropped. A
+  literal hex is never offered as a role.
+- **One source for both role pickers.** The placeholder editor and the
+  add-placeholder form use the same `Workbench.roleOptions()` source; the
+  fallback palette only covers headless/pre-generation runs.
+- **Tests.** `tests/token-roles.mjs` covers the four reported roles, an
+  off-palette current pin, computed-first ordering, declared vocabulary roles
+  and the absence of the curated subset; conformance guards the palette source
+  and the `vocabulary.json` wiring.
+- **Release:** annotated tag `v0.18.11`; composition pin `icme: v0.18.11`.
+
 ## v0.18.10 - 2026-12-05
 
 - **The bench edits the repo checkout by default (REQ-028).** The owner's saved
