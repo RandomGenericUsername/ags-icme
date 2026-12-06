@@ -40,18 +40,18 @@ target.
 
 ## Acceptance
 
-- [ ] `target.json` round-trips both kinds; malformed/partial files fall back.
-- [ ] Saved choice wins over detection; invalid saved repo falls through;
+- [x] `target.json` round-trips both kinds; malformed/partial files fall back.
+- [x] Saved choice wins over detection; invalid saved repo falls through;
       detection wins over spine.
-- [ ] The footer control validates the repo root and refuses a folder missing
+- [x] The footer control validates the repo root and refuses a folder missing
       either authored file.
-- [ ] The footer always names the target, including the temporary spine wording.
-- [ ] Repo saves mirror to the spine; spine saves only warn and never write a
+- [x] The footer always names the target, including the temporary spine wording.
+- [x] Repo saves mirror to the spine; spine saves only warn and never write a
       repo.
-- [ ] The repo promotion note is shown; the bench never tags.
-- [ ] `make test`, `make conformance`, `make drift`, `make typecheck`,
+- [x] The repo promotion note is shown; the bench never tags.
+- [x] `make test`, `make conformance`, `make drift`, `make typecheck`,
       `make bundle` and `make ci` pass.
-- [ ] Annotated tag `v0.18.10`; composition pin `icme: v0.18.10`.
+- [x] Annotated tag `v0.18.10`; composition pin `icme: v0.18.10`.
 
 ## What changed
 
@@ -71,7 +71,22 @@ target.
 
 ## Evidence
 
-Filled after the release gates.
+Baseline: `main` at `268ccb5` (clean, `v0.18.9`), worktree
+`.worktrees/REQ-028/`, branch `ticket/REQ-028-persistent-edit-target`.
+
+| Claim | Command | Observed |
+| --- | --- | --- |
+| worktree + branch | `bash scripts/worktree-guard.sh create REQ-028 persistent-edit-target` | exit 0; `worktree=.worktrees/REQ-028/`, `branch=ticket/REQ-028-persistent-edit-target` |
+| planning commit | `git show --stat afa87d0` | ticket + INDEX only, 2 files |
+| implementation commit | `git show --stat 291731b` | 12 files, +715/-51 |
+| target round-trip + validation | `node tests/targets.mjs` | `ok serialized repo choice round-trips`; `ok serialized spine choice round-trips`; `ok a root missing icons.yaml is refused`; `ok a root missing icons/templates is refused`; `target cases agree` |
+| resolution precedence | `node tests/targets.mjs` | `ok a valid saved repo wins over detection`; `ok a saved spine wins over detection`; `ok an invalid saved repo falls through to detection`; `ok the spine is the last resort`; `ok an invalid saved repo with no detection ends on the spine` |
+| footer text | `node tests/targets.mjs` | `ok the repo footer names the checkout`; `ok the spine footer is explicit about being temporary`; `ok the spine footer reads as the temporary installed target` |
+| save route | `node tests/workbench-save.mjs` | `ok a repo target routes a spine mirror`; `ok a spine target carries the overwrite warning`; `ok a spine target never routes a repo mirror`; `ok a repo target never carries the spine warning`; `workbench-save: PASS` |
+| local gates | `AGS_PLATFORM_DEV=... CONTRACTS_ROOT=... make gates` | exit 0; fixtures `27 / 27 PASS`; conformance `tests 23 / pass 23 / fail 0`; drift `all checks passed`; `OK: build/ags-icme.js (2653704 bytes)`; `OK: 0 errors in the ags-icme tree` |
+| stock CI | `AGS_PLATFORM_DEV=... CONTRACTS_ROOT=... make ci` | exit 0; conformance `23` pass; drift `all checks passed` |
+| release | `git rev-parse v0.18.10` / `git rev-parse v0.18.10^{commit}` | tag object `ab205d7a859ede1860f80bbaf41ea92399fa8d8f`; commit `291731ba60e1528d902da592e39dd47a68c57b53` |
+| pushed | `git push origin main` + `git push origin v0.18.10` + `git ls-remote origin refs/heads/main refs/tags/v0.18.10` | main `268ccb5..ef1509f`; tag `[new tag] v0.18.10`; remote main `ef1509f524ae75fe012df334eb86580be1bcc053`, remote tag `ab205d7a859ede1860f80bbaf41ea92399fa8d8f` |
 
 ## Deferred
 
