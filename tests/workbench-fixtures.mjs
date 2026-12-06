@@ -869,6 +869,51 @@ await fixture("state-scope", async () => {
 });
 
 
+// ---- fixture 10c: computed - no pin (BUG-007) ---------------------------
+await fixture("computed-unpin", async () => {
+  const { rows: baseRows } = loadCorpus();
+  const rows = structuredClone(baseRows);
+  delete rows.battery.mappings.COLOR_ACCENT;
+  const charged = rows.battery.variants.find((entry) => entry.name === "battery-0-charging");
+  charged.mappings.COLOR_ACCENT = "error";
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows))),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const group = "battery";
+  const variant = "battery-0-charging";
+  const token = "COLOR_ACCENT";
+  const pinned = workbench.render(group, variant, "wallpaper");
+  const fieldBefore = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  assert(fieldBefore?.value === "error" && fieldBefore?.origin === "variant pin", "the disk variant pin is not the field value");
+  assert(
+    workbench.previewTokens(group, variant, "wallpaper", "default", { [token]: "" }, { [token]: "drawing" }) !== pinned,
+    "computed did not change the preview away from the pin",
+  );
+  workbench.stageScopedTokens(group, variant, "default", { [token]: { value: "", scope: "drawing" } });
+  const plan = workbench.writeInstructions();
+  assert(plan.length === 1 && plan[0].kind === "pinUnset", `the computed plan is ${JSON.stringify(plan)}`);
+  assert(
+    workbench.previewTokens(group, variant, "wallpaper", "default", { [token]: "" }, { [token]: "drawing" }) ===
+      workbench.render(group, variant, "wallpaper"),
+    "the computed preview is not Save's render",
+  );
+  let captured;
+  const saved = await workbench.save({ async apply(next) { captured = next; } });
+  assert(saved.ok, `the unset save failed: ${saved.error}`);
+  assert(captured?.writes[0]?.kind === "pinUnset", "the writer did not receive the unset");
+  const fieldAfter = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  assert(fieldAfter?.value === "" && fieldAfter?.origin === "computed", "the field is not computed after Save");
+  const reloadRows = structuredClone(baseRows);
+  delete reloadRows.battery.mappings.COLOR_ACCENT;
+  delete reloadRows.battery.variants.find((entry) => entry.name === variant).mappings.COLOR_ACCENT;
+  workbench.setCorpus(buildCorpus(reloadRows, artFromShow(fixtureShow(reloadRows))));
+  const reloaded = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  assert(reloaded?.value === "" && reloaded?.origin === "computed", "the reloaded fixture still carries a pin");
+  return "disk variant pin -> computed stages one unset; preview, Save argv and reload all show no pin";
+});
+
 // ---- manifest/library helpers (REQ-019) ---------------------------------
 const manifestBench = (palette) =>
   new Workbench({ corpus: LIBRARY_CORPUS, ...(palette ? { palette } : {}) });

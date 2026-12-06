@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.18.9 - 2026-12-05
+
+- **Computed means unpin (BUG-007).** Selecting **(computed - no pin)** in the
+  drawing manager used to write nothing, so the existing `color_mappings`
+  entry stayed on disk and the preview kept the pinned color. The empty value
+  now stages the scope-correct removal: a variant unset for **This drawing**,
+  the bulk of variant unsets for the pinned states under **All states in this
+  style**, or a group unset for **Whole group**.
+- **Two new staged ops.** `pinUnset {group, variant, token}` and
+  `groupPinUnset {group, token}` write through the pinned itr v0.6.1 verb
+  `itr mapping unset <icons.yaml> --icon <group> [--variant <variant>]
+  --placeholder <token>`. Pins precede unsets in the plan; a set followed by
+  the same target's unset supersedes the set, and a pin that existed only in
+  staging is cancelled with no write at all.
+- **The preview and origin follow.** The token field now shows a group pin as
+  its value (defaulting the scope selector to **Whole group**), the computed
+  preview resolves to the fallback ink immediately, the origin reads
+  **computed**, and the field stays computed after Save/reload.
+- **Tests.** Unit cases cover disk variant/group/bulk pins -> computed, the
+  set-then-computed cancel, the exact unset argv, preview/origin, plan order
+  and the reloaded fixture; the new `computed-unpin` fixture pins the
+  end-to-end flow. Conformance pins the new ops, argv builder and save wiring.
+- **Release:** annotated tag `v0.18.9`; composition pin `icme: v0.18.9`.
+
 ## v0.18.8 - 2026-12-05
 
 - **Staging now says so (BUG-006).** The owner clicked **Use badge on

@@ -257,7 +257,11 @@ consumers and the prepared manifest edit beside it. The retired
   a group-scope `itr mapping set` (no `--variant`) so every style and state
   inherits it. Switching scope keeps the typed value; the preview is the
   save-truth bytes (a whole-group pin sits under a row's own pin, exactly as it
-  does on disk) and the origin reads **group pin (staged)**. `COLOR_*` pins a
+  does on disk) and the origin reads **group pin (staged)**. Choosing
+  **(computed - no pin)** is the unpin: at the chosen scope Save runs
+  `itr mapping unset` (one variant, every pinned state in the style, or the
+  group map), a pin that only existed in staging is cancelled without a write,
+  and the preview immediately renders the computed ink. `COLOR_*` pins a
   palette role, `OPACITY_*` takes 0..1, and the **add placeholder** action
   inserts a `COLOR_*` token at one shape or the whole art and pins it, or writes
   an `OPACITY_*` token to the chosen opacity attribute with a 0..1 value; the

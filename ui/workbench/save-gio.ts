@@ -14,6 +14,8 @@
 //                              and leaves the file byte-identical)
 //   - a placeholder pin     -> `itr mapping set` (variant, or group when the
 //                              chosen scope is Whole group: `--icon` only)
+//   - a computed unpin      -> `itr mapping unset` (variant, or group when the
+//                              chosen scope is Whole group; itr v0.6.1)
 //
 // The engine orders the plan so the verbs that can refuse run BEFORE any
 // template file is overwritten (groups -> styles -> surface styles -> variant
@@ -33,6 +35,7 @@ import {
   manifestDeleteVariant,
   manifestSetSurfaceStyle,
   mappingSet,
+  mappingUnset,
   templateSetPlaceholder,
 } from "../../lib/itr.ts";
 import { publishIcmeSaved } from "../../lib/icme-saved-gio.ts";
@@ -130,6 +133,10 @@ function stepLabel(write: WriteInstruction): string {
       return `${write.group}/${write.variant}/${write.token}`;
     case "groupPin":
       return `${write.group}/${write.token}`;
+    case "pinUnset":
+      return `${write.group}/${write.variant}/${write.token} (unset)`;
+    case "groupPinUnset":
+      return `${write.group}/${write.token} (unset)`;
     case "placeholder":
       return `${write.group}/${write.variant}/${write.token}${write.attr === undefined ? "" : `@${write.attr}`}`;
     case "delete":
@@ -216,6 +223,21 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
               placeholder: write.token,
               token: write.value,
               templateDir: context.templateDir,
+            });
+            break;
+          case "pinUnset":
+            await mappingUnset({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              variant: write.variant,
+              placeholder: write.token,
+            });
+            break;
+          case "groupPinUnset":
+            await mappingUnset({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              placeholder: write.token,
             });
             break;
           case "placeholder": {

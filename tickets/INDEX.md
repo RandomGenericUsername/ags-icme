@@ -44,6 +44,7 @@
 - [BUG-004-live-window-not-registered/ticket.md](./BUG-004-live-window-not-registered/ticket.md) — The live editor window grows past the screen and never looks registered | `done` | severity: high | tag: v0.12.1 | links: worktree .worktrees/BUG-004/, branch ticket/BUG-004-live-window-not-registered
 - [BUG-005-workbench-plain-language-help/ticket.md](./BUG-005-workbench-plain-language-help/ticket.md) — The workbench shows developer jargon and no plain-language help | `done` | severity: medium | tag: v0.17.1 | links: worktree .worktrees/BUG-005/, branch ticket/BUG-005-workbench-plain-language-help
 - [BUG-006-staged-save-feedback/ticket.md](./BUG-006-staged-save-feedback/ticket.md) — The spot inspector gives no feedback that a style pick was only staged | `done` | severity: medium | tag: v0.18.8 | links: worktree .worktrees/BUG-006/, branch ticket/BUG-006-staged-save-feedback
+- [BUG-007-computed-unpin/ticket.md](./BUG-007-computed-unpin/ticket.md) — Selecting computed - no pin does not remove the existing placeholder pin | `done` | severity: medium | tag: v0.18.9 | links: worktree .worktrees/BUG-007/, branch ticket/BUG-007-computed-unpin
 
 ## Ops tasks
 
