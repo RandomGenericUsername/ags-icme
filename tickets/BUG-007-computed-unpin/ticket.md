@@ -101,6 +101,7 @@ Baseline: `main` at `5e6986c` (clean, `v0.18.8`), worktree
 | local gates | `AGS_PLATFORM_DEV=... CONTRACTS_ROOT=... make gates` | exit 0; tests pass `27 / 27 PASS`; conformance `tests 22 / pass 22 / fail 0`; drift `all checks passed`; `bundle OK: build/ags-icme.js (2609124 bytes)`; `typecheck OK: 0 errors in the ags-icme tree` |
 | stock CI | `AGS_PLATFORM_DEV=... CONTRACTS_ROOT=... make ci` | exit 0; tests pass `27 / 27 PASS`; conformance `22` pass; drift `all checks passed` |
 | release | `git rev-parse v0.18.9` / `git rev-parse v0.18.9^{commit}` | tag object `a00fbd88d50545199fa22edc4b7ccb30d007aa95`; commit `4bef6b325a5fb3e5e0686ff6712a9ef1618d6c89` |
+| pushed | `git push origin main` + `git push origin v0.18.9` + `git ls-remote origin refs/heads/main refs/tags/v0.18.9` | main `5e6986c..377a657`; tag `[new tag] v0.18.9`; remote main `377a657cf2de9d5a94d174409e12e6f32a6e7a4e`, remote tag `a00fbd88d50545199fa22edc4b7ccb30d007aa95` |
 
 ## Deferred
 
