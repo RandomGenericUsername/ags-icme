@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.18.10 - 2026-12-05
+
+- **The bench edits the repo checkout by default (REQ-028).** The owner's saved
+  choice at `$XDG_CONFIG_HOME/ags-icme/target.json`
+  (`{ kind: "repo", root }` or `{ kind: "spine" }`) now wins over detection:
+  saved → detected checkout → spine. A saved repo whose root no longer contains
+  `icons/mappings/icons.yaml` and `icons/templates` falls through instead of
+  saving into an unusable folder.
+- **Edit target control + honest footer.** The footer has an **Edit target**
+  menu with **Choose assets repo folder...** (validated; a missing authored file
+  is refused with a toast) and **Use installed spine**. Changing it persists the
+  choice and reloads the corpus/show. The footer always names the live target:
+  `repo: <path>` or `installed spine (temporary - provisioning reverts it)`.
+- **Durable repo saves.** With a repo target, Save writes the authored checkout
+  first and mirrors the same bytes to the spine for the live runtime (the v0.15
+  repo-first/mirror behavior); the drawer states “Saved to the repo. Provisioning
+  deploys the pinned tag; tag + bump the pin to keep it.” With the spine target,
+  the existing overwrite warning stays and the bench never writes a repo.
+- **Tests.** `tests/targets.mjs` covers target parse/serialize round-trip, repo
+  root validation (missing files refused), resolution precedence and the footer
+  text; `tests/workbench-save.mjs` covers the repo-mirror vs spine-warning
+  route; conformance pins the persistence/control/save wiring and keeps the
+  no-legacy-file-chooser guard.
+- **Release:** annotated tag `v0.18.10`; composition pin `icme: v0.18.10`.
+
 ## v0.18.9 - 2026-12-05
 
 - **Computed means unpin (BUG-007).** Selecting **(computed - no pin)** in the

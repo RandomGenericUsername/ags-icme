@@ -71,8 +71,28 @@ The editor resolves two explicit targets:
   is still accepted as a fallback (`<root>/dotfiles/assets/icon-templates/` and
   `<root>/dotfiles/config/icon-template-color-scheme-mappings/icons.yaml`).
 
-A fresh session prefers the repo target when one is detectable; otherwise it
-uses the installed spine. Detection order is `DOTFILES_DEV_INPUTS_ROOT`,
+### The saved target (durable) — REQ-028
+
+The bench saves the owner's choice at
+`$XDG_CONFIG_HOME/ags-icme/target.json`:
+
+```json
+{ "kind": "repo", "root": "/path/to/dotfiles-assets" }
+```
+
+or `{ "kind": "spine" }`. Resolution order is **saved choice → detection →
+spine**; the saved choice wins even when a different checkout is detectable.
+A saved repo whose root no longer has `icons/mappings/icons.yaml` and
+`icons/templates` is ignored and resolution falls through to detection.
+
+The footer always says which target is live:
+`repo: <path>` or `installed spine (temporary - provisioning reverts it)`.
+**Edit target** (footer) opens the chooser: **Choose assets repo folder...**
+validates the folder (both authored paths must exist; a missing one is refused
+with a toast) or **Use installed spine** returns to the temporary target.
+Changing the target persists it and reloads the corpus/show.
+
+Detection order (when nothing is saved) is `DOTFILES_DEV_INPUTS_ROOT`,
 `ICME_REPO_ROOT` (backward compatibility), a working-directory ancestor walk,
 the sibling `dotfiles-assets`, then the sibling legacy `dotfiles-v3`.
 `ICME_TEMPLATE_ROOT` and `ICME_ICONS_YAML` override the repo target only —
@@ -80,6 +100,16 @@ installed always points at the real spine. The color scheme itself is never a
 path input: ITR resolves it from its own settings and the editor reads roles
 from the platform Theme provider. The editor never touches `generated/` or runs
 `itr render`; rendered icons refresh on the next wallpaper/theme run as usual.
+
+### Durability on Save
+
+With a **repo** target, Save writes the authored checkout first and mirrors the
+same bytes to the installed spine so the runtime watcher sees the live change
+(the v0.15 repo-first/mirror behavior); the drawer states the promotion step:
+“Saved to the repo. Provisioning deploys the pinned tag; tag + bump the pin to
+keep it.” The bench never commits or tags. With the **spine** target, Save
+writes only the spine and warns that bootstrap rsyncs `delete: true` over it;
+it never writes a repo checkout.
 
 ## Live appearance refresh
 
@@ -322,8 +352,10 @@ consumers and the prepared manifest edit beside it. The retired
   or a template changed on disk since load (Reload restarts the session), and
   a repo-checkout save mirrors the changed `icons.yaml`/templates to the
   installed spine after the repo write (best-effort, reported); a spine-only
-  save warns that bootstrap rsyncs `delete: true` over it. `bar-layout.json`
-  is monitored with a debounce plus a manual Refresh layout action.
+  save warns that bootstrap rsyncs `delete: true` over it and never writes a
+  checkout. The target route is the pure `lib/workbench/save-route.ts`.
+  `bar-layout.json` is monitored with a debounce plus a manual Refresh layout
+  action.
 
 `lib/workbench/` is pure (node-testable): `layout.ts` (the slot address/types),
 `descriptor.ts` (the emitted artifact reader + slot derivation),
@@ -506,7 +538,7 @@ lib/svg.ts                  template parsing + preview painting (pure)
 lib/templates.ts            template edit model (pure)
 lib/diff.ts                 YAML diff rendering (pure)
 lib/substitute.ts           family-typed {{PLACEHOLDER}} substitution (pure)
-lib/targets.ts              pure installed/repo target paths (node-tested)
+lib/targets.ts              pure installed/repo target paths + saved-choice model (node-tested)
 lib/workbench/layout.ts     slot address/types + icon sizes
 lib/workbench/descriptor.ts bar-layout.json reader + slot derivation
 lib/workbench/manifests.ts  manifest/registry loader, library + usage views (pure)
@@ -514,6 +546,7 @@ lib/workbench/yaml.ts       small YAML reader/writer for manifests/categories
 lib/workbench/manifest-read.ts  icons.yaml row reader (surface/styles/states)
 lib/workbench/corpus.ts     corpus model: rows + art -> resolved groups
 lib/workbench/manifest-verbs.ts pure `itr manifest ...` argv builders
+lib/workbench/save-route.ts pure repo-mirror vs spine-warning save route
 lib/workbench/art.ts        surface contract, token roles, empty placeholder
 lib/workbench/serialize.ts  import SVG normalisation/parsing + signatures
 lib/workbench/import.ts     family-typed token proposal + ladder detection

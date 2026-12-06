@@ -9,9 +9,12 @@
 //       assets: <root>/icons/templates, <root>/icons/mappings/icons.yaml
 //       legacy: <root>/dotfiles/assets/icon-templates,
 //               <root>/dotfiles/config/icon-template-color-scheme-mappings/icons.yaml
-// The repo target is preferred for a fresh session when a checkout is
-// detectable; otherwise the installed spine is used. The palette is the
-// platform Theme provider (never a path read here).
+//
+// The owner's saved choice at `$XDG_CONFIG_HOME/ags-icme/target.json` wins over
+// detection (`chooseTarget`): saved -> detection -> spine. The repo target is
+// preferred for a fresh session when a checkout is detectable; otherwise the
+// installed spine is used. The palette is the platform Theme provider (never a
+// path read here).
 //
 // ICME_TEMPLATE_ROOT / ICME_ICONS_YAML are backward-compatible overrides for
 // the repo target only — installed always points at the real spine.
@@ -20,15 +23,22 @@ import GLib from "gi://GLib?version=2.0";
 import Gio from "gi://Gio?version=2.0";
 
 import {
+  chooseTarget,
   installedPaths,
+  isAssetsRepoRoot,
   legacyRepoPaths,
-  preferredTarget,
+  normalizeRoot,
+  parseSavedTarget,
   repoPaths,
+  serializeSavedTarget,
+  type DetectedRepo,
   type EditTarget,
+  type SavedTarget,
   type TargetPaths,
+  type TargetSource,
 } from "./targets.ts";
 
-export type { EditTarget, TargetPaths } from "./targets.ts";
+export type { EditTarget, SavedTarget, TargetPaths, TargetSource } from "./targets.ts";
 
 export interface EditorInputs {
   templateRoot: string;
@@ -38,12 +48,17 @@ export interface EditorInputs {
 export interface EditorTargets {
   installed: TargetPaths;
   repo: TargetPaths | null;
+  /** The checkout root the footer names (null for the installed spine). */
+  repoRoot: string | null;
   /** default choice for a fresh editor session */
   defaultTarget: EditTarget;
+  /** Where defaultTarget came from (saved choice, detection or the spine). */
+  source: TargetSource;
 }
 
 const REPO_MANIFEST = "icons/mappings/icons.yaml";
 const LEGACY_MANIFEST = "dotfiles/config/icon-template-color-scheme-mappings/icons.yaml";
+const CONFIG_FILE = "target.json";
 
 function spineHome(): string {
   return `${GLib.get_user_data_dir()}/dotfiles`;
@@ -67,20 +82,21 @@ export function isSpinePath(path: string): boolean {
  *   5. sibling legacy <dirname(cwd)>/dotfiles-v3
  * Hints 1-2 accept either the assets layout or a legacy composition root.
  */
-function detectRepo(): TargetPaths | null {
+function detectRepo(): DetectedRepo | null {
   for (const hint of [
     GLib.getenv("DOTFILES_DEV_INPUTS_ROOT"),
     GLib.getenv("ICME_REPO_ROOT"),
   ]) {
     if (!hint) continue;
-    if (exists(`${hint}/${REPO_MANIFEST}`)) return repoPaths(hint);
-    if (exists(`${hint}/${LEGACY_MANIFEST}`)) return legacyRepoPaths(hint);
+    const root = normalizeRoot(hint);
+    if (exists(`${root}/${REPO_MANIFEST}`)) return { paths: repoPaths(root), root };
+    if (exists(`${root}/${LEGACY_MANIFEST}`)) return { paths: legacyRepoPaths(root), root };
   }
 
   const cwd = GLib.get_current_dir();
   let dir = cwd;
   for (;;) {
-    if (exists(`${dir}/${REPO_MANIFEST}`)) return repoPaths(dir);
+    if (exists(`${dir}/${REPO_MANIFEST}`)) return { paths: repoPaths(dir), root: dir };
     const parent = GLib.path_get_dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -88,28 +104,78 @@ function detectRepo(): TargetPaths | null {
 
   const parentDir = GLib.path_get_dirname(cwd);
   const assetsSibling = `${parentDir}/dotfiles-assets`;
-  if (exists(`${assetsSibling}/${REPO_MANIFEST}`)) return repoPaths(assetsSibling);
+  if (exists(`${assetsSibling}/${REPO_MANIFEST}`)) {
+    return { paths: repoPaths(assetsSibling), root: assetsSibling };
+  }
 
   const legacySibling = `${parentDir}/dotfiles-v3`;
-  if (exists(`${legacySibling}/${LEGACY_MANIFEST}`)) return legacyRepoPaths(legacySibling);
+  if (exists(`${legacySibling}/${LEGACY_MANIFEST}`)) {
+    return { paths: legacyRepoPaths(legacySibling), root: legacySibling };
+  }
 
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Persisted edit target ($XDG_CONFIG_HOME/ags-icme/target.json)
+// ---------------------------------------------------------------------------
+
+/** The saved-target file path (XDG config convention, one config dir). */
+export function targetSettingsPath(): string {
+  const configHome = GLib.get_user_config_dir().replace(/\/+$/, "");
+  return `${configHome}/ags-icme/${CONFIG_FILE}`;
+}
+
+/** Read the owner's saved choice; malformed/missing is null (fall back). */
+export function readSavedTarget(): SavedTarget | null {
+  try {
+    const [ok, bytes] = GLib.file_get_contents(targetSettingsPath());
+    if (!ok) return null;
+    return parseSavedTarget(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the owner's choice. Throws when the file cannot be written. */
+export function writeSavedTarget(target: SavedTarget): void {
+  const path = targetSettingsPath();
+  GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o755);
+  if (!GLib.file_set_contents(path, serializeSavedTarget(target))) {
+    throw new Error(`could not write ${path}`);
+  }
+}
+
+/** A directory is a choosable assets repo when both authored files exist. */
+export function isValidRepoRoot(root: string): boolean {
+  return isAssetsRepoRoot(root, {
+    file: (path) => GLib.file_test(path, GLib.FileTest.EXISTS),
+    dir: (path) => GLib.file_test(path, GLib.FileTest.IS_DIR),
+  });
+}
+
 /** Resolve the installed and repo targets for this session. */
 export function resolveTargets(): EditorTargets {
-  const detected = detectRepo();
-  const repo = detected
-    ? {
-        templateRoot:
-          GLib.getenv("ICME_TEMPLATE_ROOT") ?? detected.templateRoot,
-        iconsYaml: GLib.getenv("ICME_ICONS_YAML") ?? detected.iconsYaml,
-      }
-    : null;
+  const installed = installedPaths(spineHome());
+  const saved = readSavedTarget();
+  const choice = chooseTarget({
+    saved,
+    detected: detectRepo(),
+    savedRepoValid: saved !== null && saved.kind === "repo" && isValidRepoRoot(saved.root),
+  });
+  const repo =
+    choice.repo === null
+      ? null
+      : {
+          templateRoot: GLib.getenv("ICME_TEMPLATE_ROOT") ?? choice.repo.templateRoot,
+          iconsYaml: GLib.getenv("ICME_ICONS_YAML") ?? choice.repo.iconsYaml,
+        };
   return {
-    installed: installedPaths(spineHome()),
+    installed,
     repo,
-    defaultTarget: preferredTarget(repo),
+    repoRoot: choice.repoRoot,
+    defaultTarget: choice.target,
+    source: choice.source,
   };
 }
 

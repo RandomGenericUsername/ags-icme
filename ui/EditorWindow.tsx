@@ -9,7 +9,9 @@ import {
   mtimeOf,
   resolveInputs,
   resolveTargets,
+  writeSavedTarget,
   type EditorInputs,
+  type SavedTarget,
 } from "../lib/inputs";
 import { MemoryShowCache, showCacheKey } from "../lib/workbench/show-cache";
 import { readCachedShow, writeCachedShow } from "./workbench/show-cache-gio";
@@ -59,13 +61,14 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
   const rootWidth = appearance.value("layout.ags-icme.root-width", 1280);
   const rootHeight = appearance.value("layout.ags-icme.root-height", 800);
 
-  const targets = resolveTargets();
+  let targets = resolveTargets();
 
   const [show, setShow] = createState<MappingShow | null>(null);
   const [loadError, setLoadError] = createState<string | null>(null);
   const [inputs, setInputs] = createState<EditorInputs>(
     resolveInputs(targets.defaultTarget, targets),
   );
+  const [repoRoot, setRepoRoot] = createState<string | null>(targets.repoRoot);
   // The typed role map is the provider's, not a snapshot parsed from the
   // show. The platform adapter owns which artifact is current.
   const [palette, setPalette] = createState<RoleMap>(providerRoles());
@@ -172,6 +175,7 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
   const workbenchRoot = WorkbenchView({
     palette,
     inputs,
+    repoRoot,
     show,
     notice: () => loadError() ?? (show() ? null : "Loading mappings..."),
     onBusy: (busy: boolean) => setSaving(busy),
@@ -182,6 +186,17 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
     },
     onReload: () => {
       void refreshShow(true);
+    },
+    onChangeTarget: (next: SavedTarget): string | null => {
+      try {
+        writeSavedTarget(next);
+      } catch (error) {
+        return `could not save the edit target: ${String(error)}`;
+      }
+      targets = resolveTargets();
+      setRepoRoot(targets.repoRoot);
+      load(resolveInputs(targets.defaultTarget, targets));
+      return null;
     },
   });
 

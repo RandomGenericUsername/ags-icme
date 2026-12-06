@@ -15,7 +15,14 @@ import GLib from "gi://GLib?version=2.0";
 import Pango from "gi://Pango?version=1.0";
 import { createEffect, type Accessor } from "ags";
 import type { RoleMap } from "../../lib/palette.ts";
-import { isSpinePath, mtimeOf, resolveTargets, type EditorInputs } from "../../lib/inputs.ts";
+import {
+  isSpinePath,
+  isValidRepoRoot,
+  mtimeOf,
+  resolveTargets,
+  type EditorInputs,
+  type SavedTarget,
+} from "../../lib/inputs.ts";
 import type { MappingShow } from "../../lib/itr.ts";
 import { Workbench, artFromShow, buildCorpus } from "../../lib/workbench/engine.ts";
 import type { CallSite, Surface } from "../../lib/workbench/layout.ts";
@@ -80,8 +87,16 @@ import {
   MANIFEST_INTRO,
   NO_COMPATIBLE_SLOT,
   SAVE_PROMOTION_NOTE,
+  TARGET_CHOOSE_REPO_LABEL,
+  TARGET_EDIT_LABEL,
+  TARGET_INVALID_REPO,
+  TARGET_MENU_HINT,
+  TARGET_USE_SPINE_LABEL,
+  savePromotionNote,
   stagedStyleToast,
+  targetFooterLabel,
 } from "../../lib/workbench/copy.ts";
+import { resolveSaveRoute } from "../../lib/workbench/save-route.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import { resolveEditState } from "../../lib/workbench/spot.ts";
 import {
@@ -100,6 +115,8 @@ import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
 export interface WorkbenchProps {
   palette: Accessor<RoleMap>;
   inputs: Accessor<EditorInputs>;
+  /** The checkout root the footer names (null when the target is the spine). */
+  repoRoot: Accessor<string | null>;
   /** The loaded `itr mapping show` payload: art, merged pins and the palette. */
   show: Accessor<MappingShow | null>;
   /** A load/refresh message for the footer; null hides it. */
@@ -110,6 +127,11 @@ export interface WorkbenchProps {
   onSaved(): void;
   /** Reload the manifest/show from disk after a stale-save refusal. */
   onReload?(): void;
+  /**
+   * Persist a new edit target and reload the corpus/show. Returns null on
+   * success, or a plain error message the bench shows as a toast.
+   */
+  onChangeTarget(next: SavedTarget): string | null;
 }
 
 /**
@@ -351,19 +373,11 @@ function readWorkbenchDescriptor(): WorkbenchDescriptor {
   return { emitted: parsed.value, layout: slotsFromBarLayout(parsed.value), notice: null };
 }
 
-function saveRouting(inputs: EditorInputs): {
-  mirror?: { iconsYaml: string; templateRoot: string };
-  warning?: string;
-} {
-  if (isSpinePath(inputs.iconsYaml)) {
-    return {
-      warning:
-        "target is the installed spine: bootstrap rsyncs icon-mappings/icon-templates " +
-        "with delete:true, so these edits will be overwritten on the next provision",
-    };
-  }
-  const installed = resolveTargets().installed;
-  return { mirror: { iconsYaml: installed.iconsYaml, templateRoot: installed.templateRoot } };
+function saveRouting(inputs: EditorInputs): ReturnType<typeof resolveSaveRoute> {
+  return resolveSaveRoute({
+    target: isSpinePath(inputs.iconsYaml) ? "installed" : "repo",
+    installed: resolveTargets().installed,
+  });
 }
 
 type Tab = "library" | "consumers" | "manifest";
@@ -539,6 +553,43 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   );
   const stagedLabel = new Gtk.Label({ label: "", css_classes: ["wb-chg"], ellipsize: Pango.EllipsizeMode.END, max_width_chars: 32 });
   footer.append(stagedLabel);
+  // Always name the edit target; the control beside it changes it (REQ-028).
+  const targetLabel = new Gtk.Label({
+    label: "",
+    css_classes: ["wb-target"],
+    ellipsize: Pango.EllipsizeMode.END,
+    max_width_chars: 46,
+  });
+  footer.append(targetLabel);
+  const targetButton = new Gtk.MenuButton({ label: TARGET_EDIT_LABEL, css_classes: ["wb-link"] });
+  const targetMenu = new Gtk.Popover();
+  const targetMenuBox = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    spacing: 6,
+    css_classes: ["wb-target-menu"],
+  });
+  targetMenuBox.append(label(TARGET_MENU_HINT, "wb-hint", true));
+  const chooseRepoButton = new Gtk.Button({
+    label: TARGET_CHOOSE_REPO_LABEL,
+    css_classes: ["wb-ghost"],
+  });
+  chooseRepoButton.connect("clicked", () => {
+    targetMenu.popdown();
+    void chooseRepoRoot();
+  });
+  targetMenuBox.append(chooseRepoButton);
+  const spineButton = new Gtk.Button({
+    label: TARGET_USE_SPINE_LABEL,
+    css_classes: ["wb-ghost"],
+  });
+  spineButton.connect("clicked", () => {
+    targetMenu.popdown();
+    changeTarget({ kind: "spine" });
+  });
+  targetMenuBox.append(spineButton);
+  targetMenu.set_child(targetMenuBox);
+  targetButton.set_popover(targetMenu);
+  footer.append(targetButton);
   const reviewButton = new Gtk.Button({ label: "review changes", css_classes: ["wb-link"] });
   footer.append(reviewButton);
   const reloadButton = new Gtk.Button({ label: "Reload", css_classes: ["wb-ghost"] });
@@ -590,14 +641,13 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   drawerBody.append(diffScroll);
   const status = new Gtk.Label({ label: "", css_classes: ["wb-status"], xalign: 0, wrap: true });
   drawerBody.append(status);
-  drawerBody.append(
-    new Gtk.Label({
-      label: SAVE_PROMOTION_NOTE,
-      css_classes: ["wb-promo"],
-      xalign: 0,
-      wrap: true,
-    }),
-  );
+  const promotionLabel = new Gtk.Label({
+    label: SAVE_PROMOTION_NOTE,
+    css_classes: ["wb-promo"],
+    xalign: 0,
+    wrap: true,
+  });
+  drawerBody.append(promotionLabel);
   const drawerScroll = new Gtk.ScrolledWindow({
     hscrollbar_policy: Gtk.PolicyType.NEVER,
     vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
@@ -697,6 +747,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     notice.set_label(corpusError ?? props.notice() ?? "");
     notice.set_visible(corpusError !== null || props.notice() !== null);
     render();
+    syncFooter();
   }
 
   function currentGroup(): LibraryGroup | null {
@@ -1390,12 +1441,56 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   // ---- footer / save ------------------------------------------------------
+  /** The target the current inputs came from (spine paths are unambiguous). */
+  function currentTarget(): "repo" | "installed" {
+    return isSpinePath(props.inputs().iconsYaml) ? "installed" : "repo";
+  }
+
+  function syncTargetFooter(): void {
+    const target = currentTarget();
+    targetLabel.set_label(targetFooterLabel(target, props.repoRoot()));
+    promotionLabel.set_label(savePromotionNote(target));
+  }
+
+  /** Persist a chosen target and let the editor reload the corpus/show. */
+  function changeTarget(next: SavedTarget): void {
+    if (next.kind === "repo" && !isValidRepoRoot(next.root)) {
+      showToast(TARGET_INVALID_REPO);
+      return;
+    }
+    const error = props.onChangeTarget(next);
+    if (error !== null) {
+      showToast(error);
+      return;
+    }
+    showToast(
+      next.kind === "repo"
+        ? `edit target: repo ${next.root} - corpus reloaded`
+        : "edit target: installed spine (temporary) - corpus reloaded",
+    );
+  }
+
+  async function chooseRepoRoot(): Promise<void> {
+    const dialog = new Gtk.FileDialog({ title: TARGET_CHOOSE_REPO_LABEL });
+    let file: Gio.File | null = null;
+    try {
+      file = await dialog.select_folder(null, null);
+    } catch {
+      // The chooser was cancelled; keep the current target.
+      return;
+    }
+    const path = file === null ? null : file.get_path();
+    if (path === null) return;
+    changeTarget({ kind: "repo", root: path });
+  }
+
   function syncFooter(): void {
     const model = engine.footer();
     stagedLabel.set_label(model.text);
     reviewButton.set_label(model.reviewLabel);
     saveButton.set_sensitive(model.saveEnabled);
     discardButton.set_sensitive(model.discardEnabled);
+    syncTargetFooter();
     // The write only happens on Save, so make the pending state visible on the
     // button itself, not just in the count (BUG-006).
     if (model.saveStaged) {
