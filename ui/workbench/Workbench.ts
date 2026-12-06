@@ -20,6 +20,7 @@ import {
   isValidRepoRoot,
   mtimeOf,
   resolveTargets,
+  vocabularyPathFor,
   type EditorInputs,
   type SavedTarget,
 } from "../../lib/inputs.ts";
@@ -98,6 +99,7 @@ import {
 } from "../../lib/workbench/copy.ts";
 import { resolveSaveRoute } from "../../lib/workbench/save-route.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
+import { parseVocabularyRoles } from "../../lib/workbench/vocabulary.ts";
 import { resolveEditState } from "../../lib/workbench/spot.ts";
 import {
   addPanelForm,
@@ -717,6 +719,10 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
       if (text === null) throw new Error(`cannot read ${current.iconsYaml}`);
       const rows = readManifestRows(text);
       const art = loaded ? artFromShow(loaded) : {};
+      const vocabulary = manifestText(vocabularyPathFor(current.iconsYaml));
+      engine.setRoleVocabulary(
+        vocabulary === null ? [] : parseVocabularyRoles(vocabulary) ?? [],
+      );
       engine.setCorpus(buildCorpus(rows, art));
       engine.captureSnapshot(current.iconsYaml, current.templateRoot);
       corpusError = null;

@@ -26,13 +26,14 @@ import {
 } from "../svg.ts";
 import {
   FALLBACK_PALETTE,
-  PIN_ROLES,
   SURFACES,
   TOKEN_ROLES,
   emptyTemplate,
+  tokenRoleOptions,
   type Palette,
   type PaletteRole,
   type SurfaceContract,
+  type TokenRoleOption,
 } from "./art.ts";
 import {
   EMPTY_CORPUS,
@@ -364,7 +365,9 @@ export interface TokenField {
   family: "color" | "opacity";
   /** Current pin ("" = computed / no pin). */
   value: string;
-  /** COLOR_* role choices; absent for OPACITY_*. */
+  /** COLOR_* role choices derived from the skin palette; absent for OPACITY_*. */
+  roleOptions?: readonly TokenRoleOption[];
+  /** Import-only token targets (a token name, not a palette role). */
   options?: readonly string[];
   /** Where the effective value comes from (the inspector's origin column). */
   origin?: "group default" | "variant pin" | "group pin (staged)" | "staged" | "computed";
@@ -467,6 +470,8 @@ export interface DrawerModel {
 
 export interface WorkbenchOptions {
   palette?: Palette;
+  /** Declared corpus roles (`vocabulary.json` `roles`); marks non-skin roles. */
+  roleVocabulary?: readonly string[];
   layout?: ReadonlyArray<CallSite>;
   /** The authoring checkout's corpus (`buildCorpus`); absent = nothing resolves. */
   corpus?: Corpus;
@@ -511,6 +516,8 @@ const GROUP_NAME = NAME_RE;
 
 export class Workbench {
   palette: Palette;
+  /** Declared corpus roles; a role here but not in the palette stays visible. */
+  roleVocabulary: readonly string[] = [];
   layout: ReadonlyArray<CallSite>;
   slots: readonly Slot[];
   /** The loaded corpus, keyed by group name (staged categories included). */
@@ -570,6 +577,7 @@ export class Workbench {
 
   constructor(options: WorkbenchOptions = {}) {
     this.palette = options.palette ?? { ...FALLBACK_PALETTE };
+    this.roleVocabulary = [...(options.roleVocabulary ?? [])];
     // The bar's emitted descriptor is the one call-site list (REQ-014); the
     // engine never invents a demo layout. No descriptor means no slots.
     this.layout = options.layout ?? [];
@@ -639,6 +647,16 @@ export class Workbench {
 
   setPalette(palette: Palette): void {
     this.palette = { ...palette };
+  }
+
+  /** Replace the declared corpus role vocabulary (a reload of vocabulary.json). */
+  setRoleVocabulary(roles: readonly string[]): void {
+    this.roleVocabulary = [...new Set(roles)];
+  }
+
+  /** The pin dropdown: skin roles plus any declared/current role the skin lacks. */
+  roleOptions(currentPin = ""): TokenRoleOption[] {
+    return tokenRoleOptions(this.palette, currentPin, this.roleVocabulary);
   }
 
   surfaceContract(surface: Surface): SurfaceContract {
@@ -1172,9 +1190,9 @@ export class Workbench {
     if (token === "COLOR_FOREGROUND" || token === "COLOR_JOIN") {
       return { token, family: "color", value: "", surfaceOwned: true };
     }
-    const options = [...PIN_ROLES];
-    if (pinned !== "" && !options.includes(pinned)) options.push(pinned);
-    return { token, family: "color", value: pinned, options };
+    // The skin palette is the role source (not a curated subset); the field's
+    // own pin is always present even when the skin does not resolve it.
+    return { token, family: "color", value: pinned, roleOptions: this.roleOptions(pinned) };
   }
 
   /** The effective variant pin: a staged set, a just-saved set, or the row. */

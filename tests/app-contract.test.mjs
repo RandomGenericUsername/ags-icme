@@ -843,8 +843,17 @@ test("the editor consumes the platform palette provider and offers palette.v1 ro
   assert.match(window, /theme\.palette\(\)/);
   assert.match(window, /theme\.subscribe\(/);
   assert.match(palette, /PALETTE_V1_ROLES/);
-  assert.match(manager, /PIN_ROLES/);
-  assert.match(art, /PIN_ROLES/);
+  // The token-role dropdown is derived from the live skin palette, never the
+  // retired curated PIN_ROLES subset (the corpus uses surface_container_high,
+  // tertiary, on_primary, ... beyond it).
+  assert.doesNotMatch(manager, /PIN_ROLES/);
+  assert.doesNotMatch(art, /PIN_ROLES/);
+  assert.match(manager, /roleOptions/);
+  assert.match(art, /tokenRoleOptions/);
+  assert.match(readText("lib", "workbench", "engine.ts"), /tokenRoleOptions/);
+  assert.match(readText("lib", "workbench", "vocabulary.ts"), /parseVocabularyRoles/);
+  assert.match(readText("ui", "workbench", "Workbench.ts"), /vocabularyPathFor/);
+  assert.match(readText("ui", "workbench", "Workbench.ts"), /setRoleVocabulary/);
   assert.doesNotMatch(manager, /\^color\\d\+\$/);
   for (const [name, source] of [
     ["app.tsx", readText("app.tsx")],

@@ -758,6 +758,7 @@ window#icon-color-mapping-editor-window {
 .wb-shapes { font-family: monospace; font-size: 11px; background-color: alpha(@on_surface, 0.04); border-radius: 9px; padding: 9px 11px; color: @on_surface_variant; }
 .wb-tokrow { font-family: monospace; font-size: 11px; }
 .wb-tok-name { color: @primary; }
+.wb-tokrow dropdown.wb-role-unavailable { color: @error; }
 .wb-scope { font-family: sans-serif; font-size: 10px; }
 .wb-fbtn { background-color: @primary; color: @on_primary; border: none; border-radius: 9px; padding: 7px 13px; font-weight: 700; margin-top: 11px; }
 .wb-fbtn.wb-ghost { background-color: transparent; color: @on_surface_variant; border: 1px solid alpha(@on_surface, 0.09); font-weight: 400; }

@@ -467,6 +467,14 @@ retargets `defaults.yaml` and names the groups shadowing the placeholder.
 | `{{OPACITY_BAR_1}}` | opacity | numeric literal `0..1` | the literal, verbatim |
 | `{{FG}}` | other | role or `#rrggbb` | the v1 behaviour |
 
+A `COLOR_*` pin's role choices come from the live skin palette the Theme
+provider hands the workbench, never a curated subset: every skin role is
+listed, sorted, with **Computed - no pin** first. The row's current pin is
+always present; when the skin does not resolve it (or a role is declared by the
+corpus `vocabulary.json` but missing from the skin) the option stays in the
+dropdown marked `not in skin palette`, because selecting it would render
+`icme-unresolved`. A literal hex is never offered as a role.
+
 An `OPACITY_*` value must match itr's grammar
 (`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$`) and stay within `0..1`;
 the authored spelling is emitted unchanged (`0.50` stays `0.50`). An unquoted
@@ -547,7 +555,8 @@ lib/workbench/manifest-read.ts  icons.yaml row reader (surface/styles/states)
 lib/workbench/corpus.ts     corpus model: rows + art -> resolved groups
 lib/workbench/manifest-verbs.ts pure `itr manifest ...` argv builders
 lib/workbench/save-route.ts pure repo-mirror vs spine-warning save route
-lib/workbench/art.ts        surface contract, token roles, empty placeholder
+lib/workbench/art.ts        surface contract, palette-derived token roles, empty placeholder
+lib/workbench/vocabulary.ts declared role vocabulary reader (pure)
 lib/workbench/serialize.ts  import SVG normalisation/parsing + signatures
 lib/workbench/import.ts     family-typed token proposal + ladder detection
 lib/workbench/engine.ts     staging, manager models, typed save plan (pure)

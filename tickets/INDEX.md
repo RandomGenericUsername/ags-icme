@@ -46,6 +46,7 @@
 - [BUG-005-workbench-plain-language-help/ticket.md](./BUG-005-workbench-plain-language-help/ticket.md) — The workbench shows developer jargon and no plain-language help | `done` | severity: medium | tag: v0.17.1 | links: worktree .worktrees/BUG-005/, branch ticket/BUG-005-workbench-plain-language-help
 - [BUG-006-staged-save-feedback/ticket.md](./BUG-006-staged-save-feedback/ticket.md) — The spot inspector gives no feedback that a style pick was only staged | `done` | severity: medium | tag: v0.18.8 | links: worktree .worktrees/BUG-006/, branch ticket/BUG-006-staged-save-feedback
 - [BUG-007-computed-unpin/ticket.md](./BUG-007-computed-unpin/ticket.md) — Selecting computed - no pin does not remove the existing placeholder pin | `done` | severity: medium | tag: v0.18.9 | links: worktree .worktrees/BUG-007/, branch ticket/BUG-007-computed-unpin
+- [BUG-008-token-role-options/ticket.md](./BUG-008-token-role-options/ticket.md) — Token role dropdown hides corpus roles outside the hardcoded PIN_ROLES subset | `in-progress` | severity: medium | links: worktree .worktrees/BUG-008/, branch ticket/BUG-008-token-role-options
 
 ## Ops tasks
 

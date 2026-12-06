@@ -193,6 +193,11 @@ export function defaultsPathFor(iconsYaml: string): string {
   return `${GLib.path_get_dirname(iconsYaml)}/defaults.yaml`;
 }
 
+/** The corpus's declared role vocabulary, beside the manifest. */
+export function vocabularyPathFor(iconsYaml: string): string {
+  return `${GLib.path_get_dirname(iconsYaml)}/vocabulary.json`;
+}
+
 /** mtime seconds of a file, or null when it cannot be read. */
 export function mtimeOf(path: string): number | null {
   try {

@@ -8,7 +8,7 @@
 
 import { Gtk } from "ags/gtk4";
 import type { ManagerModel, PinScope, TokenField, VariantTile, Workbench } from "../../lib/workbench/engine.ts";
-import { PIN_ROLES } from "../../lib/workbench/art.ts";
+import type { TokenRoleOption } from "../../lib/workbench/art.ts";
 import type { Surface } from "../../lib/workbench/layout.ts";
 import { SPOT_BACK_LABEL, STAGED_TOAST, stagedStyleToast } from "../../lib/workbench/copy.ts";
 import { glyphPicture, iconPicture, GLYPHS } from "./glyph.ts";
@@ -508,6 +508,39 @@ export function Manager(props: ManagerProps): ManagerView {
         values.set(field.token, field.value);
         row.append(input);
         row.append(label(field.origin ?? "computed", "wb-tok-origin"));
+      } else if (field.roleOptions !== undefined) {
+        const roles = [...field.roleOptions];
+        const dropdown = Gtk.DropDown.new_from_strings(roles.map((option) => option.label));
+        const selected = roles.findIndex((option) => option.role === field.value);
+        dropdown.set_selected(selected >= 0 ? selected : 0);
+        dropdown.set_hexpand(true);
+        const read = (): string => roles[dropdown.get_selected()]?.role ?? "";
+        const describe = (): void => {
+          const option: TokenRoleOption | undefined = roles[dropdown.get_selected()];
+          dropdown.set_tooltip_text(
+            option === undefined
+              ? ""
+              : option.role === ""
+                ? "Leave the token unpinned: the computed surface ink wins."
+                : option.available
+                  ? `Skin role ${option.role} resolves to ${option.color}.`
+                  : `Not in the skin palette${option.declared ? " (declared in the corpus vocabulary)" : ""} - selecting it renders icme-unresolved.`,
+          );
+          if (option !== undefined && !option.available && option.role !== "") {
+            dropdown.add_css_class("wb-role-unavailable");
+          } else {
+            dropdown.remove_css_class("wb-role-unavailable");
+          }
+        };
+        dropdown.connect("notify::selected", () => {
+          describe();
+          values.set(field.token, read());
+          onChange?.();
+        });
+        describe();
+        values.set(field.token, read());
+        row.append(dropdown);
+        row.append(label(field.origin ?? "computed", "wb-tok-origin"));
       } else {
         const options = [...(field.options ?? [])];
         const dropdown = Gtk.DropDown.new_from_strings(options.map((option) => option || "(computed - no pin)"));
@@ -705,9 +738,10 @@ export function Manager(props: ManagerProps): ManagerView {
     const tokenDrop = Gtk.DropDown.new_from_strings(addTokens);
     body.append(tokenDrop);
     body.append(label("Color role (COLOR tokens)", "wb-hint"));
-    const roleOptions = PIN_ROLES.filter((role) => role !== "" && role !== "on_backdrop");
-    const roleDrop = Gtk.DropDown.new_from_strings(roleOptions);
-    const defaultRole = roleOptions.indexOf("on_surface");
+    // Same palette-derived source as the pin editor: never a curated subset.
+    const roleOptions = props.engine.roleOptions();
+    const roleDrop = Gtk.DropDown.new_from_strings(roleOptions.map((option) => option.label));
+    const defaultRole = roleOptions.findIndex((option) => option.role === "on_surface");
     roleDrop.set_selected(defaultRole >= 0 ? defaultRole : 0);
     body.append(roleDrop);
     body.append(label("Opacity attribute (OPACITY tokens)", "wb-hint"));
@@ -725,7 +759,7 @@ export function Manager(props: ManagerProps): ManagerView {
         const target = selected > 0 ? add.targets[selected - 1] : undefined;
         const token = addTokens[tokenDrop.get_selected()] ?? "";
         const opacity = token.startsWith("OPACITY_");
-        const role = opacity ? "" : (roleOptions[roleDrop.get_selected()] ?? "");
+        const role = opacity ? "" : (roleOptions[roleDrop.get_selected()]?.role ?? "");
         const attr = add.opacityAttrs[attrDrop.get_selected()] ?? add.opacityAttrs[0];
         const result = props.engine.addPlaceholder({
           group: tokens.group,
