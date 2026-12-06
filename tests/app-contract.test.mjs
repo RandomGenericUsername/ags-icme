@@ -550,6 +550,63 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(app, /css:\s*style,/, "the workbench uses the one app sheet");
 });
 
+test("the edit target is persistent, validated and named in the footer", () => {
+  const inputs = stripComments(readText("lib", "inputs.ts"));
+  const targets = stripComments(readText("lib", "targets.ts"));
+  const copy = stripComments(readText("lib", "workbench", "copy.ts"));
+  const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
+  const editor = stripComments(readText("ui", "EditorWindow.tsx"));
+  const route = stripComments(readText("lib", "workbench", "save-route.ts"));
+
+  // The saved choice is the XDG config convention, one file per config dir.
+  assert.match(inputs, /targetSettingsPath\(/);
+  assert.match(inputs, /get_user_config_dir\(\)/);
+  assert.match(inputs, /ags-icme\/\$\{CONFIG_FILE\}/);
+  assert.match(inputs, /readSavedTarget\(/);
+  assert.match(inputs, /writeSavedTarget\(/);
+  assert.match(inputs, /chooseTarget\(/);
+  assert.match(inputs, /isValidRepoRoot\(/);
+  assert.match(targets, /parseSavedTarget/);
+  assert.match(targets, /serializeSavedTarget/);
+  assert.match(targets, /chooseTarget/);
+  assert.match(targets, /isAssetsRepoRoot/);
+
+  // The footer always names the target; the control changes + persists it.
+  assert.match(copy, /TARGET_EDIT_LABEL/);
+  assert.match(copy, /TARGET_USE_SPINE_LABEL/);
+  assert.match(copy, /installed spine \(temporary - provisioning reverts it\)/);
+  assert.match(copy, /targetFooterLabel/);
+  assert.match(
+    copy,
+    /Saved to the repo\. Provisioning deploys the pinned tag; tag \+ bump the pin to keep it\./,
+    "the repo promotion note is the plain next step",
+  );
+  assert.match(copy, /savePromotionNote/);
+  assert.match(workbench, /targetFooterLabel\(/);
+  assert.match(workbench, /savePromotionNote\(/);
+  assert.match(workbench, /TARGET_EDIT_LABEL/);
+  assert.match(workbench, /TARGET_USE_SPINE_LABEL/);
+  assert.match(workbench, /TARGET_CHOOSE_REPO_LABEL/);
+  assert.match(workbench, /isValidRepoRoot\(/);
+  assert.match(workbench, /select_folder\(/);
+  assert.match(workbench, /onChangeTarget\(/);
+  assert.match(editor, /writeSavedTarget\(/);
+  assert.match(editor, /setRepoRoot\(/);
+
+  // Durability: repo mirrors the spine; spine only warns.
+  assert.match(route, /resolveSaveRoute/);
+  assert.match(route, /SPINE_TARGET_WARNING/);
+  assert.match(workbench, /resolveSaveRoute\(/);
+  assert.match(workbench, /mirror: route\.mirror/);
+  assert.match(
+    workbench,
+    /route\.warning === undefined \? \[\] : \[route\.warning\]/,
+    "the spine warning reaches the save status",
+  );
+  // The legacy file-chooser/dialog state guard stays.
+  assert.doesNotMatch(workbench, /Gtk\.FileChooser|choosePath|onDialogOpenChange/);
+});
+
 test("the workbench fills the window and scrolls the right pane and drawer", () => {
   const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
   const css = stripComments(readText("style.css"));

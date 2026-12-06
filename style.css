@@ -667,6 +667,10 @@ window#icon-color-mapping-editor-window {
 }
 .wb-brand { color: @on_surface; font-weight: 700; }
 .wb-meta { color: @on_surface_variant; font-size: 10.5px; }
+/* the always-visible edit-target sentence + its small menu control */
+.wb-target { color: @on_surface; font-size: 11.5px; }
+.wb-target-menu { padding: 8px; }
+.wb-target-menu .wb-hint { font-size: 11px; }
 .wb-chg { color: @on_surface_variant; font-size: 12px; }
 .wb-link { background: none; box-shadow: none; border: none; color: @on_surface_variant; text-decoration: underline; font-size: 12px; }
 .wb-link:hover { color: @on_surface; }

@@ -4,6 +4,8 @@
 // conformance guard can scan exactly the strings the bench renders. Plain,
 // action-oriented language only: no phase/deferred/descriptive-only jargon.
 
+import type { EditTarget } from "../targets.ts";
+
 /** The always-available help affordance label (toolbar button). */
 export const HELP_BUTTON_LABEL = "What can I do?";
 
@@ -142,9 +144,54 @@ export const EMPTY_LIBRARY = "No icons found. Run provisioning, then reopen.";
 export const MANIFEST_INTRO =
   "The selected app's icon file. Spots are the icons it uses; panels own their buttons and rows.";
 
-/** The footer tagline, replacing the corpus/structure jargon. */
+/** The footer tagline, replacing the corpus/git/pin jargon. */
 export const FOOTER_META = "icon edits only - app layout stays with the app";
 
 /** The drawer note after save, replacing the corpus/git/pin jargon. */
 export const SAVE_PROMOTION_NOTE =
   "Saving updates your icon files. Publishing them to the system stays a separate step.";
+
+// ---------------------------------------------------------------------------
+// Edit target (REQ-028)
+// ---------------------------------------------------------------------------
+
+/** The footer control that changes where edits are saved. */
+export const TARGET_EDIT_LABEL = "Edit target";
+
+/** The menu's explanatory line. */
+export const TARGET_MENU_HINT =
+  "Edits save to the repo checkout when one is chosen; the installed spine is temporary.";
+
+/** The folder-chooser action. */
+export const TARGET_CHOOSE_REPO_LABEL = "Choose assets repo folder...";
+
+/** The explicit return to the temporary spine target. */
+export const TARGET_USE_SPINE_LABEL = "Use installed spine";
+
+/** The footer's always-visible spine label. */
+export const TARGET_SPINE_FOOTER = "installed spine (temporary - provisioning reverts it)";
+
+/** The footer's always-visible repo label. */
+export function targetRepoFooter(root: string): string {
+  return `repo: ${root}`;
+}
+
+/** The one footer sentence that names the current target. */
+export function targetFooterLabel(target: EditTarget, repoRoot: string | null): string {
+  return target === "repo" && repoRoot !== null
+    ? targetRepoFooter(repoRoot)
+    : TARGET_SPINE_FOOTER;
+}
+
+/** A chosen folder that is not a usable assets checkout is refused. */
+export const TARGET_INVALID_REPO =
+  "That folder is not a dotfiles-assets checkout: it needs icons/mappings/icons.yaml and icons/templates.";
+
+/** After a repo save the bench states the promotion step plainly. */
+export const SAVE_PROMOTION_REPO =
+  "Saved to the repo. Provisioning deploys the pinned tag; tag + bump the pin to keep it.";
+
+/** The drawer note for the current target. */
+export function savePromotionNote(target: EditTarget): string {
+  return target === "repo" ? SAVE_PROMOTION_REPO : SAVE_PROMOTION_NOTE;
+}

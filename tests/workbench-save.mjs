@@ -24,6 +24,10 @@ import { readManifestRows, ManifestReadError } from "../lib/workbench/manifest-r
 import { extractShapes, isWellFormedSvg, withPaintPlaceholder } from "../lib/svg.ts";
 import { tokenizeForeground } from "../lib/workbench/serialize.ts";
 import { malformedReason, parseBarLayout } from "../lib/workbench/descriptor.ts";
+import {
+  resolveSaveRoute,
+  SPINE_TARGET_WARNING,
+} from "../lib/workbench/save-route.ts";
 import { CORPUS, ROWS, SLOTS } from "./corpus-fixture.mjs";
 
 let failures = 0;
@@ -115,6 +119,32 @@ check(
   mtimes["/repo/templates/b/icon.svg"] = 30;
   mtimes["/repo/icons.yaml"] = 11;
   check("an icons.yaml mtime change is detected", changedSince(snap, read), ["/repo/icons.yaml"]);
+}
+
+// ---- save routing: repo mirrors, spine warns ------------------------------
+{
+  const installed = {
+    iconsYaml: "/home/u/.local/share/dotfiles/icon-mappings/icons.yaml",
+    templateRoot: "/home/u/.local/share/dotfiles/icon-templates",
+  };
+  check("a repo target routes a spine mirror", resolveSaveRoute({ target: "repo", installed }), {
+    mirror: { ...installed },
+  });
+  check("a spine target carries the overwrite warning", resolveSaveRoute({ target: "installed", installed }), {
+    warning: SPINE_TARGET_WARNING,
+  });
+  ok(
+    "a spine target never routes a repo mirror",
+    resolveSaveRoute({ target: "installed", installed }).mirror === undefined,
+  );
+  ok(
+    "a repo target never carries the spine warning",
+    resolveSaveRoute({ target: "repo", installed }).warning === undefined,
+  );
+  ok(
+    "the spine warning names provisioning",
+    SPINE_TARGET_WARNING.includes("overwritten on the next provision"),
+  );
 }
 
 // ---- engine preflight -----------------------------------------------------

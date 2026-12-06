@@ -1,12 +1,20 @@
 // Edit-target path model: the installed spine vs a dotfiles-assets checkout
-// (and the legacy dotfiles-v3 composition root). Run with plain node:
+// (and the legacy dotfiles-v3 composition root), the persisted choice and the
+// resolution precedence (REQ-028). Run with plain node:
 // `node tests/targets.mjs` from the repo root.
 import {
+  chooseTarget,
   installedPaths,
+  isAssetsRepoRoot,
   legacyRepoPaths,
+  normalizeRoot,
+  parseSavedTarget,
   preferredTarget,
   repoPaths,
+  savedRepoRoot,
+  serializeSavedTarget,
 } from "../lib/targets.ts";
+import { TARGET_SPINE_FOOTER, targetFooterLabel } from "../lib/workbench/copy.ts";
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -53,6 +61,109 @@ check("legacy repo paths resolve the v3 composition root", legacyRepoPaths(legac
 
 check("no repo detected defaults to installed", preferredTarget(null), "installed");
 check("a detected repo is preferred", preferredTarget(repoPaths(assets)), "repo");
+
+// ---- persisted target: parse + round-trip ---------------------------------
+check("a missing target file parses to null", parseSavedTarget(null), null);
+check("malformed JSON parses to null", parseSavedTarget("{ nope"), null);
+check("an unknown kind parses to null", parseSavedTarget('{"kind":"desktop"}'), null);
+check("a repo without a root parses to null", parseSavedTarget('{"kind":"repo"}'), null);
+check("a repo with an empty root parses to null", parseSavedTarget('{"kind":"repo","root":"  "}'), null);
+check("a spine choice parses", parseSavedTarget('{"kind":"spine"}'), { kind: "spine" });
+check("a repo choice parses", parseSavedTarget(`{"kind":"repo","root":"${assets}"}`), {
+  kind: "repo",
+  root: assets,
+});
+
+const repoChoice = { kind: "repo", root: assets };
+const repoText = serializeSavedTarget(repoChoice);
+check("serialized repo choice round-trips", parseSavedTarget(repoText), repoChoice);
+check("serialized spine choice round-trips", parseSavedTarget(serializeSavedTarget({ kind: "spine" })), {
+  kind: "spine",
+});
+check("a trailing-slash root is normalized on write", parseSavedTarget(serializeSavedTarget({ kind: "repo", root: `${assets}/` })), repoChoice);
+check("savedRepoRoot names the repo root", savedRepoRoot(repoChoice), assets);
+check("savedRepoRoot is null for the spine", savedRepoRoot({ kind: "spine" }), null);
+check("normalizeRoot strips trailing slashes", normalizeRoot(`${assets}//`), assets);
+
+// ---- repo root validation -------------------------------------------------
+const probe = (files, dirs) => ({
+  file: (path) => files.includes(path),
+  dir: (path) => dirs.includes(path),
+});
+check(
+  "a complete assets root is accepted",
+  isAssetsRepoRoot(assets, probe([repoPaths(assets).iconsYaml], [repoPaths(assets).templateRoot])),
+  true,
+);
+check(
+  "a root missing icons.yaml is refused",
+  isAssetsRepoRoot(assets, probe([], [repoPaths(assets).templateRoot])),
+  false,
+);
+check(
+  "a root missing icons/templates is refused",
+  isAssetsRepoRoot(assets, probe([repoPaths(assets).iconsYaml], [])),
+  false,
+);
+check("an empty root is refused", isAssetsRepoRoot("", probe([], [])), false);
+
+// ---- resolution precedence: saved -> detection -> spine -------------------
+const detected = { paths: repoPaths("/detected/assets"), root: "/detected/assets" };
+check(
+  "a valid saved repo wins over detection",
+  chooseTarget({ saved: repoChoice, detected, savedRepoValid: true }),
+  {
+    target: "repo",
+    repo: repoPaths(assets),
+    repoRoot: assets,
+    source: "saved",
+  },
+);
+check(
+  "a saved spine wins over detection",
+  chooseTarget({ saved: { kind: "spine" }, detected, savedRepoValid: false }),
+  { target: "installed", repo: null, repoRoot: null, source: "saved" },
+);
+check(
+  "an invalid saved repo falls through to detection",
+  chooseTarget({ saved: repoChoice, detected, savedRepoValid: false }),
+  {
+    target: "repo",
+    repo: repoPaths("/detected/assets"),
+    repoRoot: "/detected/assets",
+    source: "detected",
+  },
+);
+check(
+  "detection is used when nothing is saved",
+  chooseTarget({ saved: null, detected, savedRepoValid: false }),
+  {
+    target: "repo",
+    repo: repoPaths("/detected/assets"),
+    repoRoot: "/detected/assets",
+    source: "detected",
+  },
+);
+check(
+  "the spine is the last resort",
+  chooseTarget({ saved: null, detected: null, savedRepoValid: false }),
+  { target: "installed", repo: null, repoRoot: null, source: "spine" },
+);
+check(
+  "an invalid saved repo with no detection ends on the spine",
+  chooseTarget({ saved: repoChoice, detected: null, savedRepoValid: false }),
+  { target: "installed", repo: null, repoRoot: null, source: "spine" },
+);
+
+// ---- footer text names the target -----------------------------------------
+check("the repo footer names the checkout", targetFooterLabel("repo", assets), `repo: ${assets}`);
+check("the spine footer is explicit about being temporary", targetFooterLabel("installed", null), TARGET_SPINE_FOOTER);
+check(
+  "the spine footer reads as the temporary installed target",
+  TARGET_SPINE_FOOTER,
+  "installed spine (temporary - provisioning reverts it)",
+);
+check("a repo target without a root falls back to the spine label", targetFooterLabel("repo", null), TARGET_SPINE_FOOTER);
 
 if (failures > 0) {
   console.error(`${failures} case(s) mismatched`);
