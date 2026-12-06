@@ -289,21 +289,24 @@ consumers and the prepared manifest edit beside it. The retired
   the body and scroll independently; a long inspector never clips at the top
   of the pane.
 - **Save verbs** (D5: Python owns YAML, itr v0.4.0; surface styles itr v0.5.0;
-  opacity placeholders itr v0.6.0) - every staged row is one pinned CLI verb:
+  opacity placeholders itr v0.6.0; computed unpin itr v0.6.1) - every staged row
+  is one pinned CLI verb:
   a new style or a newly selected style axis entry -> `itr manifest add-style`;
   a surface style pick -> `itr manifest set-surface-style` (`--style`, or
   `--unset` for the default); a style-art or imported row -> the template file
   plus `itr manifest add-variant` (`--state`, `--style`, `--mapping`); a new
   category -> `itr manifest add-group` followed by `add-variant` per loaded
   state; a delete -> `itr manifest delete-variant`; a placeholder pin stays
-  `itr mapping set`; inserting a placeholder into existing art ->
-  `itr template set-placeholder` per chosen shape, before the pin. A `COLOR_*`
+  `itr mapping set`, and the computed choice (BUG-007) -> `itr mapping unset`
+  (with `--variant` for one drawing, without it for the group map); inserting a
+  placeholder into existing art -> `itr template set-placeholder` per chosen
+  shape, before the pin. A `COLOR_*`
   insertion keeps the inferred `fill`/`stroke` write; an `OPACITY_*` insertion
   passes `--attr fill-opacity|stroke-opacity|opacity` and `--name OPACITY_*`
   (itr v0.6.0), so no paint value is ever written into an opacity attribute.
   The plan is ordered groups -> styles
   -> surface styles -> variant rows -> deletes -> template files -> placeholder
-  rewrites -> pins: the verbs that can refuse run before any template byte is
+  rewrites -> pins -> pin unsets: the verbs that can refuse run before any template byte is
   overwritten, every intermediate file is a valid manifest (a bare category is
   the documented step before its first row, and a surface never selects a
   style before `add-style` declares it). A refused verb leaves the file
