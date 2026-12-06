@@ -525,6 +525,17 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(verbs, /mappingSetArgv/, "the mapping argv is a pure builder");
   assert.match(saveGio, /case "groupPin"/, "save runs the group-scope mapping set");
   assert.match(saveGio, /mappingSet\(\{[\s\S]*?group: write\.group,[\s\S]*?placeholder: write\.token,[\s\S]*?token: write\.value,[\s\S]*?\}\)/, "save writes the group pin without --variant");
+  assert.match(engine, /pinUnset/, "the engine has a variant unset op");
+  assert.match(engine, /groupPinUnset/, "the engine has a group unset op");
+  assert.match(manager, /computed - no pin/, "the computed choice is the unpin");
+  assert.match(verbs, /mappingUnsetArgv/, "the mapping unset argv is a pure builder");
+  assert.match(saveGio, /case "pinUnset"/, "save runs the variant-scope mapping unset");
+  assert.match(saveGio, /case "groupPinUnset"/, "save runs the group-scope mapping unset");
+  assert.match(
+    saveGio,
+    /mappingUnset\(\{[\s\S]*?group: write\.group,[\s\S]*?variant: write\.variant,[\s\S]*?placeholder: write\.token,[\s\S]*?\}\)/,
+    "the variant unset passes --variant",
+  );
   assert.match(manager, /surface-owned \(read-only\)/, "COLOR_FOREGROUND is surface-owned");
   assert.match(engine, /withOpacityPlaceholder/, "OPACITY_* insertion uses the shape writer");
   assert.match(engine, /opacityAttrs/, "the add form offers the opacity attributes");

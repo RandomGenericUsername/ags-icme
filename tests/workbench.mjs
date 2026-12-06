@@ -31,6 +31,7 @@ import {
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
   mappingSetArgv,
+  mappingUnsetArgv,
 } from "../lib/workbench/manifest-verbs.ts";
 import {
   BAR_LAYOUT,
@@ -968,6 +969,184 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
     "a reload keeps the group pin in the rendered bytes",
     workbench.render(group, variant, "wallpaper").includes(`fill-opacity="0.25"`),
     true,
+  );
+}
+
+// ---- computed - no pin (BUG-007) ----------------------------------------
+function unpinBench({ groupPin = false, variantPin = true } = {}) {
+  const rows = structuredClone(ROWS);
+  if (groupPin) rows.battery.mappings.COLOR_ACCENT = "error";
+  else delete rows.battery.mappings.COLOR_ACCENT;
+  const row = rows.battery.variants.find((entry) => entry.name === "battery-0-charging");
+  if (variantPin) row.mappings.COLOR_ACCENT = "error";
+  else delete row.mappings.COLOR_ACCENT;
+  const corpus = buildCorpus(rows, artFromShow(fixtureShow(rows)));
+  return { rows, workbench: new Workbench({ corpus, layout: SLOTS }) };
+}
+{
+  const { rows, workbench } = unpinBench();
+  const group = "battery";
+  const variant = "battery-0-charging";
+  const token = "COLOR_ACCENT";
+  let field = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  check(
+    "a disk variant pin is the field value at drawing scope",
+    [field?.value, field?.origin, field?.scope],
+    ["error", "variant pin", "drawing"],
+  );
+  check(
+    "computed at drawing scope stages one variant unset",
+    workbench.stageScopedTokens(group, variant, "default", { [token]: { value: "", scope: "drawing" } }),
+    true,
+  );
+  check("the plan is exactly one variant unset", workbench.writeInstructions(), [
+    { kind: "pinUnset", group, variant, token },
+  ]);
+  check("the drawer names the unset", workbench.ops().map((op) => [op.kind, op.variant, op.token]), [
+    ["pinUnset", variant, token],
+  ]);
+  field = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  check("the unset makes the field computed", [field?.value, field?.origin, field?.scope], [
+    "",
+    "computed",
+    "drawing",
+  ]);
+  check(
+    "the unset preview resolves to the computed ink",
+    workbench.envFull(group, variant, "wallpaper")[token],
+    "primary",
+  );
+  check(
+    "the computed preview is Save's bytes",
+    workbench.previewTokens(group, variant, "wallpaper", "default", { [token]: "" }, { [token]: "drawing" }),
+    workbench.render(group, variant, "wallpaper"),
+  );
+  check(
+    "the exact variant unset argv",
+    mappingUnsetArgv({ iconsYaml: "/tmp/i.yaml", group, variant, placeholder: token }),
+    ["mapping", "unset", "/tmp/i.yaml", "--icon", group, "--variant", variant, "--placeholder", token],
+  );
+  let captured;
+  const saved = await workbench.save({
+    async apply(plan) {
+      captured = plan;
+    },
+  });
+  check("the unset saves", [saved.ok, workbench.stagedCount()], [true, 0]);
+  check("the writer received exactly the unset", captured?.writes, [
+    { kind: "pinUnset", group, variant, token },
+  ]);
+  field = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  check("the field stays computed after save", [field?.value, field?.origin], ["", "computed"]);
+  // The reloaded corpus has no pin either.
+  const reloadRows = structuredClone(rows);
+  delete reloadRows.battery.variants.find((entry) => entry.name === variant).mappings[token];
+  workbench.setCorpus(buildCorpus(reloadRows, artFromShow(fixtureShow(reloadRows))));
+  field = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  check("the reloaded fixture has no pin", [field?.value, field?.origin], ["", "computed"]);
+}
+{
+  const { workbench } = unpinBench({ groupPin: true, variantPin: false });
+  const group = "battery";
+  const variant = "battery-0-charging";
+  const token = "COLOR_ACCENT";
+  let field = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  check(
+    "a disk group pin is the field value at group scope",
+    [field?.value, field?.origin, field?.scope],
+    ["error", "group default", "group"],
+  );
+  workbench.stageScopedTokens(group, variant, "default", { [token]: { value: "", scope: "group" } });
+  check("computed at group scope stages one group unset", workbench.writeInstructions(), [
+    { kind: "groupPinUnset", group, token },
+  ]);
+  check("the exact group unset argv", mappingUnsetArgv({ iconsYaml: "/tmp/i.yaml", group, placeholder: token }), [
+    "mapping",
+    "unset",
+    "/tmp/i.yaml",
+    "--icon",
+    group,
+    "--placeholder",
+    token,
+  ]);
+  field = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
+  check("the group unset field is computed", [field?.value, field?.origin], ["", "computed"]);
+  check(
+    "the group unset preview resolves to the computed ink",
+    workbench.envFull(group, variant, "wallpaper")[token],
+    "primary",
+  );
+  check(
+    "the group computed preview is Save's bytes",
+    workbench.previewTokens(group, variant, "wallpaper", "default", { [token]: "" }, { [token]: "group" }),
+    workbench.render(group, variant, "wallpaper"),
+  );
+  let captured;
+  const saved = await workbench.save({ async apply(plan) { captured = plan; } });
+  check("the group unset saves and joins the model", [
+    saved.ok,
+    workbench.stagedCount(),
+    workbench.group(group)?.groupPins[token],
+  ], [true, 0, undefined]);
+  check("the writer received the group unset", captured?.writes, [
+    { kind: "groupPinUnset", group, token },
+  ]);
+}
+{
+  const { workbench } = unpinBench({ variantPin: false });
+  const group = "battery";
+  const variant = "battery-0-charging";
+  const token = "COLOR_ACCENT";
+  workbench.stageScopedTokens(group, variant, "default", { [token]: { value: "error", scope: "drawing" } });
+  check("a staged set is one pin", workbench.writeInstructions(), [
+    { kind: "pin", group, variant, token, value: "error" },
+  ]);
+  workbench.stageScopedTokens(group, variant, "default", { [token]: { value: "", scope: "drawing" } });
+  check("set then computed on a staging-only pin writes nothing", workbench.writeInstructions(), []);
+  check("set then computed leaves no drawer op", workbench.ops(), []);
+  check("set then computed reveals the computed ink", workbench.envFull(group, variant, "wallpaper")[token], "primary");
+}
+{
+  const { workbench } = unpinBench();
+  const group = "battery";
+  const variant = "battery-0-charging";
+  const token = "COLOR_ACCENT";
+  // A set on top of the disk pin, then computed: the unset must supersede the
+  // set for that target (never two writes for the same target).
+  workbench.stageScopedTokens(group, variant, "default", { [token]: { value: "primary", scope: "drawing" } });
+  workbench.stageScopedTokens(group, variant, "default", { [token]: { value: "", scope: "drawing" } });
+  check("set + unset for one target keeps only the unset", workbench.writeInstructions(), [
+    { kind: "pinUnset", group, variant, token },
+  ]);
+  check("the drawer has one unset, not a set + unset", workbench.ops().map((op) => op.kind), ["pinUnset"]);
+  // Pins precede unsets in the plan when both targets are staged.
+  workbench.stageScopedTokens(group, variant, "default", { COLOR_CAUTION: { value: "error", scope: "drawing" } });
+  check("the plan writes pins before unsets", workbench.writeInstructions().map((write) => write.kind), [
+    "pin",
+    "pinUnset",
+  ]);
+}
+{
+  const workbench = bench();
+  const group = "network";
+  const variant = "wifi-low-default";
+  const style = "default";
+  const token = "OPACITY_ARC_1";
+  const rows = workbench.tilesForStyle(group, style).filter(
+    (tile) => tile.hasRow && CORPUS.network.variants[tile.variant]?.params[token] !== undefined,
+  );
+  workbench.stageScopedTokens(group, variant, style, { [token]: { value: "", scope: "style" } });
+  check(
+    "all states in this style stages one unset per pinned row",
+    workbench.writeInstructions(),
+    rows.map((row) => ({ kind: "pinUnset", group, variant: row.variant, token })),
+  );
+  const field = workbench.tokenFields(group, variant, "wallpaper", style).find((entry) => entry.token === token);
+  check("the bulk unset falls back to the group pin", [field?.value, field?.origin], ["1", "group default"]);
+  check(
+    "the bulk computed preview is Save's bytes",
+    workbench.previewTokens(group, variant, "wallpaper", style, { [token]: "" }, { [token]: "style" }),
+    workbench.render(group, variant, "wallpaper"),
   );
 }
 

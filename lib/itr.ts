@@ -13,12 +13,14 @@ import {
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
   mappingSetArgv,
+  mappingUnsetArgv,
   templateSetPlaceholderArgv,
   type ManifestDeleteArgs,
   type ManifestGroupArgs,
   type ManifestStyleArgs,
   type ManifestSurfaceStyleArgs,
   type ManifestVariantArgs,
+  type MappingUnsetArgs,
   type TemplatePlaceholderAttr,
   type TemplateSetPlaceholderArgs,
 } from "./workbench/manifest-verbs.ts";
@@ -174,6 +176,11 @@ export function mappingSet(args: SetGroupArgs): Promise<MappingSetResult> {
   );
 }
 
+/** Remove a variant override or the group `color_mappings` entry (v0.6.1). */
+export function mappingUnset(args: MappingUnsetArgs): Promise<void> {
+  return runVerb(mappingUnsetArgv(args));
+}
+
 export interface SetDefaultArgs extends SetArgs {
   defaultsYaml: string;
   manifestYaml?: string;
@@ -248,6 +255,7 @@ export {
   manifestDeleteVariantArgv,
   manifestSetSurfaceStyleArgv,
   mappingSetArgv,
+  mappingUnsetArgv,
 } from "./workbench/manifest-verbs.ts";
 export type {
   ManifestDeleteArgs,
@@ -256,6 +264,7 @@ export type {
   ManifestSurface,
   ManifestSurfaceStyleArgs,
   ManifestVariantArgs,
+  MappingUnsetArgs,
 } from "./workbench/manifest-verbs.ts";
 
 /** Run a write verb; the CLI's stdout is a sentence, the guard text is stderr. */

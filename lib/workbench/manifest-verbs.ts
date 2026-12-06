@@ -147,6 +147,27 @@ export function mappingSetArgv(args: MappingSetArgs): string[] {
   return argv;
 }
 
+/**
+ * `itr mapping unset` (itr v0.6.1, BUG-007): remove a variant override
+ * (`--variant`) or the group `color_mappings` entry (no `--variant`). An
+ * unknown entry is a named error; the GUI only stages a removal when a corpus
+ * pin exists. Kept pure so the node suites pin the exact argv.
+ */
+export interface MappingUnsetArgs {
+  iconsYaml: string;
+  group: string;
+  /** Omitted = group scope (`--icon` only, no `--variant`). */
+  variant?: string;
+  placeholder: string;
+}
+
+export function mappingUnsetArgv(args: MappingUnsetArgs): string[] {
+  const argv = ["mapping", "unset", args.iconsYaml, "--icon", args.group];
+  if (args.variant !== undefined) argv.push("--variant", args.variant);
+  argv.push("--placeholder", args.placeholder);
+  return argv;
+}
+
 /** The shape attributes `itr template set-placeholder` can author (v0.6.0). */
 export type TemplatePlaceholderAttr =
   | "fill"
