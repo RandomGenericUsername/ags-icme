@@ -47,7 +47,7 @@
 - [BUG-006-staged-save-feedback/ticket.md](./BUG-006-staged-save-feedback/ticket.md) — The spot inspector gives no feedback that a style pick was only staged | `done` | severity: medium | tag: v0.18.8 | links: worktree .worktrees/BUG-006/, branch ticket/BUG-006-staged-save-feedback
 - [BUG-007-computed-unpin/ticket.md](./BUG-007-computed-unpin/ticket.md) — Selecting computed - no pin does not remove the existing placeholder pin | `done` | severity: medium | tag: v0.18.9 | links: worktree .worktrees/BUG-007/, branch ticket/BUG-007-computed-unpin
 - [BUG-008-token-role-options/ticket.md](./BUG-008-token-role-options/ticket.md) — Token role dropdown hides corpus roles outside the hardcoded PIN_ROLES subset | `done` | severity: medium | tag: v0.18.11 | links: worktree .worktrees/BUG-008/, branch ticket/BUG-008-token-role-options
-- [BUG-009-edit-target-state-dir/ticket.md](./BUG-009-edit-target-state-dir/ticket.md) — The saved edit target never persists because its config path is a symlink into the installed unit | `in-progress` | severity: high | links: worktree .worktrees/BUG-009/, branch ticket/BUG-009-edit-target-state-dir
+- [BUG-009-edit-target-state-dir/ticket.md](./BUG-009-edit-target-state-dir/ticket.md) — The saved edit target never persists because its config path is a symlink into the installed unit | `done` | severity: high | tag: v0.18.12 | links: worktree .worktrees/BUG-009/, branch ticket/BUG-009-edit-target-state-dir
 
 ## Ops tasks
 
