@@ -108,6 +108,7 @@ Baseline: `main` at `fa84b13` (clean, `v0.18.11`), worktree
 | local gates | `AGS_PLATFORM_DEV=... CONTRACTS_ROOT=... make gates` | exit 0; `target-store cases agree`; conformance `23` pass; drift `all checks passed`; bundle `2698828 bytes`; typecheck `0 errors` |
 | stock CI | `AGS_PLATFORM_DEV=... CONTRACTS_ROOT=... make ci` | exit 0; conformance `23` pass; drift `all checks passed` |
 | release | `git rev-parse v0.18.12` / `git rev-parse v0.18.12^{commit}` | tag object `07c318b77138dbe4436aa5416c003d8f4854f09a`; commit `6cbfe7e0ecaa695d709ce78efe50d014c9da1c91` |
+| pushed | `git push origin main` + `git push origin v0.18.12` + `git ls-remote origin refs/heads/main refs/tags/v0.18.12` | main `fa84b13..1cd882b`; tag `[new tag] v0.18.12`; remote main `1cd882ba46771d1c6689f83b97826c7e8df49c5c`, remote tag `07c318b77138dbe4436aa5416c003d8f4854f09a` |
 
 ## Deferred
 
