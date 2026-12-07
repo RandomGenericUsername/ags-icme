@@ -553,15 +553,20 @@ test("the workbench is a manifest-driven library-first bench", () => {
 test("the edit target is persistent, validated and named in the footer", () => {
   const inputs = stripComments(readText("lib", "inputs.ts"));
   const targets = stripComments(readText("lib", "targets.ts"));
+  const store = stripComments(readText("lib", "target-store.ts"));
   const copy = stripComments(readText("lib", "workbench", "copy.ts"));
   const workbench = stripComments(readText("ui", "workbench", "Workbench.ts"));
   const editor = stripComments(readText("ui", "EditorWindow.tsx"));
   const route = stripComments(readText("lib", "workbench", "save-route.ts"));
 
-  // The saved choice is the XDG config convention, one file per config dir.
+  // The saved choice lives in XDG state: durable across tags and outside the
+  // installed app unit (whose config dir is a symlink into the tag).
   assert.match(inputs, /targetSettingsPath\(/);
+  assert.match(inputs, /legacyTargetSettingsPath\(/);
+  assert.match(inputs, /get_user_state_dir\(\)/);
   assert.match(inputs, /get_user_config_dir\(\)/);
-  assert.match(inputs, /ags-icme\/\$\{CONFIG_FILE\}/);
+  assert.match(inputs, /stateTargetPath\(/);
+  assert.match(inputs, /legacyTargetPath\(/);
   assert.match(inputs, /readSavedTarget\(/);
   assert.match(inputs, /writeSavedTarget\(/);
   assert.match(inputs, /chooseTarget\(/);
@@ -570,6 +575,18 @@ test("the edit target is persistent, validated and named in the footer", () => {
   assert.match(targets, /serializeSavedTarget/);
   assert.match(targets, /chooseTarget/);
   assert.match(targets, /isAssetsRepoRoot/);
+
+  // The store writes state only, verifies the bytes and gates migration on a
+  // real file in a real writable (non-symlink) directory.
+  assert.match(store, /statePath/);
+  assert.match(store, /legacyPath/);
+  assert.match(store, /isSymlink\(/);
+  assert.match(store, /isWritableDir\(/);
+  assert.match(store, /could not write/);
+  assert.match(store, /could not verify/);
+  const writeBody = store.slice(store.indexOf("private write("));
+  assert.match(writeBody, /statePath/);
+  assert.doesNotMatch(writeBody, /legacy/, "a save never targets the legacy config path");
 
   // The footer always names the target; the control changes + persists it.
   assert.match(copy, /TARGET_EDIT_LABEL/);

@@ -7,12 +7,14 @@ import {
   installedPaths,
   isAssetsRepoRoot,
   legacyRepoPaths,
+  legacyTargetPath,
   normalizeRoot,
   parseSavedTarget,
   preferredTarget,
   repoPaths,
   savedRepoRoot,
   serializeSavedTarget,
+  stateTargetPath,
 } from "../lib/targets.ts";
 import { TARGET_SPINE_FOOTER, targetFooterLabel } from "../lib/workbench/copy.ts";
 
@@ -61,6 +63,18 @@ check("legacy repo paths resolve the v3 composition root", legacyRepoPaths(legac
 
 check("no repo detected defaults to installed", preferredTarget(null), "installed");
 check("a detected repo is preferred", preferredTarget(repoPaths(assets)), "repo");
+
+// ---- persisted target path: XDG state, legacy config is read-only ----------
+check(
+  "the saved target resolves under the XDG state dir",
+  stateTargetPath("/home/u/.local/state"),
+  "/home/u/.local/state/ags-icme/target.json",
+);
+check(
+  "the legacy config path is separate from the state path",
+  legacyTargetPath("/home/u/.config"),
+  "/home/u/.config/ags-icme/target.json",
+);
 
 // ---- persisted target: parse + round-trip ---------------------------------
 check("a missing target file parses to null", parseSavedTarget(null), null);

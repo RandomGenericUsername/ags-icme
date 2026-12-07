@@ -10,11 +10,14 @@
 //       legacy: <root>/dotfiles/assets/icon-templates,
 //               <root>/dotfiles/config/icon-template-color-scheme-mappings/icons.yaml
 //
-// The owner's saved choice at `$XDG_CONFIG_HOME/ags-icme/target.json` wins over
-// detection (`chooseTarget`): saved -> detection -> spine. The repo target is
-// preferred for a fresh session when a checkout is detectable; otherwise the
-// installed spine is used. The palette is the platform Theme provider (never a
-// path read here).
+// The owner's saved choice at `$XDG_STATE_HOME/ags-icme/target.json` wins over
+// detection (`chooseTarget`): saved -> detection -> spine. State (not config)
+// is deliberate: `~/.config/ags-icme` is a symlink to the immutable installed
+// unit, so a config write would not persist. A legacy config file is migrated
+// only when it is a real file in a real user-writable directory. The repo
+// target is preferred for a fresh session when a checkout is detectable;
+// otherwise the installed spine is used. The palette is the platform Theme
+// provider (never a path read here).
 //
 // ICME_TEMPLATE_ROOT / ICME_ICONS_YAML are backward-compatible overrides for
 // the repo target only — installed always points at the real spine.
@@ -27,16 +30,17 @@ import {
   installedPaths,
   isAssetsRepoRoot,
   legacyRepoPaths,
+  legacyTargetPath,
   normalizeRoot,
-  parseSavedTarget,
   repoPaths,
-  serializeSavedTarget,
+  stateTargetPath,
   type DetectedRepo,
   type EditTarget,
   type SavedTarget,
   type TargetPaths,
   type TargetSource,
 } from "./targets.ts";
+import { TargetStore, targetStorePaths, type TargetStoreIo } from "./target-store.ts";
 
 export type { EditTarget, SavedTarget, TargetPaths, TargetSource } from "./targets.ts";
 
@@ -58,7 +62,6 @@ export interface EditorTargets {
 
 const REPO_MANIFEST = "icons/mappings/icons.yaml";
 const LEGACY_MANIFEST = "dotfiles/config/icon-template-color-scheme-mappings/icons.yaml";
-const CONFIG_FILE = "target.json";
 
 function spineHome(): string {
   return `${GLib.get_user_data_dir()}/dotfiles`;
@@ -117,33 +120,55 @@ function detectRepo(): DetectedRepo | null {
 }
 
 // ---------------------------------------------------------------------------
-// Persisted edit target ($XDG_CONFIG_HOME/ags-icme/target.json)
+// Persisted edit target ($XDG_STATE_HOME/ags-icme/target.json)
 // ---------------------------------------------------------------------------
 
-/** The saved-target file path (XDG config convention, one config dir). */
+/** The GLib/Gio adapter the pure store reads and writes through. */
+const targetStoreIo: TargetStoreIo = {
+  exists: (path) => GLib.file_test(path, GLib.FileTest.EXISTS),
+  isFile: (path) => GLib.file_test(path, GLib.FileTest.IS_REGULAR),
+  isDir: (path) => GLib.file_test(path, GLib.FileTest.IS_DIR),
+  isSymlink: (path) => GLib.file_test(path, GLib.FileTest.IS_SYMLINK),
+  isWritableDir: (path) => GLib.access(path, 0o2) === 0,
+  readText: (path) => {
+    try {
+      const [ok, bytes] = GLib.file_get_contents(path);
+      return ok ? new TextDecoder().decode(bytes) : null;
+    } catch {
+      return null;
+    }
+  },
+  writeText: (path, text) => GLib.file_set_contents(path, text),
+  mkdirp: (path) => {
+    GLib.mkdir_with_parents(path, 0o755);
+  },
+};
+
+function savedTargetStore(): TargetStore {
+  return new TargetStore(
+    targetStoreIo,
+    targetStorePaths(GLib.get_user_state_dir(), GLib.get_user_config_dir()),
+  );
+}
+
+/** The authoritative saved-target path (XDG state, durable across tags). */
 export function targetSettingsPath(): string {
-  const configHome = GLib.get_user_config_dir().replace(/\/+$/, "");
-  return `${configHome}/ags-icme/${CONFIG_FILE}`;
+  return stateTargetPath(GLib.get_user_state_dir());
+}
+
+/** The legacy config path read only for one-time migration. */
+export function legacyTargetSettingsPath(): string {
+  return legacyTargetPath(GLib.get_user_config_dir());
 }
 
 /** Read the owner's saved choice; malformed/missing is null (fall back). */
 export function readSavedTarget(): SavedTarget | null {
-  try {
-    const [ok, bytes] = GLib.file_get_contents(targetSettingsPath());
-    if (!ok) return null;
-    return parseSavedTarget(new TextDecoder().decode(bytes));
-  } catch {
-    return null;
-  }
+  return savedTargetStore().load();
 }
 
-/** Persist the owner's choice. Throws when the file cannot be written. */
+/** Persist the owner's choice. Throws when the write cannot be verified. */
 export function writeSavedTarget(target: SavedTarget): void {
-  const path = targetSettingsPath();
-  GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o755);
-  if (!GLib.file_set_contents(path, serializeSavedTarget(target))) {
-    throw new Error(`could not write ${path}`);
-  }
+  savedTargetStore().save(target);
 }
 
 /** A directory is a choosable assets repo when both authored files exist. */

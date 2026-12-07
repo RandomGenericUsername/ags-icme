@@ -6,9 +6,11 @@
 // detection seams live in `inputs.ts`, not in this module, so plain node can
 // type-strip and run it directly (see tests).
 //
-// The owner's saved choice (`$XDG_CONFIG_HOME/ags-icme/target.json`) is a
+// The owner's saved choice (`$XDG_STATE_HOME/ags-icme/target.json`) is a
 // `SavedTarget`: `{ kind: "repo", root }` or `{ kind: "spine" }`. The saved
-// choice wins over detection; see `chooseTarget`.
+// choice wins over detection; see `chooseTarget`. State (not config) is
+// deliberate: the installed app config dir is a symlink to the immutable unit,
+// so a config write would land in the tag and vanish on the next deploy.
 
 export type EditTarget = "installed" | "repo";
 
@@ -80,6 +82,33 @@ export function legacyRepoPaths(compositionRoot: string): TargetPaths {
 
 export function preferredTarget(repo: TargetPaths | null): EditTarget {
   return repo !== null ? "repo" : "installed";
+}
+
+// ---------------------------------------------------------------------------
+// Saved target paths (state, with a legacy config read)
+// ---------------------------------------------------------------------------
+
+const TARGET_FILE = "target.json";
+const APP_STATE_DIR = "ags-icme";
+
+/** `$XDG_STATE_HOME/ags-icme` — durable user state, outside every app unit. */
+export function stateTargetDir(stateHome: string): string {
+  return joinPath(stateHome, APP_STATE_DIR);
+}
+
+/** `$XDG_STATE_HOME/ags-icme/target.json` — the one authoritative save path. */
+export function stateTargetPath(stateHome: string): string {
+  return joinPath(stateHome, APP_STATE_DIR, TARGET_FILE);
+}
+
+/** The legacy `$XDG_CONFIG_HOME/ags-icme` directory (migration read only). */
+export function legacyTargetDir(configHome: string): string {
+  return joinPath(configHome, APP_STATE_DIR);
+}
+
+/** The legacy `$XDG_CONFIG_HOME/ags-icme/target.json` (migration read only). */
+export function legacyTargetPath(configHome: string): string {
+  return joinPath(configHome, APP_STATE_DIR, TARGET_FILE);
 }
 
 // ---------------------------------------------------------------------------

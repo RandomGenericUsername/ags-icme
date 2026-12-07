@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.18.12 - 2026-12-06
+
+- **The saved edit target now persists (BUG-009).** The choice moves from
+  `$XDG_CONFIG_HOME/ags-icme/target.json` to
+  `$XDG_STATE_HOME/ags-icme/target.json`
+  (default `~/.local/state/ags-icme/target.json`). The config dir is a symlink
+  to the immutable installed tag, so the old write landed in the tag (or
+  failed), no file existed after a relaunch, and `./bootstrap.sh` rewrote the
+  spine. State is durable across tag updates and outside every unit.
+- **Read, migrate, never write config.** The reader prefers the state file; if
+  it is absent, a legacy config file is migrated only when it is a real file in
+  a real, user-writable directory — a config dir/file that is a symlink into the
+  unit is ignored, never treated as config, never written. The state directory
+  is created on demand.
+- **Verified persistence.** The write is read back; a failed or unverified
+  write raises and the **Edit target** control shows a toast. The footer names
+  the saved target after a relaunch.
+- **Tests.** `tests/target-store.mjs` covers the state path, both round-trips,
+  refused/corrupt writes, no config write, migration gating (symlink dir/file,
+  non-writable dir, malformed/missing file), state precedence and a simulated
+  relaunch; conformance pins the state path and the migration/write guards.
+- **Release:** annotated tag `v0.18.12`; composition pin `icme: v0.18.12`.
+
 ## v0.18.11 - 2026-12-06
 
 - **The pin role dropdown is the live skin palette (BUG-008).** The shipped

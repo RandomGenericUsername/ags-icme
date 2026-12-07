@@ -191,7 +191,8 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
       try {
         writeSavedTarget(next);
       } catch (error) {
-        return `could not save the edit target: ${String(error)}`;
+        const message = error instanceof Error ? error.message : String(error);
+        return `could not save the edit target: ${message}`;
       }
       targets = resolveTargets();
       setRepoRoot(targets.repoRoot);
