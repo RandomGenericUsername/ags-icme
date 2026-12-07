@@ -71,19 +71,29 @@ The editor resolves two explicit targets:
   is still accepted as a fallback (`<root>/dotfiles/assets/icon-templates/` and
   `<root>/dotfiles/config/icon-template-color-scheme-mappings/icons.yaml`).
 
-### The saved target (durable) — REQ-028
+### The saved target (durable) — REQ-028 / BUG-009
 
 The bench saves the owner's choice at
-`$XDG_CONFIG_HOME/ags-icme/target.json`:
+`$XDG_STATE_HOME/ags-icme/target.json` (default
+`~/.local/state/ags-icme/target.json`):
 
 ```json
 { "kind": "repo", "root": "/path/to/dotfiles-assets" }
 ```
 
-or `{ "kind": "spine" }`. Resolution order is **saved choice → detection →
-spine**; the saved choice wins even when a different checkout is detectable.
-A saved repo whose root no longer has `icons/mappings/icons.yaml` and
-`icons/templates` is ignored and resolution falls through to detection.
+or `{ "kind": "spine" }`. State — not config — is deliberate: the installed
+`~/.config/ags-icme` is a symlink to the immutable app tag, so a write there
+would land in the tag (or fail) and vanish on the next deploy. The state
+directory is created on demand and the write is read back; a failed or
+unverified write is an error, and the **Edit target** control shows it as a
+toast.
+
+A legacy `$XDG_CONFIG_HOME/ags-icme/target.json` is migrated once, and only
+when it is a real file inside a real, user-writable directory (not a symlink to
+the unit). The legacy file is never written. Resolution order is **saved choice
+→ detection → spine**; the saved choice wins even when a different checkout is
+detectable. A saved repo whose root no longer has `icons/mappings/icons.yaml`
+and `icons/templates` is ignored and resolution falls through to detection.
 
 The footer always says which target is live:
 `repo: <path>` or `installed spine (temporary - provisioning reverts it)`.
