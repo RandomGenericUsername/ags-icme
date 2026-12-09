@@ -239,13 +239,13 @@ test("the contracts v0.14.0 schema keeps restart invalid for this app", () => {
   assert.equal(IDENTITY.holdsUnsavedState, true);
 });
 
-test("the Makefile pins the v1.9.2 consumer contract and v0.14.0 contracts", () => {
+test("the Makefile pins the v1.11.5 consumer contract and v0.14.0 contracts", () => {
   const makefile = readText("Makefile");
-  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.9\.2$/m);
+  assert.match(makefile, /^AGS_PLATFORM_VERSION := v1\.11\.5$/m);
   assert.match(makefile, /^CONTRACTS_VERSION := v0\.14\.0$/m);
   const ci = readText(".github", "workflows", "ci.yml");
-  assert.match(ci, /ref: v1\.9\.2/, "CI checks out the pinned platform tag");
-  assert.match(ci, /\.dev\/ags-platform\/v1\.9\.2/, "CI uses the pinned checkout path");
+  assert.match(ci, /ref: v1\.11\.5/, "CI checks out the pinned platform tag");
+  assert.match(ci, /\.dev\/ags-platform\/v1\.11\.5/, "CI uses the pinned checkout path");
 });
 
 // ── 3. App-scoped Appearance consumption ───────────────────────────────────

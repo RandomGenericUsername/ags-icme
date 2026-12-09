@@ -1066,7 +1066,7 @@ await fixture("projection-fallback", () => {
   assert(projection.manifests.length === 1 && projection.manifests[0].id === "bar", "the projection did not load");
   assert(projection.sources.bar.origin === "projection", "the projection is not preferred");
   assert(projection.manifests[0].slots.length === 17, "the projection lost slots");
-  assert(Object.keys(projection.manifests[0]).sort().join(",") === "id,panels,slots,version", "derived fields leaked into the manifest");
+  assert(Object.keys(projection.manifests[0]).sort().join(",") === "id,panels,slots,surface,version", "derived fields leaked into the manifest");
   const merged = loadConsumerManifests([...PROJECTION_FILES, ...MANIFEST_FILES]);
   assert(merged.sources.bar.origin === "projection", "a tag overrode the projection");
   assert(merged.manifests.some((entry) => entry.id === "notifications"), "the tag fallback did not supply an unprojected app");

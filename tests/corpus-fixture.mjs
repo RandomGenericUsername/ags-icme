@@ -37,7 +37,7 @@ export const V12_MANIFEST = path.join(FIXTURE_ROOT, "icons-v1.2.0.yaml");
  * `corpus-source.json`, verified by `tests/live-corpus.mjs`). This is the
  * fixture that matters: the v1.1.0/v1.2.0 snapshots above are historical.
  */
-export const CURRENT_MANIFEST = path.join(FIXTURE_ROOT, "icons-1.5.0.yaml");
+export const CURRENT_MANIFEST = path.join(FIXTURE_ROOT, "icons-v2.0.1.yaml");
 
 export function readSnapshot(text = fs.readFileSync(SNAPSHOT_MANIFEST, "utf8")) {
   return readManifestRows(text);

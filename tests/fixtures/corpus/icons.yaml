@@ -856,6 +856,9 @@ media-controls:
 
 app-icons:
   surface: dark-glass
+  serves:
+    - dark-glass
+    - wallpaper
   color_mappings: {}
   variants:
     - name: generic

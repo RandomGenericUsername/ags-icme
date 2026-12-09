@@ -104,6 +104,7 @@ check("the projection reader sees no derived keys", Object.keys(PROJECTION_LOAD.
   "id",
   "panels",
   "slots",
+  "surface",
   "version",
 ]);
 {

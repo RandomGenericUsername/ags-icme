@@ -9,6 +9,11 @@
 
 app-icons:
   surface: dark-glass
+  # Brand glyphs carry their own literal paint, so they render on any material.
+  # The bar's now-playing tile is a wallpaper-band place (REQ-150 5a).
+  serves:
+    - dark-glass
+    - wallpaper
   color_mappings: {}
   variants:
     - name: generic
@@ -118,9 +123,8 @@ bluetooth:
   styles:
     - rune
     - badge
-  surface_styles:
-    wallpaper: rune
-    dark-glass: badge
+  category_styles:
+    panel: badge
   color_mappings: {}
   variants:
     - name: bluetooth-on
@@ -647,9 +651,8 @@ wifi:
   styles:
     - bare
     - badge
-  surface_styles:
-    wallpaper: bare
-    dark-glass: badge
+  category_styles:
+    panel: badge
   color_mappings:
     COLOR_BACKGROUND: surface_container_high
     OPACITY_ARC_1: 1

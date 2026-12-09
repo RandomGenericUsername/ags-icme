@@ -1,7 +1,7 @@
 {
   "repo": "dotfiles-assets",
-  "tag": "v1.5.0",
+  "tag": "v2.0.1",
   "path": "icons/mappings/icons.yaml",
-  "sha256": "4823396e1bd986736a68ba3b06e00bd699eaa21ff1c3bdd0815bc94fd421bb45",
+  "sha256": "20660bd9deb15c25a83dbee11a2386aa854f783b04c72061022654616faa4a66",
   "note": "The live-corpus gate verifies these bytes. Refreshing the snapshot requires updating this record in the same commit; a hash mismatch fails the gate, so a stale fixture cannot pass silently."
 }

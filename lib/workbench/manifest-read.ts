@@ -63,8 +63,14 @@ export interface ManifestGroupRow {
   serves: Surface[];
   /** Empty means the implicit single style `default`. */
   styles: string[];
-  /** Per-surface style resolution (`surface_styles`, optional). */
+  /** Per-surface style resolution (`surface_styles`, legacy optional). */
   surfaceStyles: Record<string, string>;
+  /** schema_major 3: the default drawing (`default_style`, else styles[0]). */
+  defaultStyle?: string;
+  /** schema_major 3: the where-it-draws overrides (`bar` / `panel`). */
+  categoryStyles: Record<string, string>;
+  /** schema_major 3: explicit answers for missing `<state>/<style>` cells. */
+  substitutions: Record<string, string>;
   mappings: Record<string, string>;
   /** The fixed `bar_mappings.states` table (state key -> variant name). */
   states: Record<string, string>;
@@ -158,6 +164,8 @@ type Section =
   | "serves"
   | "styles"
   | "surfaceStyles"
+  | "categoryStyles"
+  | "substitutions"
   | "groupPins"
   | "barMappings"
   | "states"
@@ -226,6 +234,8 @@ export function readManifestRows(text: string): ManifestRows {
         serves: [],
         styles: [],
         surfaceStyles: {},
+        categoryStyles: {},
+        substitutions: {},
         mappings: {},
         states: {},
         variants: [],
@@ -268,6 +278,33 @@ export function readManifestRows(text: string): ManifestRows {
           }
           break;
         }
+        case "default_style":
+          if (entry.value === "") {
+            throw new ManifestReadError(where, "'default_style' must be a scalar style name");
+          }
+          group.defaultStyle = scalar(entry.value);
+          section = "group";
+          break;
+        case "category_styles":
+          if (entry.value === "{}") {
+            section = "group";
+            break;
+          }
+          if (entry.value !== "") {
+            throw new ManifestReadError(where, "'category_styles' must be a block mapping");
+          }
+          section = "categoryStyles";
+          break;
+        case "substitutions":
+          if (entry.value === "{}") {
+            section = "group";
+            break;
+          }
+          if (entry.value !== "") {
+            throw new ManifestReadError(where, "'substitutions' must be a block mapping");
+          }
+          section = "substitutions";
+          break;
         case "surface_styles":
           if (entry.value === "{}") {
             section = "group";
@@ -336,6 +373,14 @@ export function readManifestRows(text: string): ManifestRows {
       if (entry === null) throw new ManifestReadError(where, `unreadable group row '${line}'`);
       if (section === "surfaceStyles") {
         current.surfaceStyles[entry.key] = scalar(entry.value);
+        continue;
+      }
+      if (section === "categoryStyles") {
+        current.categoryStyles[entry.key] = scalar(entry.value);
+        continue;
+      }
+      if (section === "substitutions") {
+        current.substitutions[entry.key] = scalar(entry.value);
         continue;
       }
       if (section === "groupPins") {

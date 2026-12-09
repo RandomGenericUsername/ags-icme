@@ -105,7 +105,7 @@ check("the exact restart command is pinned", BAR_RESTART_COMMAND, "systemctl --u
     written.slots.find((slot) => slot.id === "bar-audio").group,
     "microphone",
   );
-  check("the projection carries no derived fields", Object.keys(written).sort(), ["id", "panels", "slots", "version"]);
+  check("the projection carries no derived fields", Object.keys(written).sort(), ["id", "panels", "slots", "surface", "version"]);
   ok("the written JSON is newline-terminated", fake.files.get(APP_PATH).endsWith("\n"));
   check(
     "the written JSON round-trips through the platform reader",

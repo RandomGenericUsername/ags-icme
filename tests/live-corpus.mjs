@@ -2,7 +2,7 @@
 //
 // The REQ-149 cycle's suite was anchored to a retired v1.2.0 fixture: green
 // tests proved nothing about the corpus actually installed. This gate runs on
-// the pinned corpus snapshot (`icons-1.5.0.yaml`, a byte copy of the deployed
+// the pinned corpus snapshot (`icons-v2.0.1.yaml`, a byte copy of the deployed
 // dotfiles-assets tag) and fails when the snapshot drifts from its recorded
 // source (`corpus-source.json`), so a stale fixture cannot pass silently.
 //
@@ -18,7 +18,7 @@ import { readManifestRows } from "../lib/workbench/manifest-read.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = path.join(here, "fixtures", "corpus");
-const manifestPath = path.join(fixtureRoot, "icons-1.5.0.yaml");
+const manifestPath = path.join(fixtureRoot, "icons-v2.0.1.yaml");
 const sourcePath = path.join(fixtureRoot, "corpus-source.json");
 
 const bytes = fs.readFileSync(manifestPath);
@@ -47,9 +47,9 @@ console.log("ok the connectivity families are split the v1.5.0 way (wifi / wifi-
 
 const wifi = groups.wifi;
 assert.deepEqual(wifi.styles, ["bare", "badge"]);
-assert.deepEqual(wifi.surfaceStyles, { wallpaper: "bare", "dark-glass": "badge" });
+assert.deepEqual(wifi.categoryStyles, { panel: "badge" });
 assert.deepEqual(Object.keys(wifi.states || {}).sort(), ["full", "high", "low", "medium"]);
-console.log("ok wifi carries bare/badge styles and the wallpaper→bare, dark-glass→badge surface rule");
+console.log("ok wifi carries bare/badge styles and the panel→badge category rule (schema_major 3)");
 
 assert.deepEqual(groups.media.styles, ["bare", "filled"]);
 console.log("ok media carries the bare/filled redraw axis");

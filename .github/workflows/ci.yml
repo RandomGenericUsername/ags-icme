@@ -35,8 +35,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: RandomGenericUsername/ags-platform
-          ref: v1.9.2
-          path: .dev/ags-platform/v1.9.2
+          ref: v1.11.5
+          path: .dev/ags-platform/v1.11.5
 
       - name: Check out the pinned contracts tuple
         uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
 
       - name: Assert the pinned tuple is present
         run: |
-          test -f .dev/ags-platform/v1.9.2/index.ts
+          test -f .dev/ags-platform/v1.11.5/index.ts
           test -f contracts/schemas/ags-app-manifest.schema.json
 
       - name: Run the stock-runner gates

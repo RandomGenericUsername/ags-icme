@@ -18,7 +18,7 @@
 # window-role vocabulary. Both are LOCAL-ONLY in this run: local gates symlink
 # them from .dev/ (gitignored), CI checks out the tags explicitly once
 # published.
-AGS_PLATFORM_VERSION := v1.9.2
+AGS_PLATFORM_VERSION := v1.11.5
 CONTRACTS_VERSION := v0.14.0
 AGS_PLATFORM_REPO := https://github.com/RandomGenericUsername/ags-platform.git
 AGS_PLATFORM_DEV ?=

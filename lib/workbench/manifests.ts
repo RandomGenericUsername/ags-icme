@@ -77,12 +77,58 @@ export function manifestId(text: string): string | null {
   }
 }
 
-/** Strip the projection's derived fields so the platform reader sees version 1. */
+/**
+ * Strip the projection's derived fields so the platform reader sees version 1,
+ * and normalise the schema_major 3 place shape: a place carries no material
+ * and no style. The material lives at the DOCUMENT level (the app's own
+ * window; the bar strip defaults to `wallpaper`), so an older manifest that
+ * declared it per place has that value lifted to the document and removed
+ * from the places.
+ */
 export function manifestDocument(text: string): unknown {
   const value = parseYaml(text);
   if (!isRecord(value)) return value;
   const copy: Record<string, YamlValue> = { ...value };
   for (const key of TOP_LEVEL_DERIVED) delete copy[key];
+
+  const declaredSlots = Array.isArray(copy.slots) ? copy.slots : [];
+  const slotSurfaces = new Set<string>();
+  for (const slot of declaredSlots) {
+    if (isRecord(slot) && typeof slot.surface === "string") slotSurfaces.add(slot.surface);
+  }
+  if (copy.surface === undefined && slotSurfaces.size === 1) {
+    copy.surface = [...slotSurfaces][0];
+  }
+
+  const normalisePlace = (place: YamlValue): YamlValue => {
+    if (!isRecord(place)) return place;
+    const out: Record<string, YamlValue> = { ...place };
+    delete out.style;
+    delete out.surface;
+    return out;
+  };
+  if (Array.isArray(copy.slots)) {
+    copy.slots = copy.slots.map(normalisePlace);
+  }
+  if (Array.isArray(copy.panels)) {
+    copy.panels = copy.panels.map((panel) => {
+      if (!isRecord(panel)) return panel;
+      const out: Record<string, YamlValue> = { ...panel };
+      const walk = (elements: YamlValue): YamlValue => {
+        if (!Array.isArray(elements)) return elements;
+        return elements.map((element) => {
+          if (!isRecord(element)) return element;
+          const normalised = normalisePlace(element);
+          if (isRecord(normalised) && normalised.elements !== undefined) {
+            return { ...normalised, elements: walk(normalised.elements) };
+          }
+          return normalised;
+        });
+      };
+      if (out.elements !== undefined) out.elements = walk(out.elements);
+      return out;
+    });
+  }
   return copy;
 }
 
@@ -445,7 +491,6 @@ function usageSlot(
     ...("spot" in binding && typeof binding.spot === "string" ? { spot: binding.spot } : {}),
     ...(state === undefined ? {} : { state }),
     ...(variant === undefined ? {} : { variant }),
-    ...(binding.style === undefined ? {} : { style: binding.style }),
     ...(binding.size === undefined ? {} : { size: binding.size }),
     kind: "slot",
     ...(element.kind === undefined ? {} : { kind: element.kind }),
@@ -480,7 +525,6 @@ function addElementSlots(
         ...(slot.spot === undefined ? {} : { spot: slot.spot }),
         ...(slot.state === undefined ? {} : { state: slot.state }),
         ...(slot.variant === undefined ? {} : { variant: slot.variant }),
-        ...(slot.style === undefined ? {} : { style: slot.style }),
         ...(slot.size === undefined ? {} : { size: slot.size }),
         kind: element.kind,
         slotRef: slot.id,
@@ -500,7 +544,6 @@ function addElementSlots(
       surface: binding.surface,
       ...(binding.state === undefined ? {} : { state: binding.state }),
       ...(binding.variant === undefined ? {} : { variant: binding.variant }),
-      ...(binding.style === undefined ? {} : { style: binding.style }),
       ...(binding.size === undefined ? {} : { size: binding.size }),
       kind: element.kind,
       ...("text" in element && typeof element.text === "string" ? { text: element.text } : {}),
