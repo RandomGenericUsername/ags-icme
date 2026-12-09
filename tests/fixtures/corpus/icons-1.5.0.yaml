@@ -1,0 +1,793 @@
+# icons.yaml — the ONE group map. Family-shaped: one group per icon concept,
+# states for the drawings, styles for the render axis, no ink pins.
+#
+# The surface owns the ink: no group or variant pins COLOR_FOREGROUND /
+# COLOR_JOIN. `defaults.yaml` carries COLOR_FOREGROUND as the vocabulary token,
+# and the runtime bakes the surface's role into it per render (wallpaper ->
+# on_backdrop, dark-glass/solid -> on_surface). Other COLOR_* roles are the
+# icon author's paint. Every row is `<group>/<state>/<style>/icon.svg`.
+
+app-icons:
+  surface: dark-glass
+  color_mappings: {}
+  variants:
+    - name: generic
+      template: app-icons/generic/default/icon.svg
+      output: app-icon-generic.svg
+    - name: google-chrome
+      template: app-icons/google-chrome/default/icon.svg
+      output: app-icon-google-chrome.svg
+    - name: chromium
+      template: app-icons/chromium/default/icon.svg
+      output: app-icon-chromium.svg
+    - name: brave-browser
+      template: app-icons/brave-browser/default/icon.svg
+      output: app-icon-brave-browser.svg
+    - name: firefox
+      template: app-icons/firefox/default/icon.svg
+      output: app-icon-firefox.svg
+    - name: spotify
+      template: app-icons/spotify/default/icon.svg
+      output: app-icon-spotify.svg
+    - name: tidal-hifi
+      template: app-icons/tidal-hifi/default/icon.svg
+      output: app-icon-tidal-hifi.svg
+    - name: whatsapp
+      template: app-icons/whatsapp/default/icon.svg
+      output: app-icon-whatsapp.svg
+    - name: youtube
+      template: app-icons/youtube/default/icon.svg
+      output: app-icon-youtube.svg
+    - name: youtube-music
+      template: app-icons/youtube-music/default/icon.svg
+      output: app-icon-youtube-music.svg
+
+battery:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    COLOR_ACCENT: primary
+  variants:
+    - name: battery-0
+      state: discharging-0
+      template: battery/discharging-0/default/icon.svg
+      output: battery-0.svg
+    - name: battery-25
+      state: discharging-25
+      template: battery/discharging-25/default/icon.svg
+      output: battery-25.svg
+    - name: battery-50
+      state: discharging-50
+      template: battery/discharging-50/default/icon.svg
+      output: battery-50.svg
+    - name: battery-75
+      state: discharging-75
+      template: battery/discharging-75/default/icon.svg
+      output: battery-75.svg
+    - name: battery-100
+      state: discharging-100
+      template: battery/discharging-100/default/icon.svg
+      output: battery-100.svg
+    - name: battery-0-charging
+      state: charging-0
+      template: battery/charging-0/default/icon.svg
+      output: battery-0-charging.svg
+    - name: battery-25-charging
+      state: charging-25
+      template: battery/charging-25/default/icon.svg
+      output: battery-25-charging.svg
+    - name: battery-50-charging
+      state: charging-50
+      template: battery/charging-50/default/icon.svg
+      output: battery-50-charging.svg
+    - name: battery-75-charging
+      state: charging-75
+      template: battery/charging-75/default/icon.svg
+      output: battery-75-charging.svg
+    - name: battery-100-charging
+      state: charging-100
+      template: battery/charging-100/default/icon.svg
+      output: battery-100-charging.svg
+    - name: plugged
+      state: plugged
+      template: battery/plugged/default/icon.svg
+      output: plugged.svg
+  bar_mappings:
+    widget: battery
+    icon_size: 24
+    states:
+      discharging-0: battery-0
+      discharging-25: battery-25
+      discharging-50: battery-50
+      discharging-75: battery-75
+      discharging-100: battery-100
+      charging-0: battery-0-charging
+      charging-25: battery-25-charging
+      charging-50: battery-50-charging
+      charging-75: battery-75-charging
+      charging-100: battery-100-charging
+      plugged: plugged
+
+bluetooth:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  styles:
+    - rune
+    - badge
+  surface_styles:
+    wallpaper: rune
+    dark-glass: badge
+  color_mappings: {}
+  variants:
+    - name: bluetooth-on
+      state: bluetooth-on
+      style: rune
+      template: bluetooth/bluetooth-on/rune/icon.svg
+      output: bluetooth-on.svg
+    - name: bluetooth-off
+      state: bluetooth-off
+      style: rune
+      template: bluetooth/bluetooth-off/rune/icon.svg
+      output: bluetooth-off.svg
+    - name: bluetooth-on-badge
+      state: bluetooth-on
+      style: badge
+      template: bluetooth/bluetooth-on/badge/icon.svg
+      output: bluetooth-on-badge.svg
+    - name: bluetooth-off-badge
+      state: bluetooth-off
+      style: badge
+      template: bluetooth/bluetooth-off/badge/icon.svg
+      output: bluetooth-off-badge.svg
+  bar_mappings:
+    widget: bluetooth
+    icon_size: 24
+    states:
+      bluetooth-on: bluetooth-on
+      bluetooth-off: bluetooth-off
+
+bluetooth-signal:
+  surface: dark-glass
+  serves:
+    - dark-glass
+  styles:
+    - badge
+  color_mappings:
+    COLOR_BACKGROUND: surface_container_high
+    OPACITY_BAR_1: 1
+    OPACITY_BAR_2: 1
+    OPACITY_BAR_3: 1
+    OPACITY_BAR_4: 1
+  variants:
+    - name: full
+      state: full
+      style: badge
+      template: bluetooth-signal/full/badge/icon.svg
+      output: settings-panel-bluetooth-signal-full.svg
+    - name: good
+      state: good
+      style: badge
+      template: bluetooth-signal/good/badge/icon.svg
+      output: settings-panel-bluetooth-signal-good.svg
+      color_mappings:
+        OPACITY_BAR_1: 0.5
+    - name: medium
+      state: medium
+      style: badge
+      template: bluetooth-signal/medium/badge/icon.svg
+      output: settings-panel-bluetooth-signal-medium.svg
+      color_mappings:
+        OPACITY_BAR_1: 0.5
+        OPACITY_BAR_2: 0.5
+    - name: low
+      state: low
+      style: badge
+      template: bluetooth-signal/low/badge/icon.svg
+      output: settings-panel-bluetooth-signal-low.svg
+      color_mappings:
+        OPACITY_BAR_1: 0.5
+        OPACITY_BAR_2: 0.5
+        OPACITY_BAR_3: 0.5
+
+brightness:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings: {}
+  variants:
+    - name: default
+      state: default
+      template: brightness/default/default/icon.svg
+      output: brightness.svg
+
+btop:
+  surface: wallpaper
+  color_mappings: {}
+  variants:
+    - name: btop
+      state: btop
+      template: btop/btop/default/icon.svg
+      output: btop.svg
+
+capture-tool:
+  surface: dark-glass
+  color_mappings:
+    COLOR_ACCENT: primary
+  variants:
+    - name: camera
+      state: camera
+      template: capture-tool/camera/default/icon.svg
+      output: capture-tool-camera.svg
+    - name: video
+      state: video
+      template: capture-tool/video/default/icon.svg
+      output: capture-tool-video.svg
+    - name: region
+      state: region
+      template: capture-tool/region/default/icon.svg
+      output: capture-tool-region.svg
+    - name: monitor
+      state: monitor
+      template: capture-tool/monitor/default/icon.svg
+      output: capture-tool-monitor.svg
+    - name: window
+      state: window
+      template: capture-tool/window/default/icon.svg
+      output: capture-tool-window.svg
+    - name: clipboard
+      state: clipboard
+      template: capture-tool/clipboard/default/icon.svg
+      output: capture-tool-clipboard.svg
+    - name: save
+      state: save
+      template: capture-tool/save/default/icon.svg
+      output: capture-tool-save.svg
+    - name: speaker
+      state: speaker
+      template: capture-tool/speaker/default/icon.svg
+      output: capture-tool-speaker.svg
+    - name: mic
+      state: mic
+      template: capture-tool/mic/default/icon.svg
+      output: capture-tool-mic.svg
+    - name: info
+      state: info
+      template: capture-tool/info/default/icon.svg
+      output: capture-tool-info.svg
+    - name: warning
+      state: warning
+      template: capture-tool/warning/default/icon.svg
+      output: capture-tool-warning.svg
+    - name: pause
+      state: pause
+      template: capture-tool/pause/default/icon.svg
+      output: capture-tool-pause.svg
+    - name: play
+      state: play
+      template: capture-tool/play/default/icon.svg
+      output: capture-tool-play.svg
+    - name: stop
+      state: stop
+      template: capture-tool/stop/default/icon.svg
+      output: capture-tool-stop.svg
+    - name: camera-accent
+      state: camera-accent
+      template: capture-tool/camera-accent/default/icon.svg
+      output: capture-tool-camera-accent.svg
+    - name: video-accent
+      state: video-accent
+      template: capture-tool/video-accent/default/icon.svg
+      output: capture-tool-video-accent.svg
+    - name: warning-caution
+      state: warning-caution
+      template: capture-tool/warning-caution/default/icon.svg
+      output: capture-tool-warning-caution.svg
+
+email-client:
+  surface: wallpaper
+  color_mappings: {}
+  variants:
+    - name: email-client
+      state: email-client
+      template: email-client/email-client/default/icon.svg
+      output: email-client.svg
+
+ethernet:
+  surface: wallpaper
+  serves:
+    - wallpaper
+  styles:
+    - bare
+  color_mappings:
+    COLOR_CROSS: error
+    COLOR_WARNING: tertiary
+  variants:
+    - name: connected
+      state: connected
+      style: bare
+      template: ethernet/connected/bare/icon.svg
+      output: ethernet-connected-default.svg
+    - name: no-internet
+      state: no-internet
+      style: bare
+      template: ethernet/no-internet/bare/icon.svg
+      output: ethernet-no-internet-default.svg
+    - name: not-connected
+      state: not-connected
+      style: bare
+      template: ethernet/not-connected/bare/icon.svg
+      output: ethernet-not-connected-default.svg
+  bar_mappings:
+    widget: ethernet
+    icon_size: 24
+    states:
+      connected: connected
+      no-internet: no-internet
+      not-connected: not-connected
+
+hyprmod:
+  surface: dark-glass
+  color_mappings: {}
+  variants:
+    - name: hyprmod
+      state: hyprmod
+      template: hyprmod/hyprmod/default/icon.svg
+      output: settings-panel-hyprmod.svg
+
+info:
+  surface: dark-glass
+  color_mappings: {}
+  variants:
+    - name: info-caution
+      state: info-caution
+      template: info/info-caution/default/icon.svg
+      output: settings-panel-info-caution.svg
+
+media:
+  surface: dark-glass
+  serves:
+    - wallpaper
+    - dark-glass
+  styles:
+    - bare
+    - filled
+  color_mappings:
+    COLOR_BACKGROUND: primary
+    # The filled drawing paints its own primary disc, so the glyph on that
+    # container is an AUTHOR role (on_primary), not the surface ink. The ink
+    # token COLOR_FOREGROUND stays unpinned and is unused by the filled art.
+    COLOR_ON_PRIMARY: on_primary
+  variants:
+    - name: shuffle
+      state: shuffle
+      style: bare
+      template: media/shuffle/bare/icon.svg
+      output: media-controls-shuffle.svg
+    - name: shuffle-active
+      state: shuffle-active
+      style: bare
+      template: media/shuffle-active/bare/icon.svg
+      output: media-controls-shuffle-active.svg
+    - name: repeat
+      state: repeat
+      style: bare
+      template: media/repeat/bare/icon.svg
+      output: media-controls-repeat.svg
+    - name: repeat-once
+      state: repeat-once
+      style: bare
+      template: media/repeat-once/bare/icon.svg
+      output: media-controls-repeat-once.svg
+    - name: repeat-off
+      state: repeat-off
+      style: bare
+      template: media/repeat-off/bare/icon.svg
+      output: media-controls-repeat-off.svg
+    - name: previous
+      state: previous
+      style: bare
+      template: media/previous/bare/icon.svg
+      output: media-transport-previous.svg
+    - name: next
+      state: next
+      style: bare
+      template: media/next/bare/icon.svg
+      output: media-transport-next.svg
+    - name: play
+      state: play
+      style: bare
+      template: media/play/bare/icon.svg
+      output: media-transport-play.svg
+    - name: pause
+      state: pause
+      style: bare
+      template: media/pause/bare/icon.svg
+      output: media-transport-pause.svg
+    - name: play-filled
+      state: play
+      style: filled
+      template: media/play/filled/icon.svg
+      output: media-transport-panel-play.svg
+    - name: pause-filled
+      state: pause
+      style: filled
+      template: media/pause/filled/icon.svg
+      output: media-transport-panel-pause.svg
+
+microphone:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings: {}
+  variants:
+    - name: mic-on
+      state: microphone-mic-on
+      template: microphone/microphone-mic-on/default/icon.svg
+      output: microphone-mic-on.svg
+    - name: mic-off
+      state: microphone-mic-off
+      template: microphone/microphone-mic-off/default/icon.svg
+      output: microphone-mic-off.svg
+  bar_mappings:
+    widget: microphone
+    icon_size: 24
+    states:
+      microphone-mic-on: mic-on
+      microphone-mic-off: mic-off
+
+password:
+  surface: dark-glass
+  color_mappings: {}
+  variants:
+    - name: password-show
+      state: password-show
+      template: password/password-show/default/icon.svg
+      output: settings-panel-password-show.svg
+    - name: password-hide
+      state: password-hide
+      template: password/password-hide/default/icon.svg
+      output: settings-panel-password-hide.svg
+
+power-menu:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - solid
+  color_mappings:
+    COLOR_BACKGROUND: primary_container
+    COLOR_SECONDARY: secondary
+    COLOR_ACCENT: primary
+    # The disc-painting row's glyph sits on its own primary container, so the
+    # author names the on-container role; this is not the surface ink pin.
+    COLOR_ON_PRIMARY_CONTAINER: on_primary_container
+  variants:
+    - name: power-menu-default
+      state: default
+      template: power-menu/default/default/icon.svg
+      output: power-menu-default.svg
+    - name: power-menu-modern-gradient
+      template: power-menu/power-menu-modern-gradient/default/icon.svg
+      output: power-menu-modern-gradient.svg
+    - name: power-menu-modern-with-background
+      template: power-menu/power-menu-modern-with-background/default/icon.svg
+      output: power-menu-modern-with-background.svg
+      surface: solid
+  bar_mappings:
+    widget: power-menu
+    icon_size: 24
+    states:
+      default: power-menu-default
+
+power-mode:
+  surface: dark-glass
+  color_mappings: {}
+  variants:
+    - name: powersave
+      state: power-mode-powersave
+      template: power-mode/power-mode-powersave/default/icon.svg
+      output: power-mode-powersave.svg
+    - name: balanced
+      state: power-mode-balanced
+      template: power-mode/power-mode-balanced/default/icon.svg
+      output: power-mode-balanced.svg
+    - name: performance
+      state: power-mode-performance
+      template: power-mode/power-mode-performance/default/icon.svg
+      output: power-mode-performance.svg
+  bar_mappings:
+    widget: power-mode
+    icon_size: 24
+    states:
+      power-mode-powersave: powersave
+      power-mode-balanced: balanced
+      power-mode-performance: performance
+
+settings:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings: {}
+  variants:
+    - name: default
+      state: default
+      template: settings/default/default/icon.svg
+      output: status-bar-settings.svg
+  bar_mappings:
+    widget: settings
+    icon_size: 24
+    states:
+      default: default
+
+thunderbird:
+  surface: wallpaper
+  color_mappings: {}
+  variants:
+    - name: thunderbird
+      state: thunderbird
+      template: thunderbird/thunderbird/default/icon.svg
+      output: thunderbird.svg
+
+tray:
+  surface: wallpaper
+  color_mappings: {}
+  variants:
+    - name: tidal
+      state: tidal
+      template: tray/tidal/default/icon.svg
+      output: tray-tidal.svg
+
+ui:
+  surface: solid
+  color_mappings:
+    COLOR_ACCENT: primary
+  variants:
+    - name: search
+      state: search
+      template: ui/search/default/icon.svg
+      output: ui-search.svg
+    - name: text
+      state: text
+      template: ui/text/default/icon.svg
+      output: ui-text.svg
+    - name: image
+      state: image
+      template: ui/image/default/icon.svg
+      output: ui-image.svg
+    - name: link
+      state: link
+      template: ui/link/default/icon.svg
+      output: ui-link.svg
+    - name: code
+      state: code
+      template: ui/code/default/icon.svg
+      output: ui-code.svg
+    - name: color
+      state: color
+      template: ui/color/default/icon.svg
+      output: ui-color.svg
+    - name: emoji
+      state: emoji
+      template: ui/emoji/default/icon.svg
+      output: ui-emoji.svg
+
+volume:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  color_mappings:
+    OPACITY_ARC_1: 1
+  variants:
+    - name: muted
+      state: volume-muted
+      template: volume/volume-muted/default/icon.svg
+      output: volume-muted.svg
+    - name: lowest
+      state: volume-lowest
+      template: volume/volume-lowest/default/icon.svg
+      output: volume-lowest.svg
+    - name: low
+      state: volume-low
+      template: volume/volume-low/default/icon.svg
+      output: volume-low.svg
+    - name: medium
+      state: volume-medium
+      template: volume/volume-medium/default/icon.svg
+      output: volume-medium.svg
+      color_mappings:
+        OPACITY_ARC_1: 0.5
+    - name: max
+      state: volume-max
+      template: volume/volume-max/default/icon.svg
+      output: volume-max.svg
+  bar_mappings:
+    widget: volume
+    icon_size: 24
+    states:
+      volume-muted: muted
+      volume-lowest: lowest
+      volume-low: low
+      volume-medium: medium
+      volume-max: max
+
+wallpaper-progress:
+  surface: dark-glass
+  color_mappings: {}
+  variants:
+    - name: picture
+      state: picture
+      template: wallpaper-progress/picture/default/icon.svg
+      output: wallpaper-progress-picture.svg
+    - name: check-circle
+      state: check-circle
+      template: wallpaper-progress/check-circle/default/icon.svg
+      output: wallpaper-progress-check-circle.svg
+
+wallpaper-selector:
+  surface: wallpaper
+  color_mappings: {}
+  variants:
+    - name: wallpaper-selector
+      state: wallpaper-selector
+      template: wallpaper-selector/wallpaper-selector/default/icon.svg
+      output: wallpaper-selector.svg
+
+wifi:
+  surface: wallpaper
+  serves:
+    - wallpaper
+    - dark-glass
+  styles:
+    - bare
+    - badge
+  surface_styles:
+    wallpaper: bare
+    dark-glass: badge
+  color_mappings:
+    COLOR_BACKGROUND: surface_container_high
+    OPACITY_ARC_1: 1
+    OPACITY_ARC_2: 1
+    OPACITY_ARC_3: 1
+    OPACITY_ARC_4: 1
+  variants:
+    - name: full
+      state: full
+      style: bare
+      template: wifi/full/bare/icon.svg
+      output: wifi-full-default.svg
+    - name: high
+      state: high
+      style: bare
+      template: wifi/high/bare/icon.svg
+      output: wifi-high-default.svg
+      color_mappings:
+        OPACITY_ARC_1: 0.5
+    - name: medium
+      state: medium
+      style: bare
+      template: wifi/medium/bare/icon.svg
+      output: wifi-medium-default.svg
+      color_mappings:
+        OPACITY_ARC_1: 0.5
+        OPACITY_ARC_2: 0.5
+    - name: low
+      state: low
+      style: bare
+      template: wifi/low/bare/icon.svg
+      output: wifi-low-default.svg
+      color_mappings:
+        OPACITY_ARC_1: 0.5
+        OPACITY_ARC_2: 0.5
+        OPACITY_ARC_3: 0.5
+    - name: full-badge
+      state: full
+      style: badge
+      template: wifi/full/badge/icon.svg
+      output: settings-panel-wifi-signal-full.svg
+    - name: high-badge
+      state: high
+      style: badge
+      template: wifi/high/badge/icon.svg
+      output: settings-panel-wifi-signal-good.svg
+      color_mappings:
+        OPACITY_ARC_1: 0.5
+    - name: medium-badge
+      state: medium
+      style: badge
+      template: wifi/medium/badge/icon.svg
+      output: settings-panel-wifi-signal-medium.svg
+      color_mappings:
+        OPACITY_ARC_1: 0.5
+        OPACITY_ARC_2: 0.5
+    - name: low-badge
+      state: low
+      style: badge
+      template: wifi/low/badge/icon.svg
+      output: settings-panel-wifi-signal-low.svg
+      color_mappings:
+        OPACITY_ARC_1: 0.5
+        OPACITY_ARC_2: 0.5
+        OPACITY_ARC_3: 0.5
+  bar_mappings:
+    widget: wifi
+    icon_size: 24
+    states:
+      full: full
+      high: high
+      medium: medium
+      low: low
+
+wifi-radio:
+  surface: dark-glass
+  serves:
+    - dark-glass
+  styles:
+    - badge
+  color_mappings: {}
+  variants:
+    - name: wifi
+      state: wifi
+      style: badge
+      template: wifi-radio/wifi/badge/icon.svg
+      output: settings-panel-wifi.svg
+    - name: wifi-off
+      state: wifi-off
+      style: badge
+      template: wifi-radio/wifi-off/badge/icon.svg
+      output: settings-panel-wifi-off.svg
+
+wifi-status:
+  surface: wallpaper
+  serves:
+    - wallpaper
+  styles:
+    - bare
+  color_mappings:
+    COLOR_CROSS: error
+  variants:
+    - name: no-internet
+      state: no-internet
+      style: bare
+      template: wifi-status/no-internet/bare/icon.svg
+      output: wifi-no-internet-default.svg
+    - name: not-connected
+      state: not-connected
+      style: bare
+      template: wifi-status/not-connected/bare/icon.svg
+      output: wifi-not-connected-default.svg
+  bar_mappings:
+    widget: wifi-status
+    icon_size: 24
+    states:
+      no-internet: no-internet
+      not-connected: not-connected
+
+wlogout:
+  surface: wallpaper
+  color_mappings: {}
+  variants:
+    - name: hibernate
+      template: wlogout/hibernate/default/icon.svg
+      output: hibernate.svg
+    - name: lock
+      template: wlogout/lock/default/icon.svg
+      output: lock.svg
+    - name: logout
+      template: wlogout/logout/default/icon.svg
+      output: logout.svg
+    - name: reboot
+      template: wlogout/reboot/default/icon.svg
+      output: reboot.svg
+    - name: shutdown
+      template: wlogout/shutdown/default/icon.svg
+      output: shutdown.svg
+    - name: suspend
+      template: wlogout/suspend/default/icon.svg
+      output: suspend.svg

@@ -32,6 +32,12 @@ export const FIXTURE_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url
 export const SNAPSHOT_MANIFEST = path.join(FIXTURE_ROOT, "icons.yaml");
 /** Byte copy of the live v1.2.0 authoring checkout (the REQ-013 regression). */
 export const V12_MANIFEST = path.join(FIXTURE_ROOT, "icons-v1.2.0.yaml");
+/**
+ * The pinned corpus the LIVE gate runs on (dotfiles-assets tag recorded in
+ * `corpus-source.json`, verified by `tests/live-corpus.mjs`). This is the
+ * fixture that matters: the v1.1.0/v1.2.0 snapshots above are historical.
+ */
+export const CURRENT_MANIFEST = path.join(FIXTURE_ROOT, "icons-1.5.0.yaml");
 
 export function readSnapshot(text = fs.readFileSync(SNAPSHOT_MANIFEST, "utf8")) {
   return readManifestRows(text);

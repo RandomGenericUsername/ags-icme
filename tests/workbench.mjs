@@ -44,6 +44,7 @@ import {
   SNAPSHOT_MANIFEST,
   V12_MANIFEST,
   V12_ROWS,
+  CURRENT_MANIFEST,
   fixtureShow,
 } from "./corpus-fixture.mjs";
 import { loadV12Corpus } from "./corpus-fixture.mjs";
@@ -97,14 +98,14 @@ check("a variant surface override is read", ROWS["power-menu"].variants[2].surfa
 check("group pins are read", ROWS.network.mappings.COLOR_CROSS, "error");
 check("row params are read", ROWS.network.variants[3].mappings, { OPACITY_ARC_1: "0.5" });
 {
-  const live = process.env.ICME_CORPUS_MANIFEST;
-  if (live) {
-    const liveRows = readManifestRows(fs.readFileSync(live, "utf8"));
-    check("the live v1.2.0 checkout parses identically", liveRows, V12_ROWS);
-    check("the live v1.2.0 checkout keeps the network group", Boolean(liveRows.network), true);
-  } else {
-    console.log("ok live-corpus check skipped (set ICME_CORPUS_MANIFEST to run it)");
-  }
+  // The live gate (REQ-150 2.2): the pinned corpus snapshot, never skipped.
+  // `tests/live-corpus.mjs` owns the deep assertions and the drift check
+  // against corpus-source.json; here the reader must agree on the shape.
+  const livePath = process.env.ICME_CORPUS_MANIFEST || CURRENT_MANIFEST;
+  const liveRows = readManifestRows(fs.readFileSync(livePath, "utf8"));
+  check("the live corpus is the 27-group schema_major 2 map", Object.keys(liveRows).length, 27);
+  check("the live corpus has no retired network group", Boolean(liveRows.network), false);
+  check("the live corpus keeps the wifi family", Boolean(liveRows.wifi), true);
 }
 
 // ---- the v1.2.0 corpus (styles + surface_styles + per-row state/style + serves)

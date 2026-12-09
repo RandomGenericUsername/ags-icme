@@ -164,7 +164,13 @@ typecheck: deps types platform-dev
 	echo "    OK: 0 errors in the ags-icme tree"; \
 	rm -f "$$log"
 
-gates: test conformance drift bundle typecheck
+gates: test conformance drift bundle typecheck live-corpus
+
+# The mandatory live-corpus gate (REQ-150 2.2): the pinned snapshot must match
+# its recorded source and carry the current corpus shape. It runs on every
+# gate, so the suite can no longer be green against a retired fixture alone.
+live-corpus:
+	@node tests/live-corpus.mjs
 
 # Live-path regression (LOCAL): the fixture gate cannot see a layer-shell
 # window that never registers, a window that grows past the screen, or a
