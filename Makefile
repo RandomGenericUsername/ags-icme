@@ -138,7 +138,8 @@ bundle: platform-dev
 # Desktop-stack typecheck: zero errors allowed in this repo's tree. Tolerate
 # and count the AGS runtime's own /usr/share/ags/js errors (machine/GIR
 # dependent) and the external platform unit's (AD-17: its own repo gates it).
-typecheck: deps types platform-dev
+typecheck: deps types
+	@$(MAKE) --no-print-directory platform-dev >/dev/null
 	@[ -d "@girs" ] || { echo "FAIL: typecheck: @girs missing after types" >&2; exit 1; }
 	@[ -x node_modules/.bin/tsc ] || { echo "FAIL: typecheck: typescript missing after deps" >&2; exit 1; }
 	@[ -f node_modules/ags-platform/index.ts ] || { echo "FAIL: typecheck: platform link missing" >&2; exit 1; }

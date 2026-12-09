@@ -1981,6 +1981,8 @@ export class Workbench {
       serves: resolved,
       styles: [],
       surfaceStyles: {},
+      categoryStyles: {},
+      substitutions: {},
       states: {},
       cells: {},
       variants: {},

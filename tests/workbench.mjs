@@ -9,7 +9,7 @@ import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../l
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, deriveSlots } from "../lib/workbench/layout.ts";
 import { panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
-import { rowForState, stylesOf, variantsOf, artFromShow } from "../lib/workbench/corpus.ts";
+import { categoryForSurface, rowForState, styleForCategory, styleForSurface, stylesOf, substituteFor, variantsOf, artFromShow } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
 import { normalizeSvgText, parseArt, canonicalize } from "../lib/workbench/serialize.ts";
@@ -1282,3 +1282,33 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log("\nworkbench engine cases agree");
+
+// ---- schema_major 3: where it draws + explicit substitutes ----------------
+{
+  const group = {
+    group: "demo",
+    surface: "wallpaper",
+    serves: ["wallpaper", "dark-glass"],
+    styles: ["bare", "badge"],
+    surfaceStyles: {},
+    defaultStyle: "bare",
+    categoryStyles: { panel: "badge" },
+    substitutions: { "low/badge": "not_drawn" },
+    states: {},
+    cells: {
+      full: { bare: "full", badge: "full-badge" },
+      low: { bare: "low" },
+    },
+    variants: {},
+    groupPins: {},
+  };
+  check("the wallpaper band is the bar category", categoryForSurface("wallpaper"), "bar");
+  check("dark-glass is the panel category", categoryForSurface("dark-glass"), "panel");
+  check("the bar draws the default style", styleForCategory(group, "bar"), "bare");
+  check("panels draw the category override", styleForCategory(group, "panel"), "badge");
+  check("a drawn cell is drawn", substituteFor(group, "full", "badge").kind, "drawn");
+  check("not_drawn is the honest empty", substituteFor(group, "low", "badge").kind, "not_drawn");
+  const prefill = substituteFor({ ...group, substitutions: {} }, "low", "badge");
+  check("a missing cell prefills the default drawing", [prefill.kind, prefill.style], ["style", "bare"]);
+  check("styleForSurface prefers the category rule", styleForSurface(group, "dark-glass"), "badge");
+}

@@ -55,8 +55,14 @@ export interface GroupDef {
   serves: Surface[];
   /** Declared styles; empty means the implicit single style `default`. */
   styles: string[];
-  /** Per-surface style resolution (the schema's `surface_styles`). */
+  /** Per-surface style resolution (the legacy `surface_styles`). */
   surfaceStyles: Record<string, string>;
+  /** schema_major 3: the declared default drawing (`default_style`). */
+  defaultStyle?: string;
+  /** schema_major 3: where-it-draws overrides (`category_styles`). */
+  categoryStyles: Record<string, string>;
+  /** schema_major 3: explicit answers for missing `<state>/<style>` cells. */
+  substitutions: Record<string, string>;
   /** The fixed state table (state key -> the row that draws it). */
   states: Record<string, string>;
   /** state -> style -> row name (one cell per declared style). */
@@ -131,6 +137,9 @@ function groupDef(row: ManifestGroupRow, art: Record<string, CorpusArtRow> | und
     serves: [...row.serves],
     styles,
     surfaceStyles: { ...row.surfaceStyles },
+    ...(row.defaultStyle === undefined ? {} : { defaultStyle: row.defaultStyle }),
+    categoryStyles: { ...row.categoryStyles },
+    substitutions: { ...row.substitutions },
     states,
     cells,
     variants,
@@ -194,11 +203,49 @@ export function variantsOf(group: GroupDef): string[] {
   return Object.keys(group.variants);
 }
 
-/** The style a surface renders (`surface_styles`), else the first declared. */
-export function styleForSurface(group: GroupDef, surface?: string): string {
-  if (surface !== undefined && group.surfaceStyles[surface] !== undefined) {
-    return group.surfaceStyles[surface];
+/** The consumer category a surface sits in (schema_major 3). */
+export function categoryForSurface(surface?: string): "bar" | "panel" {
+  return surface === "wallpaper" ? "bar" : "panel";
+}
+
+/** The style a category renders: `category_styles`, else the default drawing. */
+export function styleForCategory(group: GroupDef, category: "bar" | "panel"): string {
+  const declared = group.categoryStyles[category];
+  if (declared !== undefined) return declared;
+  return group.defaultStyle ?? stylesOf(group)[0];
+}
+
+/**
+ * What a missing `(state, style)` cell shows (schema_major 3):
+ * an explicit substitute, the honest empty (`not_drawn`), or the prefilled
+ * default drawing. `undefined` means the cell IS drawn.
+ */
+export function substituteFor(
+  group: GroupDef,
+  state: string,
+  style: string,
+): { kind: "drawn" } | { kind: "not_drawn" } | { kind: "style"; style: string } {
+  if (group.cells[state]?.[style] !== undefined) return { kind: "drawn" };
+  const explicit = group.substitutions[`${state}/${style}`];
+  if (explicit === "not_drawn") return { kind: "not_drawn" };
+  if (explicit !== undefined) return { kind: "style", style: explicit };
+  const fallback = group.defaultStyle ?? stylesOf(group)[0];
+  if (fallback !== style && group.cells[state]?.[fallback] !== undefined) {
+    return { kind: "style", style: fallback };
   }
+  return { kind: "not_drawn" };
+}
+
+/** The style a surface renders: category rule, else the legacy surface map. */
+export function styleForSurface(group: GroupDef, surface?: string): string {
+  if (surface !== undefined) {
+    const category = group.categoryStyles[categoryForSurface(surface)];
+    if (category !== undefined) return category;
+    if (group.surfaceStyles[surface] !== undefined) {
+      return group.surfaceStyles[surface];
+    }
+  }
+  if (group.defaultStyle !== undefined) return group.defaultStyle;
   return stylesOf(group)[0];
 }
 
