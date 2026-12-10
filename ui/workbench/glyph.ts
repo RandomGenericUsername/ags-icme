@@ -24,18 +24,26 @@ function blankTexture(): Gdk.Texture {
  * a slice that paints before its corpus lands must not abort the mount queue
  * (the REQ-013 empty-corpus regression).
  */
-export function textureForSvg(svg: string): Gdk.Texture {
+export function textureForSvg(svg: string, size?: number): Gdk.Texture {
   const text = String(svg ?? "");
   if (!text.includes("<svg")) return blankTexture();
-  const cached = cache.get(text);
+  const key = size === undefined ? text : `${size}:${text}`;
+  const cached = cache.get(key);
   if (cached) return cached;
   try {
     const handle = Rsvg.Handle.new_from_data(new TextEncoder().encode(text));
-    const pixbuf = handle.get_pixbuf();
+    let pixbuf = handle.get_pixbuf();
     if (pixbuf === null) return blankTexture();
+    // A picture's natural size is the paintable's intrinsic size, so rasterise
+    // at the requested size instead of letting a 512px document inflate the
+    // widget (REQ-150: the place previews were poster-sized).
+    if (size !== undefined && size > 0) {
+      const scaled = pixbuf.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR);
+      if (scaled !== null) pixbuf = scaled;
+    }
     const texture = Gdk.Texture.new_for_pixbuf(pixbuf);
     if (cache.size > 512) cache.clear();
-    cache.set(text, texture);
+    cache.set(key, texture);
     return texture;
   } catch {
     return blankTexture();
@@ -45,7 +53,7 @@ export function textureForSvg(svg: string): Gdk.Texture {
 /** A true-size icon picture (28px in the bar, 20px in the panel). */
 export function iconPicture(svg: string, size: number): Gtk.Picture {
   return new Gtk.Picture({
-    paintable: textureForSvg(svg),
+    paintable: textureForSvg(svg, size),
     content_fit: Gtk.ContentFit.CONTAIN,
     width_request: size,
     height_request: size,
