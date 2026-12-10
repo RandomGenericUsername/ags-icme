@@ -183,6 +183,25 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     return engine.groups[groupId]?.group ?? groupId;
   }
 
+  function friendlyName(id: string): string {
+    const known: Record<string, string> = {
+      wifi: "Wi-Fi",
+      "wifi-status": "Wi-Fi status",
+      "wifi-radio": "Wi-Fi radio",
+      "bluetooth-signal": "Bluetooth signal",
+      "app-icons": "App icons",
+      "power-menu": "Power menu",
+      "power-mode": "Power mode",
+      media: "Media transport",
+      "wallpaper-progress": "Wallpaper progress",
+      "wallpaper-selector": "Wallpaper selector",
+      "capture-tool": "Capture tool",
+      "email-client": "Email",
+      "bluetooth": "Bluetooth",
+    };
+    return known[id] ?? humanize(id);
+  }
+
   function humanize(id: string): string {
     const cut = id.replace(/^panel-/, "").replace(/^bar-/, "").replace(/^row-/, "");
     const words = cut.replace(/[-_]+/g, " ").trim().split(/\s+/);
@@ -272,9 +291,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       box.append(label("The places are the bar's rows and every row inside a panel.", "wb-note", true));
       return box;
     }
-    box.append(label(`${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
+    box.append(label(selectedPanelLabel === "Bar" ? "Bar" : `${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
     const group = engine.groups[slot.group];
-    box.append(label(`Shows ${group?.group ?? slot.group}`, "wb-ins-title"));
+    box.append(label(`Shows ${friendlyName(slot.group)}`, "wb-ins-title"));
     box.append(
       label(
         "This place decides only which icon it shows; its drawing follows where it lives (bar or panel).",
@@ -289,11 +308,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const art = variant === "" ? "" : engine.renderState(slot.group, slot.state ?? group?.variants[variant]?.state ?? variant, variant, surface, style);
       const chip = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, css_classes: ["wb-chip"] });
       chip.append(label(surface === "wallpaper" ? "In the bar" : "In panels", "wb-note", false));
-      chip.append(art === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 26));
+      chip.append(art === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 44));
       chips.append(chip);
     }
     box.append(chips);
-    const decide = button(`Decide how ${group?.group ?? slot.group} draws →`, "wb-link", () => selectIcon(slot.group));
+    const decide = button(`Decide how ${friendlyName(slot.group)} draws →`, "wb-link", () => selectIcon(slot.group));
     box.append(decide);
     return box;
   }

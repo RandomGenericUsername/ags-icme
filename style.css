@@ -837,3 +837,10 @@ window#icon-color-mapping-editor-window {
   opacity: 0.6;
   margin-top: 12px;
 }
+
+/* Place previews: two modest chips, not full-width posters. */
+.wb-chip {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: alpha(currentColor, 0.04);
+}
