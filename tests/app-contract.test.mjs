@@ -427,9 +427,11 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(workbench, /model\.saveStaged/, "the staged emphasis comes from the footer model");
   assert.match(
     inspector,
-    /stagedStyleToast\(props\.surface, props\.style\)/,
-    "the group use-style action names its result",
+    /setCategoryStyle\(/,
+    "the where-it-draws action stages a category style",
   );
+  assert.match(inspector, /Where it draws/, "the icon view names the where-it-draws setting");
+  assert.match(inspector, /categoryStyleOf\(/, "the icon view shows the current category drawing");
   assert.match(inspector, /staged \? " \*" : ""/, "a staged style tab is starred");
   assert.match(manager, /STAGED_TOAST/, "manager staging actions acknowledge themselves");
   assert.match(css, /\.wb-savebtn\.wb-save-staged\b/, "the staged save button is visually emphasised");
@@ -485,10 +487,10 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(inspector, /buttonActionFields/, "a button offers the app's actions");
   assert.match(inspector, /BUTTON_ACTION_HELP/, "the button form states the action rule");
   assert.match(inspector, /NO_REGISTERED_ACTIONS/, "an app with no actions says so in the form");
-  assert.match(inspector, /surfaceStyleAction\(/, "the group inspector offers the surface style action");
-  assert.match(inspector, /surfaceStyleSummary/, "the group inspector states the current/default style");
-  assert.match(inspector, /applyStyle\(/, "the action stages through the one engine apply");
-  assert.match(inspector, /cannot render on/, "a refused style shows the toast");
+  assert.match(inspector, /setCategoryStyle\(/, "the group inspector offers the where-it-draws action");
+  assert.match(inspector, /unsetCategoryStyle\(/, "the group inspector can return a category to the default");
+  assert.match(inspector, /categoryOverridden\(/, "the reset is offered only for an override");
+  assert.match(inspector, /is not a drawing of/, "a refused category style shows the toast");
   assert.match(inspector, /spotInspectorModel/, "the slot inspector renders the pure spot model");
   assert.match(inspector, /spot\.style\.styles/, "the slot inspector renders the spot style axis");
   assert.match(inspector, /spot\.addStyleLabel/, "the spot adds a style without the Library");

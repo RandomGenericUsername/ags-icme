@@ -452,8 +452,8 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   const tabs = new Gtk.Box({ spacing: 2, css_classes: ["wb-tabs"] });
   const tabButtons = new Map<Tab, Gtk.Button>();
   for (const [id, text] of [
-    ["library", "Library"],
-    ["consumers", "Consumers"],
+    ["consumers", "Your desktop"],
+    ["library", "Icons"],
     ["manifest", "Manifest"],
   ] as Array<[Tab, string]>) {
     const button = new Gtk.Button({ label: text, css_classes: ["wb-tab"] });

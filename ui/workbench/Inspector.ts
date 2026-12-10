@@ -149,22 +149,40 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
       true,
     ),
   );
-  const surfaceStyle = props.engine.surfaceStyleAction(group.id, props.style, props.surface);
-  if (surfaceStyle !== undefined) {
-    body.append(label(surfaceStyleSummary(surfaceStyle.current, surfaceStyle.defaultStyle), "wb-note", true));
-    if (surfaceStyle.available) {
-      const useStyle = button(surfaceStyle.label, ["wb-fbtn"], () => {
-        if (!props.engine.applyStyle(group.id, props.style, props.surface)) {
-          props.onToast(`${props.style} cannot render on ${props.surface}`);
+  body.append(section("Where it draws"));
+  for (const category of ["bar", "panel"] as const) {
+    const current = props.engine.categoryStyleOf(group.id, category);
+    const row = new Gtk.Box({ spacing: 5, css_classes: ["wb-axis"] });
+    row.append(label(category === "bar" ? "In the bar" : "In panels", "wb-note", false));
+    for (const style of group.styles) {
+      const pick = button(style, ["wb-axisbtn"], () => {
+        if (!props.engine.setCategoryStyle(group.id, category, style)) {
+          props.onToast(`${style} is not a drawing of ${group.id}`);
           return;
         }
         props.onChanged();
-        props.onToast(stagedStyleToast(props.surface, props.style));
+        props.onToast(`${group.id}: ${category === "bar" ? "the bar" : "panels"} now draw ${style}`);
       });
-      if (surfaceStyle.staged) useStyle.add_css_class("wb-staged-new");
-      body.append(useStyle);
+      if (style === current) pick.add_css_class("wb-sel");
+      row.append(pick);
     }
+    if (props.engine.categoryOverridden(group.id, category)) {
+      const reset = button("use default", ["wb-fbtn"], () => {
+        props.engine.unsetCategoryStyle(group.id, category);
+        props.onChanged();
+        props.onToast(`${group.id}: ${category === "bar" ? "the bar" : "panels"} back to the default drawing`);
+      });
+      row.append(reset);
+    }
+    body.append(row);
   }
+  body.append(
+    label(
+      "A place follows where it lives; the place itself never picks a drawing.",
+      "wb-note",
+      true,
+    ),
+  );
 
   body.append(section(`States - ${props.style}`));
   const grid = new Gtk.Grid({ column_spacing: 8, row_spacing: 8, column_homogeneous: true });

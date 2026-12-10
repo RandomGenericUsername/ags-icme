@@ -1527,6 +1527,22 @@ export class Workbench {
     return true;
   }
 
+  /** The style a category currently renders (staged, then the corpus rule). */
+  categoryStyleOf(groupName: string, category: "bar" | "panel"): string {
+    const group = this.groups[groupName];
+    if (!group) return IMPLICIT_STYLE;
+    const staged = this.stagedCategoryStyles[groupName];
+    if (staged !== undefined && Object.prototype.hasOwnProperty.call(staged, category)) {
+      return staged[category] ?? (group.defaultStyle ?? stylesOf(group)[0]);
+    }
+    return styleForCategory(group, category);
+  }
+
+  /** True when the corpus (not the default) carries a category override. */
+  categoryOverridden(groupName: string, category: "bar" | "panel"): boolean {
+    return this.groups[groupName]?.categoryStyles[category] !== undefined;
+  }
+
   /** Clear a category override: it follows `default_style`, else `styles[0]`. */
   unsetCategoryStyle(groupName: string, category: "bar" | "panel"): boolean {
     const group = this.groups[groupName];
