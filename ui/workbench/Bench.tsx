@@ -391,6 +391,20 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
 
   loadCorpus();
   reloadManifests();
+  // Open on a real place so the pane is never empty: the network icon is the
+  // one every session touches (state ladder, bar and panel drawings).
+  for (const consumer of consumers) {
+    if (consumer.id !== "bar") continue;
+    for (const panel of consumer.panels) {
+      const target = panel.slots.find((slot) => slot.id === "bar-network") ?? panel.slots[0];
+      if (target !== undefined) {
+        selectedSlot = target;
+        selectedPanelLabel = "Bar";
+        selectedConsumerLabel = consumer.label;
+        break;
+      }
+    }
+  }
   renderAll();
   return overlay;
 }
