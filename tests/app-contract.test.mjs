@@ -597,8 +597,13 @@ test("the edit target is persistent, validated and named in the footer", () => {
   assert.match(copy, /targetFooterLabel/);
   assert.match(
     copy,
-    /Saved to the repo\. Provisioning deploys the pinned tag; tag \+ bump the pin to keep it\./,
+    /Kept in the repo\. Package as release \(tag \+ pin\) is the step that makes it permanent\./,
     "the repo promotion note is the plain next step",
+  );
+  assert.match(
+    copy,
+    /Try it: Apply to desktop is live now and the next provision reverts it\./,
+    "the temporary path says it reverts",
   );
   assert.match(copy, /savePromotionNote/);
   assert.match(workbench, /targetFooterLabel\(/);

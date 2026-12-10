@@ -149,7 +149,7 @@ export const FOOTER_META = "icon edits only - app layout stays with the app";
 
 /** The drawer note after save, replacing the corpus/git/pin jargon. */
 export const SAVE_PROMOTION_NOTE =
-  "Saving updates your icon files. Publishing them to the system stays a separate step.";
+  "Keep it: this save writes the repo checkout. Try it: Apply to desktop is live now and the next provision reverts it.";
 
 // ---------------------------------------------------------------------------
 // Edit target (REQ-028)
@@ -189,7 +189,7 @@ export const TARGET_INVALID_REPO =
 
 /** After a repo save the bench states the promotion step plainly. */
 export const SAVE_PROMOTION_REPO =
-  "Saved to the repo. Provisioning deploys the pinned tag; tag + bump the pin to keep it.";
+  "Kept in the repo. Package as release (tag + pin) is the step that makes it permanent.";
 
 /** The drawer note for the current target. */
 export function savePromotionNote(target: EditTarget): string {

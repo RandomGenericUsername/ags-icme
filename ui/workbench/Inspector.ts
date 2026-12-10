@@ -213,6 +213,44 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
     body.append(label("This style has no art yet. Import art to fill it.", "wb-note", true));
   } else {
     body.append(grid);
+    const missing: Array<{ state: string }> = [];
+    if (corpus) {
+      for (const state of props.engine.stateKeys(group.id)) {
+        if (!props.engine.tilesForStyle(group.id, props.style).some((tile) => tile.state === state && tile.hasRow)) {
+          missing.push({ state });
+        }
+      }
+    }
+    if (missing.length > 0) {
+      body.append(section("Missing drawings - what a hole shows"));
+      for (const entry of missing) {
+        const rowBox = new Gtk.Box({ spacing: 6, css_classes: ["wb-axis"] });
+        rowBox.append(label(entry.state, "wb-note", false));
+        const current = props.engine.substitutionOf(group.id, entry.state, props.style);
+        const options = ["default", ...group.styles.filter((style) => style !== props.style), "not_drawn"];
+        const at = Math.max(0, options.indexOf(current));
+        const next = options[(at + 1) % options.length];
+        const shows = button(
+          current === "default" ? "shows the default drawing" : current === "not_drawn" ? "shows nothing" : `shows the ${current} drawing`,
+          ["wb-axisbtn"],
+          () => {
+            if (next === "default") {
+              props.engine.unsetSubstitution(group.id, `${entry.state}/${props.style}`);
+            } else if (props.engine.setSubstitution(group.id, `${entry.state}/${props.style}`, next)) {
+              // staged
+            } else {
+              props.onToast(`${next} cannot fill ${entry.state}/${props.style}`);
+              return;
+            }
+            props.onChanged();
+            props.onToast(`${group.id}: ${entry.state} x ${props.style} now ${next === "default" ? "uses the default drawing" : next === "not_drawn" ? "shows nothing" : `shows the ${next} drawing`}`);
+          },
+        );
+        rowBox.append(shows);
+        body.append(rowBox);
+      }
+      body.append(label("Nothing is silent: a missing drawing follows the default or your explicit choice.", "wb-note", true));
+    }
   }
 
   body.append(section("Used by"));

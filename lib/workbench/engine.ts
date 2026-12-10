@@ -44,6 +44,7 @@ import {
   rowForState,
   styleForCategory,
   styleForSurface,
+  substituteFor,
   stylesOf,
   variantsOf,
   type Corpus,
@@ -1583,6 +1584,19 @@ export class Workbench {
         `   # itr manifest substitution-set --cell ${cell} --to ${target}`,
     });
     return true;
+  }
+
+  /** What a missing cell currently shows: default, a style, or not_drawn. */
+  substitutionOf(groupName: string, state: string, style: string): string {
+    const group = this.groups[groupName];
+    if (!group) return "default";
+    const staged = this.stagedSubstitutions[groupName]?.[`${state}/${style}`];
+    if (staged === null) return "default";
+    if (typeof staged === "string") return staged;
+    const answer = substituteFor(group, state, style);
+    if (answer.kind === "not_drawn") return "not_drawn";
+    if (answer.kind === "style" && answer.style !== style) return answer.style;
+    return "default";
   }
 
   /** Clear a substitution: the cell prefills the default drawing again. */
