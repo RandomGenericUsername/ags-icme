@@ -33,7 +33,10 @@ import {
   manifestAddStyle,
   manifestAddVariant,
   manifestDeleteVariant,
+  manifestSetCategoryStyle,
   manifestSetSurfaceStyle,
+  manifestSubstitutionSet,
+  manifestSubstitutionUnset,
   mappingSet,
   mappingUnset,
   templateSetPlaceholder,
@@ -125,6 +128,14 @@ function stepLabel(write: WriteInstruction): string {
       return `${write.group}[${write.surface}]=${write.style}`;
     case "surfaceStyleUnset":
       return `${write.group}[${write.surface}]=<default>`;
+    case "categoryStyle":
+      return `${write.group}[${write.category}]=${write.style}`;
+    case "categoryStyleUnset":
+      return `${write.group}[${write.category}]=<default>`;
+    case "substitution":
+      return `${write.group}[${write.cell}]=${write.target}`;
+    case "substitutionUnset":
+      return `${write.group}[${write.cell}]=<default>`;
     case "template":
       return write.templateRel;
     case "variant":
@@ -185,6 +196,37 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
               group: write.group,
               surface: write.surface,
               unset: true,
+            });
+            break;
+          case "categoryStyle":
+            await manifestSetCategoryStyle({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              category: write.category,
+              style: write.style,
+            });
+            break;
+          case "categoryStyleUnset":
+            await manifestSetCategoryStyle({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              category: write.category,
+              unset: true,
+            });
+            break;
+          case "substitution":
+            await manifestSubstitutionSet({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              cell: write.cell,
+              target: write.target,
+            });
+            break;
+          case "substitutionUnset":
+            await manifestSubstitutionUnset({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              cell: write.cell,
             });
             break;
           case "template": {

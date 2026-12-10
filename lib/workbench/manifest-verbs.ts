@@ -95,6 +95,66 @@ export function manifestDeleteVariantArgv(args: ManifestDeleteArgs): string[] {
   return ["manifest", "delete-variant", args.iconsYaml, "--group", args.group, "--variant", args.variant];
 }
 
+export interface ManifestCategoryStyleArgs {
+  iconsYaml: string;
+  group: string;
+  category: "bar" | "panel";
+  style?: string;
+  unset?: boolean;
+}
+
+/** `itr manifest set-category-style` (schema_major 3 where-it-draws). */
+export function manifestSetCategoryStyleArgv(args: ManifestCategoryStyleArgs): string[] {
+  const argv = [
+    "manifest",
+    "set-category-style",
+    args.iconsYaml,
+    "--group",
+    args.group,
+    "--category",
+    args.category,
+  ];
+  if (args.unset === true) argv.push("--unset");
+  else if (args.style !== undefined) argv.push("--style", args.style);
+  return argv;
+}
+
+export interface ManifestSubstitutionArgs {
+  iconsYaml: string;
+  group: string;
+  cell: string;
+  target?: string;
+  unset?: boolean;
+}
+
+/** `itr manifest substitution-set` (a missing cell's explicit answer). */
+export function manifestSubstitutionSetArgv(args: ManifestSubstitutionArgs): string[] {
+  const argv = [
+    "manifest",
+    "substitution-set",
+    args.iconsYaml,
+    "--group",
+    args.group,
+    "--cell",
+    args.cell,
+  ];
+  if (args.target !== undefined) argv.push("--to", args.target);
+  return argv;
+}
+
+/** `itr manifest substitution-unset` (back to the prefilled default). */
+export function manifestSubstitutionUnsetArgv(args: ManifestSubstitutionArgs): string[] {
+  return [
+    "manifest",
+    "substitution-unset",
+    args.iconsYaml,
+    "--group",
+    args.group,
+    "--cell",
+    args.cell,
+  ];
+}
+
 export function manifestSetSurfaceStyleArgv(args: ManifestSurfaceStyleArgs): string[] {
   const argv = [
     "manifest",

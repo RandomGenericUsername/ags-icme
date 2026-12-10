@@ -12,6 +12,7 @@ import { panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
 import { categoryForSurface, rowForState, styleForCategory, styleForSurface, stylesOf, substituteFor, variantsOf, artFromShow } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
+import { manifestSetCategoryStyleArgv, manifestSubstitutionSetArgv, manifestSubstitutionUnsetArgv } from "../lib/workbench/manifest-verbs.ts";
 import { normalizeSvgText, parseArt, canonicalize } from "../lib/workbench/serialize.ts";
 import {
   SPOT_STATE_OWNED_WARNING,
@@ -1311,4 +1312,39 @@ console.log("\nworkbench engine cases agree");
   const prefill = substituteFor({ ...group, substitutions: {} }, "low", "badge");
   check("a missing cell prefills the default drawing", [prefill.kind, prefill.style], ["style", "bare"]);
   check("styleForSurface prefers the category rule", styleForSurface(group, "dark-glass"), "badge");
+}
+
+// ---- schema_major 3 write ops: where-it-draws + substitutes ---------------
+{
+  check(
+    "the set-category-style argv names the category and style",
+    manifestSetCategoryStyleArgv({ iconsYaml: "/icons.yaml", group: "wifi", category: "panel", style: "badge" }),
+    ["manifest", "set-category-style", "/icons.yaml", "--group", "wifi", "--category", "panel", "--style", "badge"],
+  );
+  check(
+    "the category unset argv carries --unset",
+    manifestSetCategoryStyleArgv({ iconsYaml: "/icons.yaml", group: "wifi", category: "bar", unset: true }),
+    ["manifest", "set-category-style", "/icons.yaml", "--group", "wifi", "--category", "bar", "--unset"],
+  );
+  check(
+    "the substitution-set argv names the cell and target",
+    manifestSubstitutionSetArgv({ iconsYaml: "/icons.yaml", group: "media", cell: "shuffle/filled", target: "not_drawn" }),
+    ["manifest", "substitution-set", "/icons.yaml", "--group", "media", "--cell", "shuffle/filled", "--to", "not_drawn"],
+  );
+  check(
+    "the substitution-unset argv names only the cell",
+    manifestSubstitutionUnsetArgv({ iconsYaml: "/icons.yaml", group: "media", cell: "shuffle/filled" }),
+    ["manifest", "substitution-unset", "/icons.yaml", "--group", "media", "--cell", "shuffle/filled"],
+  );
+
+  const engine = bench();
+  check("a category style stages on the icon", engine.setCategoryStyle("bluetooth", "panel", "badge"), true);
+  check("the staged category op reaches the plan",
+    engine.writeInstructions().filter((write) => write.kind === "categoryStyle"),
+    [{ kind: "categoryStyle", group: "bluetooth", category: "panel", style: "badge" }]);
+  check("a substitution stages on the icon", engine.setSubstitution("bluetooth", "bluetooth-off/badge", "rune"), true);
+  check("the staged substitution reaches the plan",
+    engine.writeInstructions().filter((write) => write.kind === "substitution"),
+    [{ kind: "substitution", group: "bluetooth", cell: "bluetooth-off/badge", target: "rune" }]);
+  check("an undeclared substitution target is refused", engine.setSubstitution("bluetooth", "bluetooth-off/badge", "nope"), false);
 }

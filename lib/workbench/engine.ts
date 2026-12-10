@@ -42,6 +42,7 @@ import {
   buildCorpus,
   declaresStyles,
   rowForState,
+  styleForCategory,
   styleForSurface,
   stylesOf,
   variantsOf,
@@ -84,6 +85,10 @@ export type OpKind =
   | "style"
   | "surfaceStyle"
   | "surfaceStyleUnset"
+  | "categoryStyle"
+  | "categoryStyleUnset"
+  | "substitution"
+  | "substitutionUnset"
   | "delete";
 
 /** How far one placeholder edit reaches (REQ-026). */
@@ -102,6 +107,12 @@ export interface StagedOp {
   style?: string;
   /** The surface a `surfaceStyle` / `surfaceStyleUnset` op targets. */
   surface?: Surface;
+  /** The consumer category a `categoryStyle*` op targets (schema_major 3). */
+  category?: "bar" | "panel";
+  /** The `<state>/<style>` cell a `substitution*` op targets. */
+  cell?: string;
+  /** The substitution target (`not_drawn` or a declared style). */
+  target?: string;
   /** The token a `tokens` / `groupPin` op writes. */
   token?: string;
   /** The value a `groupPin` op writes (the variant map is in `yaml`). */
@@ -133,6 +144,10 @@ export type WriteInstruction =
   | { kind: "style"; group: string; style: string }
   | { kind: "surfaceStyle"; group: string; surface: Surface; style: string }
   | { kind: "surfaceStyleUnset"; group: string; surface: Surface }
+  | { kind: "categoryStyle"; group: string; category: "bar" | "panel"; style: string }
+  | { kind: "categoryStyleUnset"; group: string; category: "bar" | "panel" }
+  | { kind: "substitution"; group: string; cell: string; target: string }
+  | { kind: "substitutionUnset"; group: string; cell: string }
   | {
       kind: "template";
       group: string;
@@ -544,6 +559,8 @@ export class Workbench {
   private stagedPinScopes: Record<string, Record<string, PinScope>> = {};
   /** Pending `surface_styles[surface]` selections; null = `--unset`. */
   private stagedSurfaceStyles: Record<string, Record<string, string | null>> = {};
+  private stagedCategoryStyles: Record<string, Record<string, string | null>> = {};
+  private stagedSubstitutions: Record<string, Record<string, string | null>> = {};
   /** Pending token insertions into an existing template (template -> pin). */
   private stagedPlaceholders: Record<
     string,
@@ -1486,6 +1503,91 @@ export class Workbench {
     return true;
   }
 
+  /**
+   * Stage the style a consumer category renders (`category_styles`, schema 3).
+   * The category is where the place lives; every consumer of the icon follows.
+   */
+  setCategoryStyle(groupName: string, category: "bar" | "panel", style: string): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    if (!this.stylesOf(groupName).includes(style)) return false;
+    if (styleForCategory(group, category) === style) return true;
+    this.stagedCategoryStyles[groupName] ??= {};
+    this.stagedCategoryStyles[groupName][category] = style;
+    this.pushOp({
+      kind: "categoryStyle",
+      group: groupName,
+      category,
+      style,
+      sentence: `${groupName} - ${category === "bar" ? "the bar" : "panels"} render style ${style}`,
+      yaml:
+        `${groupName}:\n  category_styles:\n    ${category}: ${style}` +
+        `   # itr manifest set-category-style --category ${category} --style ${style}`,
+    });
+    return true;
+  }
+
+  /** Clear a category override: it follows `default_style`, else `styles[0]`. */
+  unsetCategoryStyle(groupName: string, category: "bar" | "panel"): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    if (group.categoryStyles[category] === undefined) return false;
+    this.stagedCategoryStyles[groupName] ??= {};
+    this.stagedCategoryStyles[groupName][category] = null;
+    this.pushOp({
+      kind: "categoryStyleUnset",
+      group: groupName,
+      category,
+      sentence: `${groupName} - ${category === "bar" ? "the bar" : "panels"} back to the default drawing`,
+      yaml:
+        `${groupName}:\n  category_styles:\n    # ${category}: removed` +
+        `   # itr manifest set-category-style --category ${category} --unset`,
+    });
+    return true;
+  }
+
+  /** Answer a missing `<state>/<style>` cell explicitly (schema 3). */
+  setSubstitution(groupName: string, cell: string, target: string): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    const [state, style] = cell.split("/");
+    if (!state || !style) return false;
+    if (!this.stylesOf(groupName).includes(style)) return false;
+    if (target !== "not_drawn" && !this.stylesOf(groupName).includes(target)) return false;
+    this.stagedSubstitutions[groupName] ??= {};
+    this.stagedSubstitutions[groupName][cell] = target;
+    this.pushOp({
+      kind: "substitution",
+      group: groupName,
+      cell,
+      target,
+      sentence: `${groupName} - ${state} x ${style} shows ${target === "not_drawn" ? "nothing (not drawn)" : `the ${target} drawing`}`,
+      yaml:
+        `${groupName}:\n  substitutions:\n    ${cell}: ${target}` +
+        `   # itr manifest substitution-set --cell ${cell} --to ${target}`,
+    });
+    return true;
+  }
+
+  /** Clear a substitution: the cell prefills the default drawing again. */
+  unsetSubstitution(groupName: string, cell: string): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    if (group.substitutions[cell] === undefined) return false;
+    this.stagedSubstitutions[groupName] ??= {};
+    this.stagedSubstitutions[groupName][cell] = null;
+    this.pushOp({
+      kind: "substitutionUnset",
+      group: groupName,
+      cell,
+      sentence: `${groupName} - ${cell} back to the default drawing`,
+      yaml:
+        `${groupName}:\n  substitutions:\n    # ${cell}: removed` +
+        `   # itr manifest substitution-unset --cell ${cell}`,
+    });
+    return true;
+  }
+
   /** Guarded delete: art mapped by a state is fixed resolution data. */
   deleteVariant(groupName: string, variant: string): { ok: boolean; reason?: string } {
     const group = this.groups[groupName];
@@ -2320,6 +2422,21 @@ export class Workbench {
       }
     }
 
+    for (const [group, categories] of Object.entries(this.stagedCategoryStyles)) {
+      for (const [category, style] of Object.entries(categories)) {
+        const resolved = category as "bar" | "panel";
+        if (style === null) writes.push({ kind: "categoryStyleUnset", group, category: resolved });
+        else writes.push({ kind: "categoryStyle", group, category: resolved, style });
+      }
+    }
+
+    for (const [group, cells] of Object.entries(this.stagedSubstitutions)) {
+      for (const [cell, target] of Object.entries(cells)) {
+        if (target === null) writes.push({ kind: "substitutionUnset", group, cell });
+        else writes.push({ kind: "substitution", group, cell, target });
+      }
+    }
+
     for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
       for (const [style, art] of Object.entries(styles)) {
         for (const [state, loaded] of Object.entries(art)) {
@@ -2598,6 +2715,28 @@ export class Workbench {
             issues.push(`unsafe placeholder token '${write.token}'`);
           }
           break;
+        case "categoryStyle":
+        case "categoryStyleUnset":
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (write.category !== "bar" && write.category !== "panel") {
+            issues.push(`unknown consumer category '${String(write.category)}'`);
+          }
+          if (write.kind === "categoryStyle" && !this.stylesOf(write.group).includes(write.style)) {
+            issues.push(`category style '${write.style}' is not declared by '${write.group}'`);
+          }
+          break;
+        case "substitution":
+        case "substitutionUnset":
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (!/^[^/]+\/[^/]+$/.test(write.cell)) {
+            issues.push(`unsafe substitution cell '${write.cell}' (expected <state>/<style>)`);
+          }
+          if (write.kind === "substitution" && write.target !== "not_drawn") {
+            if (!this.stylesOf(write.group).includes(write.target)) {
+              issues.push(`substitution target '${write.target}' is not declared by '${write.group}'`);
+            }
+          }
+          break;
         case "delete":
           if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
           if (!isValidName(write.variant)) issues.push(`unsafe variant name '${write.variant}'`);
@@ -2654,6 +2793,23 @@ export class Workbench {
         else group.surfaceStyles[surface] = style;
       }
     }
+    for (const [groupName, categories] of Object.entries(this.stagedCategoryStyles)) {
+      const group = this.groups[groupName];
+      if (!group) continue;
+      for (const [category, style] of Object.entries(categories)) {
+        if (style === null) delete group.categoryStyles[category];
+        else group.categoryStyles[category] = style;
+      }
+    }
+    for (const [groupName, cells] of Object.entries(this.stagedSubstitutions)) {
+      const group = this.groups[groupName];
+      if (!group) continue;
+      for (const [cell, target] of Object.entries(cells)) {
+        if (target === null) delete group.substitutions[cell];
+        else group.substitutions[cell] = target;
+      }
+    }
+
     for (const [groupName, styles] of Object.entries(this.stagedStyleArt)) {
       this.savedStyleArt[groupName] ??= {};
       const group = this.groups[groupName];

@@ -11,13 +11,18 @@ import {
   manifestAddStyleArgv,
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
+  manifestSetCategoryStyleArgv,
   manifestSetSurfaceStyleArgv,
+  manifestSubstitutionSetArgv,
+  manifestSubstitutionUnsetArgv,
   mappingSetArgv,
   mappingUnsetArgv,
   templateSetPlaceholderArgv,
+  type ManifestCategoryStyleArgs,
   type ManifestDeleteArgs,
   type ManifestGroupArgs,
   type ManifestStyleArgs,
+  type ManifestSubstitutionArgs,
   type ManifestSurfaceStyleArgs,
   type ManifestVariantArgs,
   type MappingUnsetArgs,
@@ -253,7 +258,10 @@ export {
   manifestAddStyleArgv,
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
+  manifestSetCategoryStyleArgv,
   manifestSetSurfaceStyleArgv,
+  manifestSubstitutionSetArgv,
+  manifestSubstitutionUnsetArgv,
   mappingSetArgv,
   mappingUnsetArgv,
 } from "./workbench/manifest-verbs.ts";
@@ -295,4 +303,19 @@ export function manifestDeleteVariant(args: ManifestDeleteArgs): Promise<void> {
 /** Select (or `unset`) the style a surface renders: `surface_styles[surface]`. */
 export function manifestSetSurfaceStyle(args: ManifestSurfaceStyleArgs): Promise<void> {
   return runVerb(manifestSetSurfaceStyleArgv(args));
+}
+
+/** Select (or `unset`) the style a consumer category renders. */
+export function manifestSetCategoryStyle(args: ManifestCategoryStyleArgs): Promise<void> {
+  return runVerb(manifestSetCategoryStyleArgv(args));
+}
+
+/** Answer a missing `<state>/<style>` cell explicitly. */
+export function manifestSubstitutionSet(args: ManifestSubstitutionArgs): Promise<void> {
+  return runVerb(manifestSubstitutionSetArgv(args));
+}
+
+/** Clear a substitution (the cell prefills the default drawing again). */
+export function manifestSubstitutionUnset(args: ManifestSubstitutionArgs): Promise<void> {
+  return runVerb(manifestSubstitutionUnsetArgv(args));
 }
