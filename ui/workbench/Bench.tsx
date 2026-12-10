@@ -184,10 +184,25 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function humanize(id: string): string {
-    const cut = id.replace(/^panel-/, "").replace(/^bar-/, "bar ");
+    const cut = id.replace(/^panel-/, "").replace(/^bar-/, "").replace(/^row-/, "");
     const words = cut.replace(/[-_]+/g, " ").trim().split(/\s+/);
     const first = words.shift() ?? cut;
     return [first.charAt(0).toUpperCase() + first.slice(1), ...words].join(" ");
+  }
+
+  /** The glyph a place currently shows, at its surface, as a small picture. */
+  function placeGlyph(slot: UsageSlot): Gtk.Widget {
+    const group = engine.groups[slot.group];
+    if (group === undefined) return label("?", "wb-place-family");
+    const style = engine.styleOf(slot.group, slot.surface);
+    const variant =
+      slot.variant ??
+      engine.variantFor(slot.group, slot.state ?? "", slot.surface) ??
+      Object.keys(group.variants)[0];
+    if (variant === undefined) return label("?", "wb-place-family");
+    const state = slot.state ?? group.variants[variant]?.state ?? variant;
+    const art = engine.renderState(slot.group, state, variant, slot.surface, style);
+    return art.trim() === "" ? label("", "wb-place-family") : iconPicture(art, 18);
   }
 
   function slotLabel(slot: UsageSlot): string {
@@ -197,9 +212,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   function placeRow(consumer: UsageConsumer, panelLabel: string, slot: UsageSlot): Gtk.Widget {
     const row = new Gtk.Button({ css_classes: ["wb-place-row", ...(selectedSlot?.id === slot.id ? ["wb-sel"] : [])] });
     const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    line.append(placeGlyph(slot));
     line.append(label(slotLabel(slot), "wb-place-name"));
     line.append(new Gtk.Box({ hexpand: true }));
-    line.append(label(iconLabel(slot.group), "wb-place-family"));
     row.set_child(line);
     row.connect("clicked", () => selectPlace(consumer, panelLabel, slot));
     return row;
@@ -236,6 +251,10 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     for (const groupId of groups) {
       const row = new Gtk.Button({ css_classes: ["wb-place-row", ...(selectedGroup === groupId ? ["wb-sel"] : [])] });
       const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      const group = engine.groups[groupId];
+      const first = group === undefined ? undefined : Object.keys(group.variants)[0];
+      const art = first === undefined ? "" : engine.renderState(groupId, group?.variants[first]?.state ?? first, first, "wallpaper", engine.styleOf(groupId, "wallpaper"));
+      if (art.trim() !== "") line.append(iconPicture(art, 18));
       line.append(label(humanize(groupId), "wb-place-name"));
       line.append(new Gtk.Box({ hexpand: true }));
       line.append(label(groupId, "wb-place-family"));
