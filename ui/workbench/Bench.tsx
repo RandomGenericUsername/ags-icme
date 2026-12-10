@@ -28,12 +28,14 @@ import {
   buildLibrary,
   buildUsage,
   loadConsumerManifests,
+  prepareSlotEdit,
   type LibraryGroup,
   type LibrarySection,
   type UsageConsumer,
   type UsageSlot,
 } from "../../lib/workbench/manifests.ts";
 import { groupInspector } from "./Inspector";
+import { applyToDesktop } from "./apply-gio.ts";
 import { iconPicture } from "./glyph.ts";
 import { createWorkbenchWriter } from "./save-gio.ts";
 import { targetFooterLabel } from "../../lib/workbench/copy.ts";
@@ -48,7 +50,8 @@ function button(text: string, css: string | string[], onClick: () => void): Gtk.
 
 export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let descriptor = readWorkbenchDescriptor();
-  let consumers: UsageConsumer[] = buildUsage(loadConsumerManifests(readManifestFiles().files).manifests);
+  let manifestLoad = loadConsumerManifests(readManifestFiles().files);
+  let consumers: UsageConsumer[] = buildUsage(manifestLoad.manifests);
   let library: LibrarySection[] = [];
   let corpusTarget: string | null = null;
 
@@ -150,7 +153,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function reloadManifests(): void {
-    consumers = buildUsage(loadConsumerManifests(readManifestFiles().files).manifests);
+    manifestLoad = loadConsumerManifests(readManifestFiles().files);
+    consumers = buildUsage(manifestLoad.manifests);
     library = buildLibrary(engine.groups, null, {}).sections;
   }
 
@@ -283,6 +287,29 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
   }
 
+  function assignGroup(slot: UsageSlot, next: string): void {
+    const manifest = manifestLoad.manifests.find((entry) => entry.id === slot.consumer);
+    if (manifest === undefined) {
+      toast("the app's declaration is not loaded");
+      return;
+    }
+    const prepared = prepareSlotEdit(manifest, slot.id, next, engine.groups);
+    if (!prepared.ok) {
+      toast(prepared.reason);
+      renderAll();
+      return;
+    }
+    const result = applyToDesktop(slot.consumer, prepared.prepared, engine.groups, manifestLoad.registries[slot.consumer]);
+    if (!result.ok) {
+      toast(`refused: ${result.issues.join("; ")}`);
+      renderAll();
+      return;
+    }
+    toast(`Shows ${friendlyName(next)} — live now, reverts at the next provision`);
+    reloadManifests();
+    renderAll();
+  }
+
   function placePane(): Gtk.Widget {
     const slot = selectedSlot;
     const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 8, css_classes: ["wb-inspector"] });
@@ -293,7 +320,19 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
     box.append(label(selectedPanelLabel === "Bar" ? "Bar" : `${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
     const group = engine.groups[slot.group];
-    box.append(label(`Shows ${friendlyName(slot.group)}`, "wb-ins-title"));
+    const groupNames = Object.keys(engine.groups).sort((left, right) => friendlyName(left).localeCompare(friendlyName(right)));
+    const current = groupNames.indexOf(slot.group);
+    const drop = new Gtk.DropDown({ model: Gtk.StringList.new(groupNames.map((name) => friendlyName(name))) });
+    if (current >= 0) drop.set_selected(current);
+    drop.connect("notify::selected", () => {
+      const next = groupNames[drop.get_selected()];
+      if (next === undefined || next === slot.group) return;
+      assignGroup(slot, next);
+    });
+    const showsRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 10 });
+    showsRow.append(label("Shows", "wb-ins-title"));
+    showsRow.append(drop);
+    box.append(showsRow);
     box.append(
       label(
         "This place decides only which icon it shows; its drawing follows where it lives (bar or panel).",
@@ -306,9 +345,10 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const style = engine.styleOf(slot.group, surface);
       const variant = slot.variant ?? engine.variantFor(slot.group, slot.state ?? "", surface) ?? Object.keys(group?.variants ?? {})[0] ?? "";
       const art = variant === "" ? "" : engine.renderState(slot.group, slot.state ?? group?.variants[variant]?.state ?? variant, variant, surface, style);
-      const chip = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, css_classes: ["wb-chip"] });
+      const chip = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, css_classes: ["wb-chip"] });
+      chip.set_size_request(180, 56);
       chip.append(label(surface === "wallpaper" ? "In the bar" : "In panels", "wb-note", false));
-      chip.append(art === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 44));
+      chip.append(art === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 40));
       chips.append(chip);
     }
     box.append(chips);
