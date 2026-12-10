@@ -804,3 +804,36 @@ window#icon-color-mapping-editor-window {
 .wb-ins-row { padding: 5px 0; border-bottom: 1px solid alpha(@on_surface, 0.06); }
 .wb-code { font-family: monospace; font-size: 10.5px; color: @on_surface_variant; background-color: alpha(@on_surface, 0.04); border-radius: 9px; padding: 10px 11px; }
 .wb-tok-origin { color: @on_surface_variant; font-size: 9.5px; }
+
+/* The new workbench places tree (REQ-150 6.1): flat rows, human labels. */
+.wb-place-row {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.wb-place-row:hover {
+  background: alpha(currentColor, 0.06);
+}
+.wb-place-row.wb-sel {
+  background: alpha(currentColor, 0.10);
+}
+.wb-place-name {
+  font-size: 13px;
+}
+.wb-place-family {
+  font-size: 11px;
+  opacity: 0.55;
+}
+.wb-panel-head {
+  font-weight: 600;
+  margin-top: 6px;
+}
+.wb-side-section {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+  margin-top: 12px;
+}

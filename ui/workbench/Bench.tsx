@@ -183,24 +183,48 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     return engine.groups[groupId]?.group ?? groupId;
   }
 
+  function humanize(id: string): string {
+    const cut = id.replace(/^panel-/, "").replace(/^bar-/, "bar ");
+    const words = cut.replace(/[-_]+/g, " ").trim().split(/\s+/);
+    const first = words.shift() ?? cut;
+    return [first.charAt(0).toUpperCase() + first.slice(1), ...words].join(" ");
+  }
+
+  function slotLabel(slot: UsageSlot): string {
+    return slot.text !== undefined && slot.text.trim() !== "" ? slot.text : humanize(slot.id);
+  }
+
+  function placeRow(consumer: UsageConsumer, panelLabel: string, slot: UsageSlot): Gtk.Widget {
+    const row = new Gtk.Button({ css_classes: ["wb-place-row", ...(selectedSlot?.id === slot.id ? ["wb-sel"] : [])] });
+    const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    line.append(label(slotLabel(slot), "wb-place-name"));
+    line.append(new Gtk.Box({ hexpand: true }));
+    line.append(label(iconLabel(slot.group), "wb-place-family"));
+    row.set_child(line);
+    row.connect("clicked", () => selectPlace(consumer, panelLabel, slot));
+    return row;
+  }
+
   function renderSidebar(): void {
     clearHost(sideHost);
     sideHost.append(label("Your desktop", "wb-inv-title"));
     sideHost.append(label("A place shows an icon. It never picks a drawing.", "wb-inv-notice", true));
-    for (const consumer of consumers) {
-      sideHost.append(label(consumer.label, "wb-inv-name"));
+    const places = consumers.filter((consumer) => consumer.id === "bar");
+    for (const consumer of places) {
       for (const panel of consumer.panels) {
-        const expander = new Gtk.Expander({ label: panel.label, expanded: true, css_classes: ["wb-inv-row", "wb-panel"] });
-        const rows = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, margin_start: 12 });
-        for (const slot of panel.slots) {
-          const row = button(
-            `${slot.id}  ·  ${iconLabel(slot.group)}`,
-            ["wb-inv-row", ...(selectedSlot?.id === slot.id ? ["wb-sel"] : [])],
-            () => selectPlace(consumer, panel.label, slot),
-          );
-          row.set_halign(Gtk.Align.FILL);
-          rows.append(row);
+        const isBarStrip = panel.id.endsWith(":slots");
+        if (isBarStrip) {
+          sideHost.append(label("Bar", "wb-inv-name"));
+          for (const slot of panel.slots) sideHost.append(placeRow(consumer, "Bar", slot));
+          continue;
         }
+        const expander = new Gtk.Expander({
+          label: panel.label.replace(/ popup$/i, ""),
+          expanded: true,
+          css_classes: ["wb-panel-head"],
+        });
+        const rows = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, margin_start: 14 });
+        for (const slot of panel.slots) rows.append(placeRow(consumer, panel.label, slot));
         expander.set_child(rows);
         sideHost.append(expander);
       }
@@ -210,12 +234,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     sideHost.append(label("An icon owns its drawings, colors and where it draws.", "wb-inv-notice", true));
     const groups = Object.keys(engine.groups).sort();
     for (const groupId of groups) {
-      const row = button(
-        groupId,
-        ["wb-inv-row", ...(selectedGroup === groupId ? ["wb-sel"] : [])],
-        () => selectIcon(groupId),
-      );
-      row.set_halign(Gtk.Align.FILL);
+      const row = new Gtk.Button({ css_classes: ["wb-place-row", ...(selectedGroup === groupId ? ["wb-sel"] : [])] });
+      const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      line.append(label(humanize(groupId), "wb-place-name"));
+      line.append(new Gtk.Box({ hexpand: true }));
+      line.append(label(groupId, "wb-place-family"));
+      row.set_child(line);
+      row.connect("clicked", () => selectIcon(groupId));
       sideHost.append(row);
     }
   }
