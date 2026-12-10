@@ -403,7 +403,7 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     mtimeOf,
   });
 
-  let tab: Tab = "library";
+  let tab: Tab = "consumers";
   let selectedGroup: string | null = null;
   let selectedStyle = "default";
   let selectedSurface: Surface = "wallpaper";
@@ -468,8 +468,6 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     tabButtons.set(id, button);
     tabs.append(button);
   }
-  root.append(tabs);
-
   const toolbar = new Gtk.Box({ spacing: 6, css_classes: ["wb-toolbar"] });
   const searchEntry = new Gtk.Entry({ placeholder_text: "filter icons or spots", hexpand: true });
   searchEntry.connect("changed", () => {
@@ -511,6 +509,30 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
     width_request: 420,
     vexpand: true,
   });
+  const sections = new Gtk.Box({ spacing: 2, css_classes: ["wb-tabs"] });
+  for (const [id, text] of [
+    ["consumers", "Your desktop"],
+    ["library", "Icons"],
+    ["manifest", "Manifest"],
+  ] as Array<[Tab, string]>) {
+    const already = tabButtons.get(id);
+    if (already !== undefined) {
+      sections.append(already);
+      continue;
+    }
+    const button = new Gtk.Button({ label: text, css_classes: ["wb-tab"] });
+    button.connect("clicked", () => {
+      tab = id;
+      showingManager = false;
+      managerFromSpot = false;
+      manager.setBack(null);
+      form = null;
+      render();
+    });
+    tabButtons.set(id, button);
+    sections.append(button);
+  }
+  left.append(sections);
   const leftTitle = new Gtk.Label({ label: LIBRARY_HEADING, css_classes: ["wb-inv-title"], xalign: 0 });
   left.append(leftTitle);
   const treeHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, css_classes: ["wb-inv-tree"] });
@@ -1054,6 +1076,9 @@ export function WorkbenchView(props: WorkbenchProps): Gtk.Widget {
   function renderTree(): void {
     clearHost(treeHost);
     expanders.clear();
+    leftTitle.set_label(
+      tab === "consumers" ? "Your desktop" : tab === "library" ? "Icons" : "Manifest",
+    );
     for (const message of noticesForTree()) {
       treeHost.append(
         new Gtk.Label({ label: message, css_classes: ["wb-inv-notice"], wrap: true, xalign: 0, margin_start: 8, margin_end: 8 }),
