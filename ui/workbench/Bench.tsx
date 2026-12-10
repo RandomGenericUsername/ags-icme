@@ -1,0 +1,352 @@
+// The new workbench view (REQ-150 6.1). ONE screen, written to the approved
+// mockup rather than the retired library/consumers tabs:
+//
+//   sidebar  : "Your desktop" - the places (bar rows + panels as chevrons)
+//              "Icons"       - the icon families
+//   pane     : a PLACE says only what icon it shows; an ICON owns how it draws
+//   footer   : staged changes + save
+//
+// The data layer is the same engine (corpus, category styles, substitutes);
+// this module is the interface, deliberately separate from Workbench.ts so the
+// old screen stays untouched until the switch is proven.
+
+import { Gtk } from "ags/gtk4";
+import GLib from "gi://GLib?version=2.0";
+import Pango from "gi://Pango?version=1.0";
+import type { WorkbenchProps } from "./Workbench";
+import {
+  label,
+  manifestText,
+  readManifestFiles,
+  readWorkbenchCategories,
+  readWorkbenchDescriptor,
+  saveRouting,
+} from "./Workbench";
+import { Workbench, artFromShow, buildCorpus } from "../../lib/workbench/engine.ts";
+import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
+import {
+  buildLibrary,
+  buildUsage,
+  loadConsumerManifests,
+  type LibraryGroup,
+  type LibrarySection,
+  type UsageConsumer,
+  type UsageSlot,
+} from "../../lib/workbench/manifests.ts";
+import { groupInspector } from "./Inspector";
+import { iconPicture } from "./glyph.ts";
+import { createWorkbenchWriter } from "./save-gio.ts";
+import { targetFooterLabel } from "../../lib/workbench/copy.ts";
+import { parseVocabularyRoles } from "../../lib/workbench/vocabulary.ts";
+import { isSpinePath, mtimeOf, resolveTargets, vocabularyPathFor } from "../../lib/inputs.ts";
+
+function button(text: string, css: string | string[], onClick: () => void): Gtk.Button {
+  const control = new Gtk.Button({ label: text, css_classes: Array.isArray(css) ? css : [css] });
+  control.connect("clicked", onClick);
+  return control;
+}
+
+export function BenchView(props: WorkbenchProps): Gtk.Widget {
+  let descriptor = readWorkbenchDescriptor();
+  let consumers: UsageConsumer[] = buildUsage(loadConsumerManifests(readManifestFiles().files).manifests);
+  let library: LibrarySection[] = [];
+  let corpusTarget: string | null = null;
+
+  const engine = new Workbench({
+    palette: props.palette(),
+    onBusy: props.onBusy,
+    layout: descriptor.layout,
+    mtimeOf,
+  });
+
+  let selectedSlot: UsageSlot | null = null;
+  let selectedPanelLabel = "";
+  let selectedConsumerLabel = "";
+  let selectedGroup: string | null = null;
+  let selectedStyle = "default";
+  let status: Gtk.Label;
+
+  const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"], hexpand: true, vexpand: true });
+  const top = new Gtk.Box({ spacing: 10, css_classes: ["wb-top"] });
+  top.append(new Gtk.Label({ label: "Icon Workbench", css_classes: ["wb-brand"] }));
+  top.append(new Gtk.Label({ label: "your desktop's icons, in one place", css_classes: ["wb-meta"] }));
+  top.append(new Gtk.Box({ hexpand: true }));
+  root.append(top);
+
+  const body = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, hexpand: true, vexpand: true, css_classes: ["wb-inv-body"] });
+  const side = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, width_request: 360, css_classes: ["wb-inv-left"], vexpand: true });
+  const sideScroll = new Gtk.ScrolledWindow({ hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC, hexpand: true, vexpand: true });
+  const sideHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-inv-tree"] });
+  sideScroll.set_child(sideHost);
+  side.append(sideScroll);
+  body.append(side);
+
+  const right = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-manager-inner"], hexpand: true, vexpand: true });
+  const rightScroll = new Gtk.ScrolledWindow({ hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC, hexpand: true, vexpand: true, css_classes: ["wb-manager-pane"] });
+  rightScroll.set_child(right);
+  body.append(rightScroll);
+  root.append(body);
+
+  const footer = new Gtk.Box({ spacing: 8, css_classes: ["wb-footer"] });
+  const targetLabel = new Gtk.Label({ label: "", css_classes: ["wb-meta"], ellipsize: Pango.EllipsizeMode.END });
+  footer.append(targetLabel);
+  footer.append(new Gtk.Box({ hexpand: true }));
+  status = new Gtk.Label({ label: "", css_classes: ["wb-status"], xalign: 0, wrap: true });
+  footer.append(status);
+  const discard = button("Discard", "wb-ghost", () => {
+    engine.discard();
+    renderAll();
+    toast("staging discarded - the desktop never changed");
+  });
+  footer.append(discard);
+  const save = button("Save & regenerate", "wb-savebtn", () => void saveAll());
+  footer.append(save);
+  root.append(footer);
+
+  const toastLabel = new Gtk.Label({ label: "", css_classes: ["wb-toastlabel"], wrap: true });
+  const toastRevealer = new Gtk.Revealer({ transition_type: Gtk.RevealerTransitionType.CROSSFADE, reveal_child: false });
+  toastRevealer.set_child(toastLabel);
+  toastRevealer.set_halign(Gtk.Align.END);
+  toastRevealer.set_valign(Gtk.Align.START);
+  toastRevealer.set_margin_top(56);
+  toastRevealer.set_margin_end(16);
+  let toastTimer = 0;
+  function toast(message: string): void {
+    toastLabel.set_label(message);
+    toastRevealer.set_reveal_child(true);
+    if (toastTimer !== 0) GLib.source_remove(toastTimer);
+    toastTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2600, () => {
+      toastRevealer.set_reveal_child(false);
+      toastTimer = 0;
+      return GLib.SOURCE_REMOVE;
+    });
+  }
+  const overlay = new Gtk.Overlay({ vexpand: true });
+  overlay.set_child(root);
+  overlay.add_overlay(toastRevealer);
+
+  function loadCorpus(): void {
+    const current = props.inputs();
+    const loaded = props.show();
+    if (corpusTarget !== null && corpusTarget !== current.iconsYaml && engine.stagedCount() > 0) {
+      engine.discard();
+      toast("target changed - staging discarded");
+    }
+    corpusTarget = current.iconsYaml;
+    try {
+      const text = manifestText(current.iconsYaml);
+      if (text === null) throw new Error(`cannot read ${current.iconsYaml}`);
+      const rows = readManifestRows(text);
+      const art = loaded ? artFromShow(loaded) : {};
+      const vocabulary = manifestText(vocabularyPathFor(current.iconsYaml));
+      engine.setRoleVocabulary(vocabulary === null ? [] : parseVocabularyRoles(vocabulary) ?? []);
+      engine.setCorpus(buildCorpus(rows, art));
+      engine.captureSnapshot(current.iconsYaml, current.templateRoot);
+    } catch (error) {
+      toast(`corpus failed to load: ${String(error)}`);
+    }
+    const categories = readWorkbenchCategories(current);
+    library = buildLibrary(engine.groups, categories.taxonomy, {}).sections;
+  }
+
+  function reloadManifests(): void {
+    consumers = buildUsage(loadConsumerManifests(readManifestFiles().files).manifests);
+    library = buildLibrary(engine.groups, null, {}).sections;
+  }
+
+  function clearHost(host: Gtk.Box): void {
+    let child = host.get_first_child();
+    while (child !== null) {
+      const next = child.get_next_sibling();
+      host.remove(child);
+      child = next;
+    }
+  }
+
+  function selectPlace(consumer: UsageConsumer, panelLabel: string, slot: UsageSlot): void {
+    selectedSlot = slot;
+    selectedPanelLabel = panelLabel;
+    selectedConsumerLabel = consumer.label;
+    selectedGroup = null;
+    renderAll();
+  }
+
+  function selectIcon(groupId: string): void {
+    selectedGroup = groupId;
+    selectedSlot = null;
+    const group = engine.groups[groupId];
+    selectedStyle = group === undefined ? "default" : engine.styleOf(groupId, "wallpaper") ?? "default";
+    renderAll();
+  }
+
+  function iconLabel(groupId: string): string {
+    return engine.groups[groupId]?.group ?? groupId;
+  }
+
+  function renderSidebar(): void {
+    clearHost(sideHost);
+    sideHost.append(label("Your desktop", "wb-inv-title"));
+    sideHost.append(label("A place shows an icon. It never picks a drawing.", "wb-inv-notice", true));
+    for (const consumer of consumers) {
+      sideHost.append(label(consumer.label, "wb-inv-name"));
+      for (const panel of consumer.panels) {
+        const expander = new Gtk.Expander({ label: panel.label, expanded: true, css_classes: ["wb-inv-row", "wb-panel"] });
+        const rows = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, margin_start: 12 });
+        for (const slot of panel.slots) {
+          const row = button(
+            `${slot.id}  ·  ${iconLabel(slot.group)}`,
+            ["wb-inv-row", ...(selectedSlot?.id === slot.id ? ["wb-sel"] : [])],
+            () => selectPlace(consumer, panel.label, slot),
+          );
+          row.set_halign(Gtk.Align.FILL);
+          rows.append(row);
+        }
+        expander.set_child(rows);
+        sideHost.append(expander);
+      }
+    }
+    sideHost.append(new Gtk.Separator({ margin_top: 10, margin_bottom: 6 }));
+    sideHost.append(label("Icons", "wb-inv-title"));
+    sideHost.append(label("An icon owns its drawings, colors and where it draws.", "wb-inv-notice", true));
+    const groups = Object.keys(engine.groups).sort();
+    for (const groupId of groups) {
+      const row = button(
+        groupId,
+        ["wb-inv-row", ...(selectedGroup === groupId ? ["wb-sel"] : [])],
+        () => selectIcon(groupId),
+      );
+      row.set_halign(Gtk.Align.FILL);
+      sideHost.append(row);
+    }
+  }
+
+  function placePane(): Gtk.Widget {
+    const slot = selectedSlot;
+    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 8, css_classes: ["wb-inspector"] });
+    if (slot === null) {
+      box.append(label("Pick a place on the left.", "wb-ins-title"));
+      box.append(label("The places are the bar's rows and every row inside a panel.", "wb-note", true));
+      return box;
+    }
+    box.append(label(`${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
+    const group = engine.groups[slot.group];
+    box.append(label(`Shows ${group?.group ?? slot.group}`, "wb-ins-title"));
+    box.append(
+      label(
+        "This place decides only which icon it shows; its drawing follows where it lives (bar or panel).",
+        "wb-note",
+        true,
+      ),
+    );
+    const chips = new Gtk.Box({ spacing: 10, css_classes: ["wb-axis"] });
+    for (const surface of ["wallpaper", "dark-glass"] as const) {
+      const style = engine.styleOf(slot.group, surface);
+      const variant = slot.variant ?? engine.variantFor(slot.group, slot.state ?? "", surface) ?? Object.keys(group?.variants ?? {})[0] ?? "";
+      const art = variant === "" ? "" : engine.renderState(slot.group, slot.state ?? group?.variants[variant]?.state ?? variant, variant, surface, style);
+      const chip = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, css_classes: ["wb-chip"] });
+      chip.append(label(surface === "wallpaper" ? "In the bar" : "In panels", "wb-note", false));
+      chip.append(art === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 26));
+      chips.append(chip);
+    }
+    box.append(chips);
+    const decide = button(`Decide how ${group?.group ?? slot.group} draws →`, "wb-link", () => selectIcon(slot.group));
+    box.append(decide);
+    return box;
+  }
+
+  function iconPane(): Gtk.Widget {
+    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 8 });
+    const groupId = selectedGroup;
+    if (groupId === null) {
+      box.append(label("Pick an icon on the left.", "wb-ins-title"));
+      return box;
+    }
+    const section = library.find((entry) => entry.groups.some((candidate) => candidate.id === groupId));
+    const group: LibraryGroup | null = section?.groups.find((candidate) => candidate.id === groupId) ?? null;
+    if (group === null) {
+      box.append(label(`${groupId} is not in the library yet.`, "wb-note", true));
+      return box;
+    }
+    const corpus = engine.groups[groupId];
+    const styles = engine.stylesOf(groupId);
+    if (!styles.includes(selectedStyle)) selectedStyle = styles[0] ?? "default";
+    const widget = groupInspector({
+      engine,
+      group,
+      style: selectedStyle,
+      surface: "wallpaper",
+      onStyle: (next) => {
+        selectedStyle = next;
+        renderAll();
+      },
+      onDrawing: () => toast("drawing editor arrives with the place/icon editor"),
+      onOpenSlot: () => undefined,
+      onAssign: () => toast("assign runs from the place pane"),
+      onChanged: () => renderAll(),
+      onToast: (message) => toast(message),
+    });
+    box.append(widget);
+    return box;
+  }
+
+  function renderPane(): void {
+    clearHost(right);
+    if (selectedGroup !== null) right.append(iconPane());
+    else right.append(placePane());
+    status.set_label(
+      engine.stagedCount() === 0
+        ? "No staged changes."
+        : `${engine.stagedCount()} staged change${engine.stagedCount() === 1 ? "" : "s"} - Save writes the repo, then regenerate.`,
+    );
+  }
+
+  function renderAll(): void {
+    renderSidebar();
+    renderPane();
+    const inputs = props.inputs();
+    targetLabel.set_label(
+      targetFooterLabel(isSpinePath(inputs.iconsYaml) ? "installed" : "repo", props.repoRoot()),
+    );
+    renderFooter();
+  }
+
+  function renderFooter(): void {
+    discard.set_sensitive(engine.stagedCount() > 0);
+    save.set_sensitive(engine.stagedCount() > 0);
+    save.set_label(
+      engine.stagedCount() === 0
+        ? "Save & regenerate"
+        : `Save & regenerate (${engine.stagedCount()})`,
+    );
+  }
+
+  async function saveAll(): Promise<void> {
+    const current = props.inputs();
+    const route = saveRouting(current);
+    const result = await engine.save(
+      createWorkbenchWriter({
+        iconsYaml: current.iconsYaml,
+        templateDir: current.templateRoot,
+        ...(route.mirror === undefined ? {} : { mirror: route.mirror }),
+      }),
+      { iconsYaml: current.iconsYaml, templateRoot: current.templateRoot },
+    );
+    if (result.ok) engine.captureSnapshot(current.iconsYaml, current.templateRoot);
+    loadCorpus();
+    reloadManifests();
+    renderAll();
+    if (result.ok) {
+      status.set_label(`done - ${result.pipeline.join(" -> ")} - the desktop now runs your icons`);
+      toast("saved -> runtime regenerated -> apps refreshed");
+      props.onSaved();
+    } else {
+      status.set_label(`save failed: ${result.error ?? "unknown error"}`);
+      toast("save failed - staging is intact");
+    }
+  }
+
+  loadCorpus();
+  reloadManifests();
+  renderAll();
+  return overlay;
+}

@@ -19,7 +19,7 @@ import {
   paletteFingerprint,
   type RoleMap,
 } from "../lib/palette";
-import { WorkbenchView } from "./workbench/Workbench";
+import { BenchView } from "./workbench/Bench";
 
 /**
  * The manifest-instance convention: the window is `<instance>-window`, the
@@ -172,7 +172,7 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
   // window body. The legacy per-panel assembly is gone with its modules; the
   // live path is the inventory tree, the group-scoped manager and the one
   // save pipeline (REQ-016/REQ-017).
-  const workbenchRoot = WorkbenchView({
+  const workbenchRoot = BenchView({
     palette,
     inputs,
     repoRoot,

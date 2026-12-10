@@ -143,11 +143,11 @@ export interface WorkbenchProps {
  */
 const DRAWER_MAX_HEIGHT = 240;
 
-function label(text: string, css: string, wrap = false): Gtk.Label {
+export function label(text: string, css: string, wrap = false): Gtk.Label {
   return new Gtk.Label({ label: text, xalign: 0, css_classes: [css], wrap });
 }
 
-function manifestText(path: string): string | null {
+export function manifestText(path: string): string | null {
   try {
     const [ok, bytes] = GLib.file_get_contents(path);
     return ok ? new TextDecoder().decode(bytes) : null;
@@ -273,7 +273,7 @@ function manifestIdOf(path: string): string | null {
   }
 }
 
-interface LoadedManifests {
+export interface LoadedManifests {
   files: ManifestFile[];
   notices: string[];
 }
@@ -282,7 +282,7 @@ interface LoadedManifests {
  * Read the projection first and the installed app tags as the fallback.
  * The per-app registry and writable checkout always come from the app unit.
  */
-function readManifestFiles(): LoadedManifests {
+export function readManifestFiles(): LoadedManifests {
   const notices: string[] = [];
   const units = appUnits();
   const files: ManifestFile[] = [];
@@ -341,7 +341,7 @@ function readManifestFiles(): LoadedManifests {
   return { files, notices };
 }
 
-function readWorkbenchCategories(inputs: EditorInputs): { taxonomy: Taxonomy | null; notices: string[] } {
+export function readWorkbenchCategories(inputs: EditorInputs): { taxonomy: Taxonomy | null; notices: string[] } {
   const path = `${GLib.path_get_dirname(inputs.iconsYaml)}/categories.yaml`;
   if (!GLib.file_test(path, GLib.FileTest.EXISTS)) {
     return { taxonomy: null, notices: [] };
@@ -355,13 +355,13 @@ function readWorkbenchCategories(inputs: EditorInputs): { taxonomy: Taxonomy | n
   }
 }
 
-interface WorkbenchDescriptor {
+export interface WorkbenchDescriptor {
   emitted: BarLayoutDescriptor | null;
   layout: readonly CallSite[];
   notice: string | null;
 }
 
-function readWorkbenchDescriptor(): WorkbenchDescriptor {
+export function readWorkbenchDescriptor(): WorkbenchDescriptor {
   const path = layoutDescriptorPath();
   if (!GLib.file_test(path, GLib.FileTest.EXISTS)) {
     return { emitted: null, layout: [], notice: MISSING_DESCRIPTOR_NOTICE };
@@ -375,7 +375,7 @@ function readWorkbenchDescriptor(): WorkbenchDescriptor {
   return { emitted: parsed.value, layout: slotsFromBarLayout(parsed.value), notice: null };
 }
 
-function saveRouting(inputs: EditorInputs): ReturnType<typeof resolveSaveRoute> {
+export function saveRouting(inputs: EditorInputs): ReturnType<typeof resolveSaveRoute> {
   return resolveSaveRoute({
     target: isSpinePath(inputs.iconsYaml) ? "installed" : "repo",
     installed: resolveTargets().installed,
