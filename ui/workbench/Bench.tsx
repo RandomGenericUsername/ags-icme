@@ -77,18 +77,21 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   top.append(new Gtk.Box({ hexpand: true }));
   root.append(top);
 
-  const body = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, hexpand: true, vexpand: true, css_classes: ["wb-inv-body"] });
+  const body = new Gtk.Paned({ orientation: Gtk.Orientation.HORIZONTAL, hexpand: true, vexpand: true, css_classes: ["wb-inv-body"] });
   const side = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, width_request: 330, css_classes: ["wb-inv-left"], vexpand: true });
   const sideScroll = new Gtk.ScrolledWindow({ hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC, hexpand: true, vexpand: true });
   const sideHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-inv-tree"] });
   sideScroll.set_child(sideHost);
   side.append(sideScroll);
-  body.append(side);
 
   const right = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-manager-inner"], hexpand: true, vexpand: true });
   const rightScroll = new Gtk.ScrolledWindow({ hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC, hexpand: true, vexpand: true, css_classes: ["wb-manager-pane"] });
   rightScroll.set_child(right);
-  body.append(rightScroll);
+  body.set_start_child(side);
+  body.set_end_child(rightScroll);
+  body.set_position(330);
+  body.set_resize_start_child(false);
+  body.set_shrink_start_child(false);
   root.append(body);
 
   const footer = new Gtk.Box({ spacing: 8, css_classes: ["wb-footer"] });
