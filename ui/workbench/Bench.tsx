@@ -78,7 +78,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   root.append(top);
 
   const body = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, hexpand: true, vexpand: true, css_classes: ["wb-inv-body"] });
-  const side = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, width_request: 360, css_classes: ["wb-inv-left"], vexpand: true });
+  const side = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, width_request: 330, css_classes: ["wb-inv-left"], vexpand: true });
   const sideScroll = new Gtk.ScrolledWindow({ hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC, hexpand: true, vexpand: true });
   const sideHost = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-inv-tree"] });
   sideScroll.set_child(sideHost);
@@ -363,7 +363,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
 
   function placePane(): Gtk.Widget {
     const slot = selectedSlot;
-    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 8, css_classes: ["wb-inspector"] });
+    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 10, css_classes: ["wb-inspector", "wb-pane-card"] });
     if (slot === null) {
       box.append(label("Pick a place on the left.", "wb-ins-title"));
       box.append(label("The places are the bar's rows and every row inside a panel.", "wb-note", true));

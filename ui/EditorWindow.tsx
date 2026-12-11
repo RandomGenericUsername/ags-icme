@@ -207,7 +207,19 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
       name={WINDOW_NAME}
       title="Icon Color Mapping Editor"
       gdkmonitor={gdkmonitor}
-      anchor={Astal.WindowAnchor.NONE}
+      // REQ-150: the workbench is a full-screen app (the mockup's layout),
+      // anchored under the bar with a small margin instead of a floating
+      // 1280x800 window centred over the desktop.
+      anchor={
+        Astal.WindowAnchor.TOP |
+        Astal.WindowAnchor.BOTTOM |
+        Astal.WindowAnchor.LEFT |
+        Astal.WindowAnchor.RIGHT
+      }
+      margin_top={48}
+      margin_bottom={8}
+      margin_left={8}
+      margin_right={8}
       layer={Astal.Layer.OVERLAY}
       keymode={Astal.Keymode.ON_DEMAND}
       default_width={rootWidth.peek()}
