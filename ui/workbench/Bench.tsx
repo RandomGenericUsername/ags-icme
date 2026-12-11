@@ -252,8 +252,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       for (const panel of consumer.panels) {
         const isBarStrip = panel.id.endsWith(":slots");
         if (isBarStrip) {
-          sideHost.append(label("Bar", "wb-inv-name"));
-          for (const slot of panel.slots) sideHost.append(placeRow(consumer, "Bar", slot));
+          const barExpander = new Gtk.Expander({ label: "Bar", expanded: true, css_classes: ["wb-panel-head"] });
+          const barRows = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, margin_start: 14 });
+          for (const slot of panel.slots) barRows.append(placeRow(consumer, "Bar", slot));
+          barExpander.set_child(barRows);
+          sideHost.append(barExpander);
           continue;
         }
         const expander = new Gtk.Expander({
@@ -288,6 +291,20 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function assignGroup(slot: UsageSlot, next: string): void {
+    const liveKey = engine.slot(slot.id)?.stateKey;
+    const target = engine.groups[next];
+    const resolves =
+      target !== undefined &&
+      (liveKey !== undefined
+        ? target.states[liveKey] !== undefined
+        : slot.variant !== undefined
+          ? target.variants[slot.variant] !== undefined
+          : true);
+    if (!resolves) {
+      toast(`${friendlyName(next)} cannot show this place's state${liveKey === undefined ? "" : ` (${liveKey})`}; pick a family that declares it`);
+      renderAll();
+      return;
+    }
     const manifest = manifestLoad.manifests.find((entry) => entry.id === slot.consumer);
     if (manifest === undefined) {
       toast("the app's declaration is not loaded");
@@ -320,7 +337,17 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
     box.append(label(selectedPanelLabel === "Bar" ? "Bar" : `${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
     const group = engine.groups[slot.group];
-    const groupNames = Object.keys(engine.groups).sort((left, right) => friendlyName(left).localeCompare(friendlyName(right)));
+    const liveKey = engine.slot(slot.id)?.stateKey;
+    const compatible = (candidate: string): boolean => {
+      const candidateGroup = engine.groups[candidate];
+      if (candidateGroup === undefined) return false;
+      if (liveKey !== undefined) return candidateGroup.states[liveKey] !== undefined;
+      if (slot.variant !== undefined) return candidateGroup.variants[slot.variant] !== undefined;
+      return true;
+    };
+    const groupNames = Object.keys(engine.groups)
+      .filter((candidate) => compatible(candidate) || candidate === slot.group)
+      .sort((left, right) => friendlyName(left).localeCompare(friendlyName(right)));
     const current = groupNames.indexOf(slot.group);
     const drop = new Gtk.DropDown({ model: Gtk.StringList.new(groupNames.map((name) => friendlyName(name))) });
     if (current >= 0) drop.set_selected(current);
