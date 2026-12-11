@@ -67,6 +67,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let selectedConsumerLabel = "";
   let selectedGroup: string | null = null;
   let selectedStyle = "default";
+  let selectedState: string | null = null;
   let status: Gtk.Label;
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"], hexpand: true, vexpand: true });
@@ -104,6 +105,20 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   footer.append(discard);
   const save = button("Save & regenerate", "wb-savebtn", () => void saveAll());
   footer.append(save);
+  const promote = new Gtk.MenuButton({ label: "Package as release", css_classes: ["wb-ghost"] });
+  const promoteBody = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, width_request: 360 });
+  promoteBody.append(label("Package as release", "wb-ins-title"));
+  for (const step of [
+    "1. Commit the drawings and rows to the icons repo and tag the next version",
+    "2. Refresh the color-role list every app reads",
+    "3. Update the installer pin to that tag",
+    "4. Run every check",
+  ]) {
+    promoteBody.append(label(step, "wb-note", true));
+  }
+  promoteBody.append(label("Not automated yet: this is the exact chain, and the bench never writes the tag for you.", "wb-note", true));
+  promote.set_popover(new Gtk.Popover({ child: promoteBody }));
+  footer.append(promote);
   root.append(footer);
 
   const toastLabel = new Gtk.Label({ label: "", css_classes: ["wb-toastlabel"], wrap: true });
@@ -327,6 +342,25 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     renderAll();
   }
 
+  /** The place drawn in its panel: the rows around it, with their glyphs. */
+  function panelContext(slot: UsageSlot): Gtk.Widget | null {
+    const consumer = consumers.find((entry) => entry.id === slot.consumer);
+    if (consumer === undefined) return null;
+    const panel = consumer.panels.find((entry) => entry.id === slot.panel);
+    if (panel === undefined || panel.id.endsWith(":slots")) return null;
+    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-ins-section"] });
+    box.append(label(panel.label, "wb-ins-title"));
+    for (const rowSlot of panel.slots) {
+      const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, css_classes: ["wb-place-row", ...(rowSlot.id === slot.id ? ["wb-sel"] : [])] });
+      row.append(placeGlyph(rowSlot));
+      row.append(label(slotLabel(rowSlot), "wb-place-name"));
+      row.append(new Gtk.Box({ hexpand: true }));
+      row.append(label(friendlyName(rowSlot.group), "wb-place-family"));
+      box.append(row);
+    }
+    return box;
+  }
+
   function placePane(): Gtk.Widget {
     const slot = selectedSlot;
     const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 8, css_classes: ["wb-inspector"] });
@@ -381,6 +415,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     box.append(chips);
     const decide = button(`Decide how ${friendlyName(slot.group)} draws →`, "wb-link", () => selectIcon(slot.group));
     box.append(decide);
+    const panelRows = panelContext(slot);
+    if (panelRows !== null) box.append(panelRows);
     return box;
   }
 
@@ -416,7 +452,78 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       onToast: (message) => toast(message),
     });
     box.append(widget);
+    box.append(placeholdersSection(groupId));
     return box;
+  }
+
+  /**
+   * The placeholders of ONE drawing (REQ-150): the tokens its template paints
+   * with, each pointing at a palette role (raw names), an opacity value, or
+   * the computed surface ink. Edits stage through the engine's scoped pins.
+   */
+  function placeholdersSection(groupId: string): Gtk.Widget {
+    const section = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
+    const states = engine.stateKeys(groupId);
+    if (states.length === 0) return section;
+    const state = selectedState !== null && states.includes(selectedState) ? selectedState : states[0];
+    selectedState = state;
+    const variant = engine.variantFor(groupId, state, "wallpaper") ?? "";
+    section.append(label(`Placeholders — ${friendlyName(groupId)} · ${state} · ${selectedStyle}`, "wb-ins-title"));
+    const pills = new Gtk.Box({ spacing: 4, css_classes: ["wb-axis"] });
+    for (const candidate of states) {
+      const pill = new Gtk.Button({ label: candidate, css_classes: ["wb-axisbtn", ...(candidate === state ? ["wb-sel"] : [])] });
+      pill.connect("clicked", () => {
+        selectedState = candidate;
+        renderAll();
+      });
+      pills.append(pill);
+    }
+    section.append(pills);
+    if (variant === "" || engine.groups[groupId]?.variants[variant] === undefined) {
+      section.append(label("This state has no drawing in this style yet.", "wb-note", true));
+      return section;
+    }
+    const fields = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
+    for (const field of fields) {
+      const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, css_classes: ["wb-token-row"] });
+      row.append(label(field.token, "wb-token-name"));
+      row.append(new Gtk.Box({ hexpand: true }));
+      if (field.surfaceOwned === true) {
+        row.append(label("automatic (surface ink)", "wb-place-family"));
+      } else if (field.family === "color") {
+        const options = field.roleOptions ?? [];
+        const labels = ["computed", ...options.map((option) => option.label)];
+        const roles = ["", ...options.map((option) => option.role)];
+        const drop = new Gtk.DropDown({ model: Gtk.StringList.new(labels) });
+        const index = roles.indexOf(field.value);
+        drop.set_selected(index < 0 ? 0 : index);
+        drop.connect("notify::selected", () => {
+          const role = roles[drop.get_selected()] ?? "";
+          if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: role, scope: "drawing" } })) {
+            toast(`${field.token} could not be staged`);
+            return;
+          }
+          toast(`${field.token} → ${role === "" ? "computed" : role}`);
+          renderAll();
+        });
+        row.append(drop);
+      } else {
+        const entry = new Gtk.Entry({ text: field.value, width_chars: 6 });
+        entry.connect("activate", () => {
+          if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: entry.get_text().trim(), scope: "drawing" } })) {
+            toast(`${field.token} must be a number in 0..1`);
+            return;
+          }
+          toast(`${field.token} → ${entry.get_text().trim()}`);
+          renderAll();
+        });
+        row.append(entry);
+      }
+      row.append(label(field.origin ?? "", "wb-place-family"));
+      section.append(row);
+    }
+    section.append(label("Each drawing owns its placeholders; the skin resolves the roles.", "wb-note", true));
+    return section;
   }
 
   function renderPane(): void {
