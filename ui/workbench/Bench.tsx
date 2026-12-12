@@ -345,6 +345,64 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     renderAll();
   }
 
+  /**
+   * Every drawing of the family this place shows: states as rows, styles as
+   * columns, the live cell ringed, holes marked. Inspection only — the place
+   * keeps showing whatever the live state resolves.
+   */
+  function drawingsGrid(slot: UsageSlot): Gtk.Widget {
+    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
+    const group = engine.groups[slot.group];
+    if (group === undefined) return box;
+    box.append(label(`Drawings — ${friendlyName(slot.group)}`, "wb-ins-title"));
+    box.append(label("The same icon in every state and style; a hole is marked, never silent.", "wb-note", true));
+    const styles = engine.stylesOf(slot.group);
+    const states = engine.stateKeys(slot.group);
+    const liveKey = engine.slot(slot.id)?.stateKey;
+    const liveStyle = engine.styleOf(slot.group, slot.surface);
+    const grid = new Gtk.Grid({ column_spacing: 8, row_spacing: 8, css_classes: ["wb-vgrid"] });
+    let column = 1;
+    for (const style of styles) {
+      const head = label(style, "wb-note");
+      head.set_xalign(0.5);
+      grid.attach(head, column, 0, 1, 1);
+      column += 1;
+    }
+    let row = 1;
+    for (const state of states) {
+      const name = label(state, "wb-note");
+      name.set_xalign(0);
+      grid.attach(name, 0, row, 1, 1);
+      let at = 1;
+      for (const style of styles) {
+        const tile = engine.tilesForStyle(slot.group, style).find((entry) => entry.state === state);
+        const drawn = tile !== undefined && tile.hasRow;
+        const cell = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-cell", ...(state === liveKey && style === liveStyle ? ["wb-cell-live"] : [])] });
+        cell.set_size_request(64, 64);
+        if (drawn && tile !== undefined) {
+          const art = engine.renderState(slot.group, state, tile.variant, slot.surface, style);
+          cell.append(iconPicture(art, 28));
+        } else {
+          cell.append(label("not drawn", "wb-note", false));
+        }
+        cell.append(label(style, "wb-place-family"));
+        const click = new Gtk.GestureClick();
+        click.connect("pressed", () => {
+          if (!drawn) return;
+          selectedStyle = style;
+          selectedState = state;
+          selectIcon(slot.group);
+        });
+        cell.add_controller(click);
+        grid.attach(cell, at, row, 1, 1);
+        at += 1;
+      }
+      row += 1;
+    }
+    box.append(grid);
+    return box;
+  }
+
   /** The place drawn in its panel: the rows around it, with their glyphs. */
   function panelContext(slot: UsageSlot): Gtk.Widget | null {
     const consumer = consumers.find((entry) => entry.id === slot.consumer);
@@ -418,6 +476,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     box.append(chips);
     const decide = button(`Decide how ${friendlyName(slot.group)} draws →`, "wb-link", () => selectIcon(slot.group));
     box.append(decide);
+    box.append(drawingsGrid(slot));
     const panelRows = panelContext(slot);
     if (panelRows !== null) box.append(panelRows);
     return box;

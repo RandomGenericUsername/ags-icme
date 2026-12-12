@@ -1016,3 +1016,18 @@ window#icon-color-mapping-editor-window {
 .wb-pane-card {
   padding: 16px 18px;
 }
+
+/* Drawings grid cells (REQ-150). */
+.wb-cell {
+  border: 1px solid alpha(@on_surface, 0.12);
+  border-radius: 10px;
+  background-color: alpha(@on_surface, 0.04);
+  padding: 6px;
+}
+.wb-cell:hover {
+  border-color: alpha(@on_surface, 0.30);
+}
+.wb-cell-live {
+  border-color: @primary;
+  background-color: alpha(@primary, 0.14);
+}
