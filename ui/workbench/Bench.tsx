@@ -100,6 +100,15 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   footer.append(new Gtk.Box({ hexpand: true }));
   status = new Gtk.Label({ label: "", css_classes: ["wb-status"], xalign: 0, wrap: true });
   footer.append(status);
+  const reload = button("Reload", "wb-ghost", () => {
+    engine.discard();
+    props.onReload?.();
+    loadCorpus();
+    reloadManifests();
+    renderAll();
+    toast("reloaded from disk");
+  });
+  footer.append(reload);
   const discard = button("Discard", "wb-ghost", () => {
     engine.discard();
     renderAll();
@@ -592,10 +601,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     clearHost(right);
     if (selectedGroup !== null) right.append(iconPane());
     else right.append(placePane());
+    const notice = props.notice();
     status.set_label(
-      engine.stagedCount() === 0
-        ? "No staged changes."
-        : `${engine.stagedCount()} staged change${engine.stagedCount() === 1 ? "" : "s"} - Save writes the repo, then regenerate.`,
+      notice !== null
+        ? notice
+        : engine.stagedCount() === 0
+          ? "No staged changes."
+          : `${engine.stagedCount()} staged change${engine.stagedCount() === 1 ? "" : "s"} - Save writes the repo, then regenerate.`,
     );
   }
 
