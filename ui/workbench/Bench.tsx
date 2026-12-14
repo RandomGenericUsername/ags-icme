@@ -275,6 +275,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     sideHost.append(label("Your desktop", "wb-inv-title"));
     sideHost.append(label("A place shows an icon. It never picks a drawing.", "wb-inv-notice", true));
     const places = consumers.filter((consumer) => consumer.id === "bar");
+    let panelsStarted = false;
     for (const consumer of places) {
       for (const panel of consumer.panels) {
         const isBarStrip = panel.id.endsWith(":slots");
@@ -285,6 +286,10 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           barExpander.set_child(barRows);
           sideHost.append(barExpander);
           continue;
+        }
+        if (!panelsStarted) {
+          sideHost.append(label("Panels", "wb-inv-title"));
+          panelsStarted = true;
         }
         const expander = new Gtk.Expander({
           label: panel.label.replace(/ popup$/i, ""),
@@ -421,11 +426,14 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-ins-section"] });
     box.append(label(panel.label, "wb-ins-title"));
     for (const rowSlot of panel.slots) {
-      const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, css_classes: ["wb-place-row", ...(rowSlot.id === slot.id ? ["wb-sel"] : [])] });
-      row.append(placeGlyph(rowSlot));
-      row.append(label(slotLabel(rowSlot), "wb-place-name"));
-      row.append(new Gtk.Box({ hexpand: true }));
-      row.append(label(friendlyName(rowSlot.group), "wb-place-family"));
+      const row = new Gtk.Button({ css_classes: ["wb-place-row", ...(rowSlot.id === slot.id ? ["wb-sel"] : [])] });
+      const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      line.append(placeGlyph(rowSlot));
+      line.append(label(slotLabel(rowSlot), "wb-place-name"));
+      line.append(new Gtk.Box({ hexpand: true }));
+      line.append(label(friendlyName(rowSlot.group), "wb-place-family"));
+      row.set_child(line);
+      row.connect("clicked", () => selectPlace(consumer, panel.label, rowSlot));
       box.append(row);
     }
     return box;
