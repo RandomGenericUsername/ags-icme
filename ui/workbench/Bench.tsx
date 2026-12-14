@@ -492,37 +492,131 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function iconPane(): Gtk.Widget {
-    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 8 });
+    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 10, css_classes: ["wb-pane-card"] });
     const groupId = selectedGroup;
     if (groupId === null) {
       box.append(label("Pick an icon on the left.", "wb-ins-title"));
       return box;
     }
-    const section = library.find((entry) => entry.groups.some((candidate) => candidate.id === groupId));
-    const group: LibraryGroup | null = section?.groups.find((candidate) => candidate.id === groupId) ?? null;
-    if (group === null) {
-      box.append(label(`${groupId} is not in the library yet.`, "wb-note", true));
+    const group = engine.groups[groupId];
+    if (group === undefined) {
+      box.append(label(`${friendlyName(groupId)} is not in the corpus.`, "wb-note", true));
       return box;
     }
-    const corpus = engine.groups[groupId];
     const styles = engine.stylesOf(groupId);
     if (!styles.includes(selectedStyle)) selectedStyle = styles[0] ?? "default";
-    const widget = groupInspector({
-      engine,
-      group,
-      style: selectedStyle,
-      surface: "wallpaper",
-      onStyle: (next) => {
-        selectedStyle = next;
-        renderAll();
-      },
-      onDrawing: () => toast("drawing editor arrives with the place/icon editor"),
-      onOpenSlot: () => undefined,
-      onAssign: () => toast("assign runs from the place pane"),
-      onChanged: () => renderAll(),
-      onToast: (message) => toast(message),
-    });
-    box.append(widget);
+
+    box.append(label(friendlyName(groupId), "wb-ins-title"));
+    box.append(label("The drawings, the colors and where it draws — every place that shows it follows these.", "wb-note", true));
+
+    // Where it draws: the one look decision.
+    const where = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
+    where.append(label("Where it draws", "wb-ins-title"));
+    where.append(label("A place follows where it lives; you choose the drawing once here.", "wb-note", true));
+    for (const category of ["bar", "panel"] as const) {
+      const current = engine.categoryStyleOf(groupId, category);
+      const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, css_classes: ["wb-axis"] });
+      row.append(label(category === "bar" ? "In the bar" : "In panels", "wb-note", false));
+      for (const style of styles) {
+        const pick = new Gtk.Button({ label: style, css_classes: ["wb-axisbtn", ...(style === current ? ["wb-sel"] : [])] });
+        pick.connect("clicked", () => {
+          if (!engine.setCategoryStyle(groupId, category, style)) {
+            toast(`${style} is not a drawing of ${friendlyName(groupId)}`);
+            return;
+          }
+          toast(`${friendlyName(groupId)}: ${category === "bar" ? "the bar" : "panels"} now draw ${style}`);
+          renderAll();
+        });
+        row.append(pick);
+      }
+      if (engine.categoryOverridden(groupId, category)) {
+        const reset = new Gtk.Button({ label: "use default", css_classes: ["wb-ghost"] });
+        reset.connect("clicked", () => {
+          engine.unsetCategoryStyle(groupId, category);
+          toast(`${friendlyName(groupId)}: ${category === "bar" ? "the bar" : "panels"} back to the default drawing`);
+          renderAll();
+        });
+        row.append(reset);
+      }
+      where.append(row);
+    }
+    box.append(where);
+
+    // The drawings: every state x style, the selected cell ringed.
+    const drawings = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
+    drawings.append(label("Its drawings", "wb-ins-title"));
+    const states = engine.stateKeys(groupId);
+    const grid = new Gtk.Grid({ column_spacing: 8, row_spacing: 8, css_classes: ["wb-vgrid"] });
+    let column = 1;
+    for (const style of styles) {
+      const head = label(style, "wb-note");
+      head.set_xalign(0.5);
+      grid.attach(head, column, 0, 1, 1);
+      column += 1;
+    }
+    let rowIndex = 1;
+    for (const state of states) {
+      const name = label(state, "wb-note");
+      grid.attach(name, 0, rowIndex, 1, 1);
+      let at = 1;
+      for (const style of styles) {
+        const tile = engine.tilesForStyle(groupId, style).find((entry) => entry.state === state);
+        const drawn = tile !== undefined && tile.hasRow;
+        const cell = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-cell", ...(state === selectedState && style === selectedStyle ? ["wb-cell-live"] : [])] });
+        cell.set_size_request(64, 64);
+        if (drawn && tile !== undefined) cell.append(iconPicture(engine.renderState(groupId, state, tile.variant, "wallpaper", style), 28));
+        else cell.append(label("not drawn", "wb-note", false));
+        cell.append(label(style, "wb-place-family"));
+        const click = new Gtk.GestureClick();
+        click.connect("pressed", () => {
+          if (!drawn) return;
+          selectedState = state;
+          selectedStyle = style;
+          renderAll();
+        });
+        cell.add_controller(click);
+        grid.attach(cell, at, rowIndex, 1, 1);
+        at += 1;
+      }
+      rowIndex += 1;
+    }
+    drawings.append(grid);
+    box.append(drawings);
+
+    // Missing drawings: what a hole shows, explicitly.
+    const missingStates = states.filter((state) => !engine.tilesForStyle(groupId, selectedStyle).some((entry) => entry.state === state && entry.hasRow));
+    if (missingStates.length > 0) {
+      const missing = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, css_classes: ["wb-ins-section"] });
+      missing.append(label(`Missing drawings — ${selectedStyle}`, "wb-ins-title"));
+      for (const state of missingStates) {
+        const current = engine.substitutionOf(groupId, state, selectedStyle);
+        const options = ["default", ...styles.filter((style) => style !== selectedStyle), "not_drawn"];
+        const at = Math.max(0, options.indexOf(current));
+        const next = options[(at + 1) % options.length];
+        const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+        row.append(label(state, "wb-note", false));
+        const shows = new Gtk.Button({
+          label: current === "default" ? "shows the default drawing" : current === "not_drawn" ? "shows nothing" : `shows the ${current} drawing`,
+          css_classes: ["wb-axisbtn"],
+        });
+        shows.connect("clicked", () => {
+          const cell = `${state}/${selectedStyle}`;
+          if (next === "default") engine.unsetSubstitution(groupId, cell);
+          else if (!engine.setSubstitution(groupId, cell, next)) {
+            toast(`${next} cannot fill ${cell}`);
+            return;
+          }
+          toast(`${friendlyName(groupId)}: ${state} × ${selectedStyle} ${next === "default" ? "uses the default drawing" : next === "not_drawn" ? "shows nothing" : `shows the ${next} drawing`}`);
+          renderAll();
+        });
+        row.append(new Gtk.Box({ hexpand: true }));
+        row.append(shows);
+        missing.append(row);
+      }
+      missing.append(label("Nothing is silent: a hole follows the default or your explicit choice.", "wb-note", true));
+      box.append(missing);
+    }
+
     box.append(placeholdersSection(groupId));
     return box;
   }
