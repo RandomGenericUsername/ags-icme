@@ -207,13 +207,20 @@ export function EditorWindow(gdkmonitor: Gdk.Monitor, appearance: Appearance) {
       name={WINDOW_NAME}
       title="Icon Color Mapping Editor"
       gdkmonitor={gdkmonitor}
-      // REQ-150: the workbench fills the monitor below the bar. A stretch
-      // anchor (all four sides) failed to map under layer-shell on this host,
-      // so the size is explicit from the monitor geometry and the window is
-      // pinned top-left under the bar.
-      anchor={Astal.WindowAnchor.TOP | Astal.WindowAnchor.LEFT}
-      margin_top={56}
-      margin_left={8}
+      // REQ-150: the workbench fills the monitor below the bar. Layer-shell
+      // edge margins on a stretch anchor stopped mapping the surface on this
+      // host, so the surface is anchored all-sides with zero margins (the
+      // composition reserves the bar) and the visual inset lives in .wb-root.
+      anchor={
+        Astal.WindowAnchor.TOP |
+        Astal.WindowAnchor.BOTTOM |
+        Astal.WindowAnchor.LEFT |
+        Astal.WindowAnchor.RIGHT
+      }
+      margin_top={0}
+      margin_bottom={0}
+      margin_left={0}
+      margin_right={0}
       layer={Astal.Layer.OVERLAY}
       keymode={Astal.Keymode.ON_DEMAND}
       default_width={rootWidth.peek()}

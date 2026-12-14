@@ -814,6 +814,11 @@ window#icon-color-mapping-editor-window {
 
 .wb-root {
   background-color: @surface;
+  padding: 8px;
+}
+.wb-root > .wb-top {
+  border-top-left-radius: 10px;
+  border-top-right-radius: 10px;
 }
 
 /* Top band */
