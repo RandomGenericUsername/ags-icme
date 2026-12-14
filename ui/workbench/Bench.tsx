@@ -708,7 +708,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       notice !== null
         ? notice
         : engine.stagedCount() === 0
-          ? "No changes yet."
+          ? "No changes yet. A Shows change is live until the next provision; Save keeps changes in the repo."
           : `${engine.stagedCount()} change${engine.stagedCount() === 1 ? "" : "s"} to save - Save writes the repo, then the desktop refreshes.`,
     );
   }
