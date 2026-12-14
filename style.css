@@ -1031,3 +1031,21 @@ window#icon-color-mapping-editor-window {
   border-color: @primary;
   background-color: alpha(@primary, 0.14);
 }
+
+/* Inline controls (REQ-150 item 1: no popup surfaces). */
+.wb-release-panel {
+  margin: 0 16px 10px;
+  padding: 12px 14px;
+  background-color: alpha(@on_surface, 0.04);
+  border: 1px solid alpha(@on_surface, 0.12);
+  border-radius: 12px;
+}
+.wb-rolebox {
+  margin: 2px 0 8px 2px;
+  padding: 8px;
+  border-radius: 10px;
+  background-color: alpha(@on_surface, 0.04);
+}
+.wb-rolebtn {
+  min-width: 120px;
+}

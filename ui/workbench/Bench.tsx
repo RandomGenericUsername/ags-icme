@@ -68,6 +68,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let selectedGroup: string | null = null;
   let selectedStyle = "default";
   let selectedState: string | null = null;
+  let openRole: string | null = null;
+  let releaseOpen = false;
   let status: Gtk.Label;
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"], hexpand: true, vexpand: true });
@@ -117,8 +119,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   footer.append(discard);
   const save = button("Save & regenerate", "wb-savebtn", () => void saveAll());
   footer.append(save);
-  const promote = new Gtk.MenuButton({ label: "Package as release", css_classes: ["wb-ghost"] });
-  const promoteBody = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, width_request: 360 });
+  const promoteBody = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, css_classes: ["wb-ins-section", "wb-release-panel"] });
   promoteBody.append(label("Package as release", "wb-ins-title"));
   for (const step of [
     "1. Commit the drawings and rows to the icons repo and tag the next version",
@@ -129,7 +130,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     promoteBody.append(label(step, "wb-note", true));
   }
   promoteBody.append(label("Not automated yet: this is the exact chain, and the bench never writes the tag for you.", "wb-note", true));
-  promote.set_popover(new Gtk.Popover({ child: promoteBody }));
+  const releaseRevealer = new Gtk.Revealer({ transition_type: Gtk.RevealerTransitionType.SLIDE_UP, reveal_child: false });
+  releaseRevealer.set_child(promoteBody);
+  root.append(releaseRevealer);
+  const promote = button("Package as release", "wb-ghost", () => {
+    releaseOpen = !releaseOpen;
+    releaseRevealer.set_reveal_child(releaseOpen);
+  });
   footer.append(promote);
   root.append(footer);
 
@@ -460,17 +467,21 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const groupNames = Object.keys(engine.groups)
       .filter((candidate) => compatible(candidate) || candidate === slot.group)
       .sort((left, right) => friendlyName(left).localeCompare(friendlyName(right)));
-    const current = groupNames.indexOf(slot.group);
-    const drop = new Gtk.DropDown({ model: Gtk.StringList.new(groupNames.map((name) => friendlyName(name))) });
-    if (current >= 0) drop.set_selected(current);
-    drop.connect("notify::selected", () => {
-      const next = groupNames[drop.get_selected()];
-      if (next === undefined || next === slot.group) return;
-      assignGroup(slot, next);
-    });
-    const showsRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 10 });
+    const showsRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, css_classes: ["wb-axis"] });
     showsRow.append(label("Shows", "wb-ins-title"));
-    showsRow.append(drop);
+    const familyPills = new Gtk.FlowBox({ selection_mode: Gtk.SelectionMode.NONE, max_children_per_line: 4, column_spacing: 4, row_spacing: 4 });
+    for (const candidate of groupNames) {
+      const pill = new Gtk.Button({
+        label: friendlyName(candidate),
+        css_classes: ["wb-axisbtn", ...(candidate === slot.group ? ["wb-sel"] : [])],
+      });
+      pill.connect("clicked", () => {
+        if (candidate === slot.group) return;
+        assignGroup(slot, candidate);
+      });
+      familyPills.append(pill);
+    }
+    showsRow.append(familyPills);
     box.append(showsRow);
     box.append(
       label(
@@ -665,21 +676,42 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         row.append(label("automatic (surface ink)", "wb-place-family"));
       } else if (field.family === "color") {
         const options = field.roleOptions ?? [];
-        const labels = ["computed", ...options.map((option) => option.label)];
-        const roles = ["", ...options.map((option) => option.role)];
-        const drop = new Gtk.DropDown({ model: Gtk.StringList.new(labels) });
-        const index = roles.indexOf(field.value);
-        drop.set_selected(index < 0 ? 0 : index);
-        drop.connect("notify::selected", () => {
-          const role = roles[drop.get_selected()] ?? "";
-          if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: role, scope: "drawing" } })) {
-            toast(`${field.token} could not be staged`);
-            return;
-          }
-          toast(`${field.token} → ${role === "" ? "computed" : role}`);
+        const key = `${groupId}:${variant}:${selectedStyle}:${field.token}`;
+        const choose = new Gtk.Button({
+          label: field.value === "" ? "computed" : field.value,
+          css_classes: ["wb-axisbtn", "wb-rolebtn"],
+        });
+        choose.connect("clicked", () => {
+          openRole = openRole === key ? null : key;
           renderAll();
         });
-        row.append(drop);
+        row.append(choose);
+        section.append(row);
+        if (openRole === key) {
+          const roles = new Gtk.FlowBox({ selection_mode: Gtk.SelectionMode.NONE, max_children_per_line: 5, column_spacing: 4, row_spacing: 4, css_classes: ["wb-rolebox"] });
+          const choices: Array<{ value: string; text: string }> = [
+            { value: "", text: "computed" },
+            ...options.map((option) => ({ value: option.role, text: option.label })),
+          ];
+          for (const choice of choices) {
+            const chip = new Gtk.Button({
+              label: choice.text,
+              css_classes: ["wb-axisbtn", ...(choice.value === field.value ? ["wb-sel"] : [])],
+            });
+            chip.connect("clicked", () => {
+              if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: choice.value, scope: "drawing" } })) {
+                toast(`${field.token} could not be staged`);
+                return;
+              }
+              toast(`${field.token} → ${choice.value === "" ? "computed" : choice.value}`);
+              openRole = null;
+              renderAll();
+            });
+            roles.append(chip);
+          }
+          section.append(roles);
+        }
+        continue;
       } else {
         const entry = new Gtk.Entry({ text: field.value, width_chars: 6 });
         entry.connect("activate", () => {
