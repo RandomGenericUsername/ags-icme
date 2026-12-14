@@ -68,8 +68,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let selectedGroup: string | null = null;
   let selectedStyle = "default";
   let selectedState: string | null = null;
-  let openRole: string | null = null;
-  let releaseOpen = false;
+  type MenuEntry = { text: string; selected?: boolean; note?: boolean; onPick?: () => void };
+  let openMenu: { trigger: Gtk.Widget; items: MenuEntry[]; title?: string; width: number } | null = null;
   let status: Gtk.Label;
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"], hexpand: true, vexpand: true });
@@ -119,24 +119,16 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   footer.append(discard);
   const save = button("Save & regenerate", "wb-savebtn", () => void saveAll());
   footer.append(save);
-  const promoteBody = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, css_classes: ["wb-ins-section", "wb-release-panel"] });
-  promoteBody.append(label("Package as release", "wb-ins-title"));
-  for (const step of [
-    "1. Commit the drawings and rows to the icons repo and tag the next version",
-    "2. Refresh the color-role list every app reads",
-    "3. Update the installer pin to that tag",
-    "4. Run every check",
-  ]) {
-    promoteBody.append(label(step, "wb-note", true));
-  }
-  promoteBody.append(label("Not automated yet: this is the exact chain, and the bench never writes the tag for you.", "wb-note", true));
-  const releaseRevealer = new Gtk.Revealer({ transition_type: Gtk.RevealerTransitionType.SLIDE_UP, reveal_child: false });
-  releaseRevealer.set_child(promoteBody);
-  root.append(releaseRevealer);
-  const promote = button("Package as release", "wb-ghost", () => {
-    releaseOpen = !releaseOpen;
-    releaseRevealer.set_reveal_child(releaseOpen);
-  });
+  const promoteSteps: MenuEntry[] = [
+    { text: "1. Commit the drawings and rows to the icons repo and tag the next version", note: true },
+    { text: "2. Refresh the color-role list every app reads", note: true },
+    { text: "3. Update the installer pin to that tag", note: true },
+    { text: "4. Run every check", note: true },
+    { text: "Not automated yet: this is the exact chain, and the bench never writes the tag for you.", note: true },
+  ];
+  const promote = button("Package as release", "wb-ghost", () =>
+    openDropdown(promote, promoteSteps, 420, "Package as release"),
+  );
   footer.append(promote);
   root.append(footer);
 
@@ -161,6 +153,148 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   const overlay = new Gtk.Overlay({ vexpand: true });
   overlay.set_child(root);
   overlay.add_overlay(toastRevealer);
+
+  // In-window dropdown menus (REQ-150 feedback item 1): GTK popover surfaces
+  // render as detached windows on this layer shell, so a menu is an ordinary
+  // widget placed in the workbench overlay, anchored under its trigger.
+  const menuLayer = new Gtk.Fixed({ hexpand: true, vexpand: true, css_classes: ["wb-menu-layer"] });
+  menuLayer.set_visible(false);
+  overlay.add_overlay(menuLayer);
+
+  function clearMenuHost(): void {
+    let child = menuLayer.get_first_child();
+    while (child !== null) {
+      const next = child.get_next_sibling();
+      menuLayer.remove(child);
+      child = next;
+    }
+  }
+
+  function closeMenu(): void {
+    if (openMenu === null) return;
+    openMenu = null;
+    clearMenuHost();
+    menuLayer.set_visible(false);
+  }
+
+  function openDropdown(trigger: Gtk.Widget, items: MenuEntry[], width = 260, title?: string): void {
+    if (openMenu !== null && openMenu.trigger === trigger) {
+      closeMenu();
+      return;
+    }
+    closeMenu();
+    openMenu = { trigger, items, width, ...(title === undefined ? {} : { title }) };
+    renderMenu();
+  }
+
+  function selectChild(text: string): Gtk.Box {
+    const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+    line.append(label(text, "wb-select-label"));
+    line.append(new Gtk.Box({ hexpand: true }));
+    line.append(label("▾", "wb-select-caret"));
+    return line;
+  }
+
+  function placeMenu(menu: Gtk.Widget, trigger: Gtk.Widget, widthHint: number, heightHint: number): void {
+    const layerW = menuLayer.get_width() > 0 ? menuLayer.get_width() : 1904;
+    const layerH = menuLayer.get_height() > 0 ? menuLayer.get_height() : 1032;
+    let x = 8;
+    let y = 8;
+    const bounds = trigger.compute_bounds(menuLayer);
+    if (bounds[0]) {
+      const rect = bounds[1];
+      x = Math.round(rect.get_x());
+      y = Math.round(rect.get_y() + rect.get_height() + 4);
+      x = Math.max(8, Math.min(x, layerW - widthHint - 8));
+      if (y + heightHint > layerH - 8) y = Math.max(8, Math.round(rect.get_y() - heightHint - 4));
+    }
+    menuLayer.move(menu, x, y);
+  }
+
+  function renderMenu(): void {
+    clearMenuHost();
+    if (openMenu === null) {
+      menuLayer.set_visible(false);
+      return;
+    }
+    const state = openMenu;
+    menuLayer.set_visible(true);
+    const menu = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-menu"] });
+    menu.set_size_request(state.width, -1);
+    if (state.title !== undefined) menu.append(label(state.title, "wb-menu-title"));
+    const itemsBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1 });
+    let pickable = 0;
+    for (const entry of state.items) {
+      if (entry.note === true) {
+        itemsBox.append(label(entry.text, "wb-menu-note", true));
+        continue;
+      }
+      pickable += 1;
+      const item = new Gtk.Button({
+        css_classes: ["wb-menu-item", ...(entry.selected === true ? ["wb-sel"] : [])],
+      });
+      const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      line.append(label(entry.selected === true ? "✓" : "", "wb-menu-check"));
+      line.append(label(entry.text, "wb-menu-item-label"));
+      item.set_child(line);
+      item.connect("clicked", () => {
+        const pick = entry.onPick;
+        closeMenu();
+        pick?.();
+      });
+      itemsBox.append(item);
+    }
+    if (pickable > 10) {
+      const scroller = new Gtk.ScrolledWindow({
+        hscrollbar_policy: Gtk.PolicyType.NEVER,
+        vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+        propagate_natural_height: true,
+        max_content_height: 340,
+        css_classes: ["wb-menu-scroll"],
+      });
+      scroller.set_child(itemsBox);
+      menu.append(scroller);
+    } else {
+      menu.append(itemsBox);
+    }
+    // First placement uses the natural size; the compositor-allocated size
+    // refines the position on the next idle so upward menus never clip.
+    const measuredW = menu.measure(Gtk.Orientation.HORIZONTAL, state.width)[1];
+    const measuredH = menu.measure(Gtk.Orientation.VERTICAL, state.width)[1];
+    const widthHint = Math.max(state.width, Math.ceil(measuredW));
+    const heightHint = Math.max(36, Math.ceil(measuredH));
+    menuLayer.put(menu, 8, 8);
+    placeMenu(menu, state.trigger, widthHint, heightHint);
+    GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+      if (openMenu !== state) return false;
+      const realW = menu.get_width() > 0 ? menu.get_width() : widthHint;
+      const realH = menu.get_height() > 0 ? menu.get_height() : heightHint;
+      placeMenu(menu, state.trigger, realW, realH);
+      return false;
+    });
+  }
+
+  const menuClick = new Gtk.GestureClick();
+  menuClick.connect("pressed", (_gesture, _presses, px, py) => {
+    if (openMenu === null) return;
+    const menu = menuLayer.get_first_child();
+    if (menu !== null) {
+      const bounds = menu.compute_bounds(menuLayer);
+      if (bounds[0]) {
+        const rect = bounds[1];
+        if (
+          px >= rect.get_x() &&
+          px <= rect.get_x() + rect.get_width() &&
+          py >= rect.get_y() &&
+          py <= rect.get_y() + rect.get_height()
+        ) {
+          return;
+        }
+      }
+    }
+    closeMenu();
+  });
+  menuLayer.add_controller(menuClick);
 
   function loadCorpus(): void {
     const current = props.inputs();
@@ -467,21 +601,26 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const groupNames = Object.keys(engine.groups)
       .filter((candidate) => compatible(candidate) || candidate === slot.group)
       .sort((left, right) => friendlyName(left).localeCompare(friendlyName(right)));
-    const showsRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, css_classes: ["wb-axis"] });
+    const showsRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 10, css_classes: ["wb-axis"] });
     showsRow.append(label("Shows", "wb-ins-title"));
-    const familyPills = new Gtk.FlowBox({ selection_mode: Gtk.SelectionMode.NONE, max_children_per_line: 4, column_spacing: 4, row_spacing: 4 });
-    for (const candidate of groupNames) {
-      const pill = new Gtk.Button({
-        label: friendlyName(candidate),
-        css_classes: ["wb-axisbtn", ...(candidate === slot.group ? ["wb-sel"] : [])],
-      });
-      pill.connect("clicked", () => {
-        if (candidate === slot.group) return;
-        assignGroup(slot, candidate);
-      });
-      familyPills.append(pill);
-    }
-    showsRow.append(familyPills);
+    const shows = new Gtk.Button({ css_classes: ["wb-select"] });
+    shows.set_child(selectChild(friendlyName(slot.group)));
+    shows.set_size_request(180, -1);
+    shows.set_halign(Gtk.Align.START);
+    shows.connect("clicked", () => {
+      openDropdown(
+        shows,
+        groupNames.map((candidate) => ({
+          text: friendlyName(candidate),
+          selected: candidate === slot.group,
+          onPick: () => {
+            if (candidate !== slot.group) assignGroup(slot, candidate);
+          },
+        })),
+        240,
+      );
+    });
+    showsRow.append(shows);
     box.append(showsRow);
     box.append(
       label(
@@ -609,26 +748,41 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       missing.append(label(`Missing drawings — ${selectedStyle}`, "wb-ins-title"));
       for (const state of missingStates) {
         const current = engine.substitutionOf(groupId, state, selectedStyle);
-        const options = ["default", ...styles.filter((style) => style !== selectedStyle), "not_drawn"];
-        const at = Math.max(0, options.indexOf(current));
-        const next = options[(at + 1) % options.length];
+        const choices: Array<{ value: string; text: string; label: string }> = [
+          { value: "default", text: "default", label: "shows the default drawing" },
+          ...styles
+            .filter((style) => style !== selectedStyle)
+            .map((style) => ({ value: style, text: `show ${style}`, label: `shows the ${style} drawing` })),
+          { value: "not_drawn", text: "not drawn", label: "shows nothing" },
+        ];
+        const currentChoice = choices.find((choice) => choice.value === current) ?? choices[0];
         const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
         row.append(label(state, "wb-note", false));
-        const shows = new Gtk.Button({
-          label: current === "default" ? "shows the default drawing" : current === "not_drawn" ? "shows nothing" : `shows the ${current} drawing`,
-          css_classes: ["wb-axisbtn"],
-        });
-        shows.connect("clicked", () => {
-          const cell = `${state}/${selectedStyle}`;
-          if (next === "default") engine.unsetSubstitution(groupId, cell);
-          else if (!engine.setSubstitution(groupId, cell, next)) {
-            toast(`${next} cannot fill ${cell}`);
-            return;
-          }
-          toast(`${friendlyName(groupId)}: ${state} × ${selectedStyle} ${next === "default" ? "uses the default drawing" : next === "not_drawn" ? "shows nothing" : `shows the ${next} drawing`}`);
-          renderAll();
-        });
         row.append(new Gtk.Box({ hexpand: true }));
+        const shows = new Gtk.Button({ css_classes: ["wb-select"] });
+        shows.set_child(selectChild(currentChoice.text));
+        shows.set_size_request(180, -1);
+        shows.set_halign(Gtk.Align.END);
+        shows.connect("clicked", () => {
+          openDropdown(
+            shows,
+            choices.map((choice) => ({
+              text: choice.text,
+              selected: choice.value === current,
+              onPick: () => {
+                const cell = `${state}/${selectedStyle}`;
+                if (choice.value === "default") engine.unsetSubstitution(groupId, cell);
+                else if (!engine.setSubstitution(groupId, cell, choice.value)) {
+                  toast(`${choice.value} cannot fill ${cell}`);
+                  return;
+                }
+                toast(`${friendlyName(groupId)}: ${state} × ${selectedStyle} ${choice.label}`);
+                renderAll();
+              },
+            })),
+            200,
+          );
+        });
         row.append(shows);
         missing.append(row);
       }
@@ -676,42 +830,37 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         row.append(label("automatic (surface ink)", "wb-place-family"));
       } else if (field.family === "color") {
         const options = field.roleOptions ?? [];
-        const key = `${groupId}:${variant}:${selectedStyle}:${field.token}`;
-        const choose = new Gtk.Button({
-          label: field.value === "" ? "computed" : field.value,
-          css_classes: ["wb-axisbtn", "wb-rolebtn"],
-        });
-        choose.connect("clicked", () => {
-          openRole = openRole === key ? null : key;
+        const currentLabel =
+          field.value === ""
+            ? "computed"
+            : options.find((option) => option.role === field.value)?.label ?? field.value;
+        const choose = new Gtk.Button({ css_classes: ["wb-select", "wb-rolebtn"] });
+        choose.set_child(selectChild(currentLabel));
+        choose.set_size_request(200, -1);
+        choose.set_halign(Gtk.Align.END);
+        const pickRole = (role: string): void => {
+          if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: role, scope: "drawing" } })) {
+            toast(`${field.token} could not be staged`);
+            return;
+          }
+          toast(`${field.token} → ${role === "" ? "computed" : role}`);
           renderAll();
+        };
+        choose.connect("clicked", () => {
+          openDropdown(
+            choose,
+            [
+              { text: "computed", selected: field.value === "", onPick: () => pickRole("") },
+              ...options.map((option) => ({
+                text: option.label,
+                selected: option.role === field.value,
+                onPick: () => pickRole(option.role),
+              })),
+            ],
+            280,
+          );
         });
         row.append(choose);
-        section.append(row);
-        if (openRole === key) {
-          const roles = new Gtk.FlowBox({ selection_mode: Gtk.SelectionMode.NONE, max_children_per_line: 5, column_spacing: 4, row_spacing: 4, css_classes: ["wb-rolebox"] });
-          const choices: Array<{ value: string; text: string }> = [
-            { value: "", text: "computed" },
-            ...options.map((option) => ({ value: option.role, text: option.label })),
-          ];
-          for (const choice of choices) {
-            const chip = new Gtk.Button({
-              label: choice.text,
-              css_classes: ["wb-axisbtn", ...(choice.value === field.value ? ["wb-sel"] : [])],
-            });
-            chip.connect("clicked", () => {
-              if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: choice.value, scope: "drawing" } })) {
-                toast(`${field.token} could not be staged`);
-                return;
-              }
-              toast(`${field.token} → ${choice.value === "" ? "computed" : choice.value}`);
-              openRole = null;
-              renderAll();
-            });
-            roles.append(chip);
-          }
-          section.append(roles);
-        }
-        continue;
       } else {
         const entry = new Gtk.Entry({ text: field.value, width_chars: 6 });
         entry.connect("activate", () => {
@@ -746,6 +895,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function renderAll(): void {
+    closeMenu();
     renderSidebar();
     renderPane();
     const inputs = props.inputs();
