@@ -173,7 +173,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       engine.setCorpus(buildCorpus(rows, art));
       engine.captureSnapshot(current.iconsYaml, current.templateRoot);
     } catch (error) {
-      toast(`corpus failed to load: ${String(error)}`);
+      toast(`the icon data could not be loaded: ${String(error)}`);
     }
     const categories = readWorkbenchCategories(current);
     library = buildLibrary(engine.groups, categories.taxonomy, {}).sections;
@@ -339,7 +339,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
     const manifest = manifestLoad.manifests.find((entry) => entry.id === slot.consumer);
     if (manifest === undefined) {
-      toast("the app's declaration is not loaded");
+      toast("this app's icon list is not loaded");
       return;
     }
     const prepared = prepareSlotEdit(manifest, slot.id, next, engine.groups);
@@ -708,8 +708,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       notice !== null
         ? notice
         : engine.stagedCount() === 0
-          ? "No staged changes."
-          : `${engine.stagedCount()} staged change${engine.stagedCount() === 1 ? "" : "s"} - Save writes the repo, then regenerate.`,
+          ? "No changes yet."
+          : `${engine.stagedCount()} change${engine.stagedCount() === 1 ? "" : "s"} to save - Save writes the repo, then the desktop refreshes.`,
     );
   }
 
