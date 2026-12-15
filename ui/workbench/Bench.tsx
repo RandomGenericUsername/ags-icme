@@ -23,6 +23,7 @@ import {
   saveRouting,
 } from "./Workbench";
 import { Workbench, artFromShow, buildCorpus } from "../../lib/workbench/engine.ts";
+import { substituteFor } from "../../lib/workbench/corpus.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import {
   buildLibrary,
@@ -68,7 +69,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let selectedGroup: string | null = null;
   let selectedStyle = "default";
   let selectedState: string | null = null;
-  type MenuEntry = { text: string; selected?: boolean; note?: boolean; onPick?: () => void };
+  type MenuEntry = { text: string; selected?: boolean; note?: boolean; swatch?: string | null; onPick?: () => void };
   let openMenu: { trigger: Gtk.Widget; items: MenuEntry[]; title?: string; width: number } | null = null;
   let status: Gtk.Label;
 
@@ -187,12 +188,45 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     renderMenu();
   }
 
-  function selectChild(text: string): Gtk.Box {
-    const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
-    line.append(label(text, "wb-select-label"));
-    line.append(new Gtk.Box({ hexpand: true }));
-    line.append(label("▾", "wb-select-caret"));
+  function selectChild(text: string, compact = false): Gtk.Box {
+    const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: compact ? 3 : 6 });
+    line.set_hexpand(true);
+    const name = label(text, `wb-select-label${compact ? " wb-select-label-small" : ""}`);
+    name.set_xalign(0);
+    name.set_hexpand(true);
+    line.append(name);
+    line.append(label("▾", `wb-select-caret${compact ? " wb-select-caret-small" : ""}`));
     return line;
+  }
+
+  /** A read-only dot showing what the color provider gives the role. */
+  function roleDot(color: string | null): Gtk.Widget {
+    const area = new Gtk.DrawingArea({ css_classes: ["wb-roledot"] });
+    area.set_size_request(18, 18);
+    area.set_halign(Gtk.Align.CENTER);
+    area.set_valign(Gtk.Align.CENTER);
+    area.set_draw_func((_widget, cr, width, height) => {
+      const hex = (color ?? "").trim();
+      if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+      const r = parseInt(hex.slice(1, 3), 16) / 255;
+      const g = parseInt(hex.slice(3, 5), 16) / 255;
+      const b = parseInt(hex.slice(5, 7), 16) / 255;
+      cr.arc(width / 2, height / 2, Math.min(width, height) / 2 - 1.5, 0, Math.PI * 2);
+      cr.setSourceRGBA(r, g, b, 1);
+      cr.fillPreserve();
+      cr.setSourceRGBA(1, 1, 1, 0.3);
+      cr.setLineWidth(1.2);
+      cr.stroke();
+    });
+    return area;
+  }
+
+  function roleColorFor(role: string): string | null {
+    if (role === "") return engine.inkFor("wallpaper");
+    if (/^#[0-9a-fA-F]{6}$/.test(role)) return role;
+    const palette = props.palette();
+    const value = palette[role];
+    return typeof value === "string" ? value : engine.inkFor("wallpaper");
   }
 
   function placeMenu(menu: Gtk.Widget, trigger: Gtk.Widget, widthHint: number, heightHint: number): void {
@@ -233,10 +267,16 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const item = new Gtk.Button({
         css_classes: ["wb-menu-item", ...(entry.selected === true ? ["wb-sel"] : [])],
       });
-      const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, hexpand: true });
+      line.set_halign(Gtk.Align.FILL);
       line.append(label(entry.selected === true ? "✓" : "", "wb-menu-check"));
-      line.append(label(entry.text, "wb-menu-item-label"));
+      if (entry.swatch !== undefined && entry.swatch !== null) line.append(roleDot(entry.swatch));
+      const itemText = label(entry.text, "wb-menu-item-label");
+      itemText.set_xalign(0);
+      itemText.set_hexpand(true);
+      line.append(itemText);
       item.set_child(line);
+      item.set_halign(Gtk.Align.FILL);
       item.connect("clicked", () => {
         const pick = entry.onPick;
         closeMenu();
@@ -248,10 +288,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const scroller = new Gtk.ScrolledWindow({
         hscrollbar_policy: Gtk.PolicyType.NEVER,
         vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-        propagate_natural_height: true,
-        max_content_height: 340,
         css_classes: ["wb-menu-scroll"],
       });
+      // Gtk.Fixed allocates the menu its measured size; a natural-height
+      // scroller collapses inside it, so the visible window is explicit.
+      scroller.set_size_request(-1, Math.min(pickable, 10) * 38 + 12);
       scroller.set_child(itemsBox);
       menu.append(scroller);
     } else {
@@ -343,11 +384,12 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     renderAll();
   }
 
-  function selectIcon(groupId: string): void {
+  function selectIcon(groupId: string, style?: string, state?: string): void {
     selectedGroup = groupId;
     selectedSlot = null;
     const group = engine.groups[groupId];
-    selectedStyle = group === undefined ? "default" : engine.styleOf(groupId, "wallpaper") ?? "default";
+    selectedStyle = style ?? (group === undefined ? "default" : engine.styleOf(groupId, "wallpaper") ?? "default");
+    selectedState = state ?? null;
     renderAll();
   }
 
@@ -463,6 +505,75 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
   }
 
+  /** The menu choices for a missing cell: default, another drawn style, not drawn. */
+  function substitutionMenu(
+    groupId: string,
+    state: string,
+    style: string,
+    current: string,
+    onChanged: () => void,
+  ): MenuEntry[] {
+    const styles = engine.stylesOf(groupId);
+    const defaultStyle = engine.groups[groupId]?.defaultStyle ?? styles[0];
+    const drawn = (candidate: string): boolean =>
+      engine.tilesForStyle(groupId, candidate).some((entry) => entry.state === state && entry.hasRow);
+    const choices: Array<{ value: string; text: string; label: string }> = [];
+    if (defaultStyle !== undefined && defaultStyle !== style && drawn(defaultStyle)) {
+      choices.push({ value: "default", text: "default", label: "shows the default drawing" });
+    }
+    for (const candidate of styles) {
+      if (candidate === style || candidate === defaultStyle || !drawn(candidate)) continue;
+      choices.push({ value: candidate, text: `show ${candidate}`, label: `shows the ${candidate} drawing` });
+    }
+    choices.push({ value: "not_drawn", text: "not drawn", label: "shows nothing" });
+    return choices.map((choice) => ({
+      text: choice.text,
+      selected: choice.value === current,
+      onPick: () => {
+        if (choice.value === current) return;
+        const cell = `${state}/${style}`;
+        if (choice.value === "default") engine.unsetSubstitution(groupId, cell);
+        else if (!engine.setSubstitution(groupId, cell, choice.value)) {
+          toast(`${choice.value} cannot fill ${cell}`);
+          return;
+        }
+        toast(`${friendlyName(groupId)}: ${state} × ${style} ${choice.label}`);
+        onChanged();
+      },
+    }));
+  }
+
+  /** What a missing cell currently borrows (preview art + honest caption). */
+  function missingCellInfo(
+    groupId: string,
+    state: string,
+    style: string,
+  ): { borrowStyle: string | null; borrowVariant: string | null; caption: string; current: string } {
+    const group = engine.groups[groupId];
+    const current = engine.substitutionOf(groupId, state, style);
+    if (group !== undefined) {
+      const answer = substituteFor(group, state, style);
+      if (answer.kind === "style") {
+        const tile = engine.tilesForStyle(groupId, answer.style).find((entry) => entry.state === state && entry.hasRow);
+        if (tile !== undefined) {
+          return {
+            borrowStyle: answer.style,
+            borrowVariant: tile.variant,
+            caption: current === "default" ? "uses default" : `uses ${answer.style}`,
+            current,
+          };
+        }
+      }
+    }
+    return { borrowStyle: null, borrowVariant: null, caption: "not drawn", current };
+  }
+
+  function hasDrawnStyle(groupId: string, state: string): boolean {
+    return engine
+      .stylesOf(groupId)
+      .some((style) => engine.tilesForStyle(groupId, style).some((entry) => entry.state === state && entry.hasRow));
+  }
+
   function assignGroup(slot: UsageSlot, next: string): void {
     const liveKey = engine.slot(slot.id)?.stateKey;
     const target = engine.groups[next];
@@ -532,21 +643,33 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       for (const style of styles) {
         const tile = engine.tilesForStyle(slot.group, style).find((entry) => entry.state === state);
         const drawn = tile !== undefined && tile.hasRow;
-        const cell = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-cell", ...(state === liveKey && style === liveStyle ? ["wb-cell-live"] : [])] });
-        cell.set_size_request(64, 64);
+        const cell = new Gtk.Box({
+          orientation: Gtk.Orientation.VERTICAL,
+          spacing: 2,
+          css_classes: [
+            "wb-cell",
+            ...(drawn ? [] : ["wb-cell-borrow"]),
+            ...(state === liveKey && style === liveStyle ? ["wb-cell-live"] : []),
+          ],
+        });
+        cell.set_size_request(96, 84);
         if (drawn && tile !== undefined) {
           const art = engine.renderState(slot.group, state, tile.variant, slot.surface, style);
           cell.append(iconPicture(art, 28));
+          cell.append(label(style, "wb-place-family"));
         } else {
-          cell.append(label("not drawn", "wb-note", false));
+          const info = missingCellInfo(slot.group, state, style);
+          if (info.borrowVariant !== null && info.borrowStyle !== null) {
+            const art = engine.renderState(slot.group, state, info.borrowVariant, slot.surface, info.borrowStyle);
+            cell.append(art.trim() === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 24));
+          } else {
+            cell.append(label("not drawn", "wb-note", false));
+          }
+          cell.append(label(info.caption, "wb-cell-state", false));
         }
-        cell.append(label(style, "wb-place-family"));
         const click = new Gtk.GestureClick();
         click.connect("pressed", () => {
-          if (!drawn) return;
-          selectedStyle = style;
-          selectedState = state;
-          selectIcon(slot.group);
+          selectIcon(slot.group, style, state);
         });
         cell.add_controller(click);
         grid.attach(cell, at, row, 1, 1);
@@ -720,75 +843,68 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       for (const style of styles) {
         const tile = engine.tilesForStyle(groupId, style).find((entry) => entry.state === state);
         const drawn = tile !== undefined && tile.hasRow;
-        const cell = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-cell", ...(state === selectedState && style === selectedStyle ? ["wb-cell-live"] : [])] });
-        cell.set_size_request(64, 64);
-        if (drawn && tile !== undefined) cell.append(iconPicture(engine.renderState(groupId, state, tile.variant, "wallpaper", style), 28));
-        else cell.append(label("not drawn", "wb-note", false));
-        cell.append(label(style, "wb-place-family"));
-        const click = new Gtk.GestureClick();
-        click.connect("pressed", () => {
-          if (!drawn) return;
-          selectedState = state;
-          selectedStyle = style;
-          renderAll();
+        const cell = new Gtk.Box({
+          orientation: Gtk.Orientation.VERTICAL,
+          spacing: 3,
+          css_classes: [
+            "wb-cell",
+            ...(drawn ? [] : ["wb-cell-borrow"]),
+            ...(state === selectedState && style === selectedStyle ? ["wb-cell-live"] : []),
+          ],
         });
-        cell.add_controller(click);
+        cell.set_size_request(100, 96);
+        cell.set_halign(Gtk.Align.START);
+        if (drawn && tile !== undefined) {
+          cell.append(iconPicture(engine.renderState(groupId, state, tile.variant, "wallpaper", style), 28));
+          cell.append(label(style, "wb-place-family"));
+          const click = new Gtk.GestureClick();
+          click.connect("pressed", () => {
+            selectedState = state;
+            selectedStyle = style;
+            renderAll();
+          });
+          cell.add_controller(click);
+        } else {
+          const info = missingCellInfo(groupId, state, style);
+          const pick = new Gtk.Button({ css_classes: ["wb-cell-pick"] });
+          const pickBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2 });
+          pickBox.set_halign(Gtk.Align.CENTER);
+          if (info.borrowVariant !== null && info.borrowStyle !== null) {
+            const art = engine.renderState(groupId, state, info.borrowVariant, "wallpaper", info.borrowStyle);
+            pickBox.append(art.trim() === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 24));
+          } else {
+            pickBox.append(label("not drawn", "wb-note", false));
+          }
+          pickBox.append(label(info.caption, "wb-cell-state", false));
+          pick.set_child(pickBox);
+          pick.connect("clicked", () => {
+            selectedState = state;
+            selectedStyle = style;
+            renderAll();
+          });
+          cell.append(pick);
+          if (hasDrawnStyle(groupId, state)) {
+            const currentText =
+              info.current === "default" ? "default" : info.current === "not_drawn" ? "not drawn" : info.current;
+            const shows = new Gtk.Button({ css_classes: ["wb-select", "wb-cell-select"] });
+            shows.set_child(selectChild(currentText, true));
+            shows.set_halign(Gtk.Align.FILL);
+            shows.connect("clicked", () => {
+              openDropdown(shows, substitutionMenu(groupId, state, style, info.current, renderAll), 200);
+            });
+            cell.append(shows);
+          }
+        }
         grid.attach(cell, at, rowIndex, 1, 1);
         at += 1;
       }
       rowIndex += 1;
     }
     drawings.append(grid);
+    drawings.append(
+      label("A missing cell uses the default drawing; change what it shows in the cell's dropdown.", "wb-note", true),
+    );
     box.append(drawings);
-
-    // Missing drawings: what a hole shows, explicitly.
-    const missingStates = states.filter((state) => !engine.tilesForStyle(groupId, selectedStyle).some((entry) => entry.state === state && entry.hasRow));
-    if (missingStates.length > 0) {
-      const missing = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, css_classes: ["wb-ins-section"] });
-      missing.append(label(`Missing drawings — ${selectedStyle}`, "wb-ins-title"));
-      for (const state of missingStates) {
-        const current = engine.substitutionOf(groupId, state, selectedStyle);
-        const choices: Array<{ value: string; text: string; label: string }> = [
-          { value: "default", text: "default", label: "shows the default drawing" },
-          ...styles
-            .filter((style) => style !== selectedStyle)
-            .map((style) => ({ value: style, text: `show ${style}`, label: `shows the ${style} drawing` })),
-          { value: "not_drawn", text: "not drawn", label: "shows nothing" },
-        ];
-        const currentChoice = choices.find((choice) => choice.value === current) ?? choices[0];
-        const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-        row.append(label(state, "wb-note", false));
-        row.append(new Gtk.Box({ hexpand: true }));
-        const shows = new Gtk.Button({ css_classes: ["wb-select"] });
-        shows.set_child(selectChild(currentChoice.text));
-        shows.set_size_request(180, -1);
-        shows.set_halign(Gtk.Align.END);
-        shows.connect("clicked", () => {
-          openDropdown(
-            shows,
-            choices.map((choice) => ({
-              text: choice.text,
-              selected: choice.value === current,
-              onPick: () => {
-                const cell = `${state}/${selectedStyle}`;
-                if (choice.value === "default") engine.unsetSubstitution(groupId, cell);
-                else if (!engine.setSubstitution(groupId, cell, choice.value)) {
-                  toast(`${choice.value} cannot fill ${cell}`);
-                  return;
-                }
-                toast(`${friendlyName(groupId)}: ${state} × ${selectedStyle} ${choice.label}`);
-                renderAll();
-              },
-            })),
-            200,
-          );
-        });
-        row.append(shows);
-        missing.append(row);
-      }
-      missing.append(label("Nothing is silent: a hole follows the default or your explicit choice.", "wb-note", true));
-      box.append(missing);
-    }
 
     box.append(placeholdersSection(groupId));
     return box;
@@ -805,7 +921,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     if (states.length === 0) return section;
     const state = selectedState !== null && states.includes(selectedState) ? selectedState : states[0];
     selectedState = state;
-    const variant = engine.variantFor(groupId, state, "wallpaper") ?? "";
+    const cell = engine.tilesForStyle(groupId, selectedStyle).find((entry) => entry.state === state);
+    const variant = cell !== undefined && cell.hasRow ? cell.variant : "";
     section.append(label(`Placeholders — ${friendlyName(groupId)} · ${state} · ${selectedStyle}`, "wb-ins-title"));
     const pills = new Gtk.Box({ spacing: 4, css_classes: ["wb-axis"] });
     for (const candidate of states) {
@@ -818,7 +935,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
     section.append(pills);
     if (variant === "" || engine.groups[groupId]?.variants[variant] === undefined) {
-      section.append(label("This state has no drawing in this style yet.", "wb-note", true));
+      section.append(
+        label("This drawing is not drawn yet — it has no placeholders to select.", "wb-note", true),
+      );
       return section;
     }
     const fields = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
@@ -830,10 +949,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         row.append(label("automatic (surface ink)", "wb-place-family"));
       } else if (field.family === "color") {
         const options = field.roleOptions ?? [];
-        const currentLabel =
-          field.value === ""
-            ? "computed"
-            : options.find((option) => option.role === field.value)?.label ?? field.value;
+        const currentLabel = field.value === "" ? "computed" : field.value;
         const choose = new Gtk.Button({ css_classes: ["wb-select", "wb-rolebtn"] });
         choose.set_child(selectChild(currentLabel));
         choose.set_size_request(200, -1);
@@ -852,8 +968,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             [
               { text: "computed", selected: field.value === "", onPick: () => pickRole("") },
               ...options.map((option) => ({
-                text: option.label,
+                text: option.role,
                 selected: option.role === field.value,
+                swatch: option.color ?? null,
                 onPick: () => pickRole(option.role),
               })),
             ],
@@ -861,6 +978,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           );
         });
         row.append(choose);
+        row.append(roleDot(roleColorFor(field.value)));
       } else {
         const entry = new Gtk.Entry({ text: field.value, width_chars: 6 });
         entry.connect("activate", () => {

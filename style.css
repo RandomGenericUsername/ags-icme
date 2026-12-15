@@ -1039,16 +1039,17 @@ window#icon-color-mapping-editor-window {
 
 /* Dropdowns and their in-window menus (REQ-150 feedback item 1). */
 .wb-select {
-  background-color: alpha(@on_surface, 0.05);
-  border: 1px solid alpha(@on_surface, 0.16);
+  background-color: @surface_container_high;
+  border: 1px solid alpha(@on_surface, 0.32);
   border-radius: 8px;
-  padding: 6px 10px;
-  min-width: 140px;
+  padding: 7px 11px;
+  min-width: 150px;
   color: @on_surface;
   box-shadow: none;
 }
 .wb-select:hover {
-  border-color: alpha(@on_surface, 0.34);
+  border-color: @primary;
+  background-color: alpha(@on_surface, 0.10);
 }
 .wb-select-label {
   font-size: 13px;
@@ -1056,55 +1057,89 @@ window#icon-color-mapping-editor-window {
 }
 .wb-select-caret {
   font-size: 11px;
-  color: @on_surface_variant;
+  color: @on_surface;
+}
+.wb-select-label-small {
+  font-size: 10.5px;
+}
+.wb-select-caret-small {
+  font-size: 8.5px;
 }
 .wb-rolebtn {
-  min-width: 170px;
+  min-width: 190px;
+}
+.wb-cell-select {
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  margin-top: 2px;
+}
+.wb-roledot {
+  min-width: 18px;
+  min-height: 18px;
 }
 .wb-menu-layer {
   background-color: transparent;
 }
 .wb-menu {
-  background-color: @surface;
-  border: 1px solid alpha(@on_surface, 0.20);
+  background-color: @surface_container_high;
+  border: 1px solid alpha(@on_surface, 0.38);
   border-radius: 10px;
-  padding: 6px;
-  box-shadow: 0 8px 24px alpha(#000000, 0.55);
+  padding: 5px;
+  box-shadow: 0 10px 28px alpha(#000000, 0.70);
 }
 .wb-menu-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 7px 11px;
   color: @on_surface;
 }
 .wb-menu-item {
   background-color: transparent;
   border: none;
   border-radius: 6px;
-  padding: 7px 10px;
+  padding: 8px 11px;
+  min-height: 0;
   box-shadow: none;
 }
 .wb-menu-item:hover {
-  background-color: alpha(@on_surface, 0.08);
+  background-color: alpha(@on_surface, 0.13);
 }
 .wb-menu-item.wb-sel {
-  background-color: alpha(@primary, 0.18);
+  background-color: alpha(@primary, 0.22);
 }
 .wb-menu-check {
-  min-width: 16px;
+  min-width: 15px;
   font-size: 12px;
   color: @primary;
 }
 .wb-menu-item-label {
-  font-size: 13px;
+  font-size: 13.5px;
   color: @on_surface;
 }
 .wb-menu-note {
   font-size: 12px;
-  padding: 4px 10px;
-  color: @on_surface_variant;
+  padding: 5px 11px;
+  color: alpha(@on_surface, 0.85);
 }
 .wb-menu-scroll {
   border: none;
+  background-color: transparent;
+}
+.wb-cell-borrow {
+  border-color: alpha(@tertiary, 0.55);
+}
+.wb-cell-state {
+  font-size: 9.5px;
+  color: @on_surface_variant;
+}
+.wb-cell-pick {
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+}
+.wb-cell-pick:hover {
   background-color: transparent;
 }

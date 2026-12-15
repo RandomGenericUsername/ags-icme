@@ -1401,6 +1401,8 @@ export class Workbench {
 
   private pushOp(op: StagedOp): void {
     const isSurfaceStyle = op.kind === "surfaceStyle" || op.kind === "surfaceStyleUnset";
+    const isSubstitution = op.kind === "substitution" || op.kind === "substitutionUnset";
+    const isCategoryStyle = op.kind === "categoryStyle" || op.kind === "categoryStyleUnset";
     this.stagedOps = this.stagedOps.filter((existing) => {
       // A surface has at most one pending selection: picking again (or `use
       // default`) replaces the earlier op rather than stacking set + unset.
@@ -1410,6 +1412,18 @@ export class Workbench {
         if (existingSurfaceStyle && existing.group === op.group && existing.surface === op.surface) {
           return false;
         }
+      }
+      // Substitutions key on the cell, not variant/style (both are undefined
+      // on a substitution op), so one cell's op must never replace another's.
+      if (isSubstitution) {
+        const existingSub = existing.kind === "substitution" || existing.kind === "substitutionUnset";
+        if (existingSub && existing.group === op.group && existing.cell === op.cell) return false;
+        return true;
+      }
+      if (isCategoryStyle) {
+        const existingCategory = existing.kind === "categoryStyle" || existing.kind === "categoryStyleUnset";
+        if (existingCategory && existing.group === op.group && existing.category === op.category) return false;
+        return true;
       }
       return !(
         existing.kind === op.kind &&
@@ -1590,20 +1604,45 @@ export class Workbench {
   substitutionOf(groupName: string, state: string, style: string): string {
     const group = this.groups[groupName];
     if (!group) return "default";
-    const staged = this.stagedSubstitutions[groupName]?.[`${state}/${style}`];
+    const cell = `${state}/${style}`;
+    const staged = this.stagedSubstitutions[groupName]?.[cell];
     if (staged === null) return "default";
     if (typeof staged === "string") return staged;
-    const answer = substituteFor(group, state, style);
-    if (answer.kind === "not_drawn") return "not_drawn";
-    if (answer.kind === "style" && answer.style !== style) return answer.style;
-    return "default";
+    const fallback = group.defaultStyle ?? stylesOf(group)[0];
+    const explicit = group.substitutions[cell];
+    if (explicit !== undefined) {
+      if (explicit === "not_drawn") return "not_drawn";
+      if (explicit === fallback) return "default";
+      return explicit;
+    }
+    // No explicit row: the prefilled answer is the default drawing when the
+    // default style draws this state, otherwise the cell is honestly empty.
+    if (fallback !== undefined && fallback !== style && group.cells[state]?.[fallback] !== undefined) {
+      return "default";
+    }
+    return "not_drawn";
   }
 
   /** Clear a substitution: the cell prefills the default drawing again. */
   unsetSubstitution(groupName: string, cell: string): boolean {
     const group = this.groups[groupName];
     if (!group) return false;
-    if (group.substitutions[cell] === undefined) return false;
+    const staged = this.stagedSubstitutions[groupName]?.[cell];
+    if (group.substitutions[cell] === undefined) {
+      // Nothing on disk: dropping the staged selection restores the prefilled
+      // default without emitting an unset write for a row that does not exist.
+      if (staged === undefined) return false;
+      delete this.stagedSubstitutions[groupName]?.[cell];
+      this.stagedOps = this.stagedOps.filter(
+        (existing) =>
+          !(
+            (existing.kind === "substitution" || existing.kind === "substitutionUnset") &&
+            existing.group === groupName &&
+            existing.cell === cell
+          ),
+      );
+      return true;
+    }
     this.stagedSubstitutions[groupName] ??= {};
     this.stagedSubstitutions[groupName][cell] = null;
     this.pushOp({
