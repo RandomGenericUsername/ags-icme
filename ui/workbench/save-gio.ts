@@ -34,6 +34,7 @@ import {
   manifestAddVariant,
   manifestDeleteVariant,
   manifestSetCategoryStyle,
+  manifestSetDefaultStyle,
   manifestSetSurfaceStyle,
   manifestSubstitutionSet,
   manifestSubstitutionUnset,
@@ -128,6 +129,8 @@ function stepLabel(write: WriteInstruction): string {
       return `${write.group}[${write.surface}]=${write.style}`;
     case "surfaceStyleUnset":
       return `${write.group}[${write.surface}]=<default>`;
+    case "defaultStyle":
+      return `${write.group}[default]=${write.style}`;
     case "categoryStyle":
       return `${write.group}[${write.category}]=${write.style}`;
     case "categoryStyleUnset":
@@ -196,6 +199,13 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
               group: write.group,
               surface: write.surface,
               unset: true,
+            });
+            break;
+          case "defaultStyle":
+            await manifestSetDefaultStyle({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              style: write.style,
             });
             break;
           case "categoryStyle":

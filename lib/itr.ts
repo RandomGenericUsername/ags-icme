@@ -12,6 +12,7 @@ import {
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
   manifestSetCategoryStyleArgv,
+  manifestSetDefaultStyleArgv,
   manifestSetSurfaceStyleArgv,
   manifestSubstitutionSetArgv,
   manifestSubstitutionUnsetArgv,
@@ -19,6 +20,7 @@ import {
   mappingUnsetArgv,
   templateSetPlaceholderArgv,
   type ManifestCategoryStyleArgs,
+  type ManifestDefaultStyleArgs,
   type ManifestDeleteArgs,
   type ManifestGroupArgs,
   type ManifestStyleArgs,
@@ -259,6 +261,7 @@ export {
   manifestAddVariantArgv,
   manifestDeleteVariantArgv,
   manifestSetCategoryStyleArgv,
+  manifestSetDefaultStyleArgv,
   manifestSetSurfaceStyleArgv,
   manifestSubstitutionSetArgv,
   manifestSubstitutionUnsetArgv,
@@ -266,6 +269,7 @@ export {
   mappingUnsetArgv,
 } from "./workbench/manifest-verbs.ts";
 export type {
+  ManifestDefaultStyleArgs,
   ManifestDeleteArgs,
   ManifestGroupArgs,
   ManifestStyleArgs,
@@ -308,6 +312,11 @@ export function manifestSetSurfaceStyle(args: ManifestSurfaceStyleArgs): Promise
 /** Select (or `unset`) the style a consumer category renders. */
 export function manifestSetCategoryStyle(args: ManifestCategoryStyleArgs): Promise<void> {
   return runVerb(manifestSetCategoryStyleArgv(args));
+}
+
+/** Select the icon's default drawing (schema_major 3). */
+export function manifestSetDefaultStyle(args: ManifestDefaultStyleArgs): Promise<void> {
+  return runVerb(manifestSetDefaultStyleArgv(args));
 }
 
 /** Answer a missing `<state>/<style>` cell explicitly. */

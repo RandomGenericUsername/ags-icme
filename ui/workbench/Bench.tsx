@@ -10,6 +10,7 @@
 // this module is the interface, deliberately separate from Workbench.ts so the
 // old screen stays untouched until the switch is proven.
 
+import { createEffect } from "ags";
 import { Gtk } from "ags/gtk4";
 import GLib from "gi://GLib?version=2.0";
 import Pango from "gi://Pango?version=1.0";
@@ -40,6 +41,7 @@ import { applyToDesktop } from "./apply-gio.ts";
 import { iconPicture } from "./glyph.ts";
 import { createWorkbenchWriter } from "./save-gio.ts";
 import { targetFooterLabel } from "../../lib/workbench/copy.ts";
+import { paletteFingerprint } from "../../lib/palette.ts";
 import { parseVocabularyRoles } from "../../lib/workbench/vocabulary.ts";
 import { isSpinePath, mtimeOf, resolveTargets, vocabularyPathFor } from "../../lib/inputs.ts";
 
@@ -793,7 +795,31 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     // Where it draws: the one look decision.
     const where = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
     where.append(label("Where it draws", "wb-ins-title"));
-    where.append(label("A place follows where it lives; you choose the drawing once here.", "wb-note", true));
+    where.append(
+      label(
+        "Every icon has a default drawing. A place follows where it lives; the bar and panels can override the default.",
+        "wb-note",
+        true,
+      ),
+    );
+    const defaultRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, css_classes: ["wb-axis"] });
+    defaultRow.append(label("Default drawing", "wb-note", false));
+    for (const style of styles) {
+      const pick = new Gtk.Button({
+        label: style,
+        css_classes: ["wb-axisbtn", ...(style === engine.defaultStyleOf(groupId) ? ["wb-sel"] : [])],
+      });
+      pick.connect("clicked", () => {
+        if (!engine.setDefaultStyle(groupId, style)) {
+          toast(`${style} is not a drawing of ${friendlyName(groupId)}`);
+          return;
+        }
+        toast(`${friendlyName(groupId)}: the default drawing is ${style}`);
+        renderAll();
+      });
+      defaultRow.append(pick);
+    }
+    where.append(defaultRow);
     for (const category of ["bar", "panel"] as const) {
       const current = engine.categoryStyleOf(groupId, category);
       const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, css_classes: ["wb-axis"] });
@@ -805,12 +831,16 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             toast(`${style} is not a drawing of ${friendlyName(groupId)}`);
             return;
           }
-          toast(`${friendlyName(groupId)}: ${category === "bar" ? "the bar" : "panels"} now draw ${style}`);
+          toast(
+            `${friendlyName(groupId)}: ${category === "bar" ? "the bar" : "panels"} ${
+              style === engine.defaultStyleOf(groupId) ? "back to the default drawing" : `now draw ${style}`
+            }`,
+          );
           renderAll();
         });
         row.append(pick);
       }
-      if (engine.categoryOverridden(groupId, category)) {
+      if (current !== engine.defaultStyleOf(groupId)) {
         const reset = new Gtk.Button({ label: "use default", css_classes: ["wb-ghost"] });
         reset.connect("clicked", () => {
           engine.unsetCategoryStyle(groupId, category);
@@ -1075,5 +1105,17 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
   }
   renderAll();
+  // A wallpaper change repaints the provider palette while this window stays
+  // open. Track the roles so previews, role swatches and dropdown dots follow
+  // the live theme instead of the palette captured at construction.
+  let paletteFp = paletteFingerprint(props.palette());
+  createEffect(() => {
+    const next = props.palette();
+    const fp = paletteFingerprint(next);
+    if (fp === paletteFp) return;
+    paletteFp = fp;
+    engine.setPalette(next);
+    renderAll();
+  });
   return overlay;
 }

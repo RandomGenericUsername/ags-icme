@@ -95,6 +95,21 @@ export function manifestDeleteVariantArgv(args: ManifestDeleteArgs): string[] {
   return ["manifest", "delete-variant", args.iconsYaml, "--group", args.group, "--variant", args.variant];
 }
 
+export interface ManifestDefaultStyleArgs {
+  iconsYaml: string;
+  group: string;
+  style?: string;
+  unset?: boolean;
+}
+
+/** `itr manifest set-default-style` (the icon's default drawing). */
+export function manifestSetDefaultStyleArgv(args: ManifestDefaultStyleArgs): string[] {
+  const argv = ["manifest", "set-default-style", args.iconsYaml, "--group", args.group];
+  if (args.unset === true) argv.push("--unset");
+  else if (args.style !== undefined) argv.push("--style", args.style);
+  return argv;
+}
+
 export interface ManifestCategoryStyleArgs {
   iconsYaml: string;
   group: string;

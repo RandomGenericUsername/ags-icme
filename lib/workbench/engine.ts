@@ -42,6 +42,7 @@ import {
   buildCorpus,
   declaresStyles,
   rowForState,
+  categoryForSurface,
   styleForCategory,
   styleForSurface,
   substituteFor,
@@ -86,6 +87,7 @@ export type OpKind =
   | "style"
   | "surfaceStyle"
   | "surfaceStyleUnset"
+  | "defaultStyle"
   | "categoryStyle"
   | "categoryStyleUnset"
   | "substitution"
@@ -145,6 +147,7 @@ export type WriteInstruction =
   | { kind: "style"; group: string; style: string }
   | { kind: "surfaceStyle"; group: string; surface: Surface; style: string }
   | { kind: "surfaceStyleUnset"; group: string; surface: Surface }
+  | { kind: "defaultStyle"; group: string; style: string }
   | { kind: "categoryStyle"; group: string; category: "bar" | "panel"; style: string }
   | { kind: "categoryStyleUnset"; group: string; category: "bar" | "panel" }
   | { kind: "substitution"; group: string; cell: string; target: string }
@@ -560,6 +563,7 @@ export class Workbench {
   private stagedPinScopes: Record<string, Record<string, PinScope>> = {};
   /** Pending `surface_styles[surface]` selections; null = `--unset`. */
   private stagedSurfaceStyles: Record<string, Record<string, string | null>> = {};
+  private stagedDefaultStyles: Record<string, string> = {};
   private stagedCategoryStyles: Record<string, Record<string, string | null>> = {};
   private stagedSubstitutions: Record<string, Record<string, string | null>> = {};
   /** Pending token insertions into an existing template (template -> pin). */
@@ -713,11 +717,22 @@ export class Workbench {
     const group = this.groups[groupName];
     if (!group) return IMPLICIT_STYLE;
     if (surface === undefined) return stylesOf(group)[0];
+    // Staged where-it-draws choices must be visible immediately: category
+    // override first (staged wins), then the legacy per-surface map, then the
+    // icon's default drawing.
+    const category = categoryForSurface(surface);
+    const stagedCategory = this.stagedCategoryStyles[groupName];
+    const categoryStyle =
+      stagedCategory !== undefined && Object.prototype.hasOwnProperty.call(stagedCategory, category)
+        ? stagedCategory[category]
+        : group.categoryStyles[category];
+    if (categoryStyle !== undefined && categoryStyle !== null) return categoryStyle;
     const staged = this.stagedSurfaceStyles[groupName];
     if (staged !== undefined && Object.prototype.hasOwnProperty.call(staged, surface)) {
-      return staged[surface] ?? stylesOf(group)[0];
+      return staged[surface] ?? this.defaultStyleOf(groupName);
     }
-    return styleForSurface(group, surface);
+    if (group.surfaceStyles[surface] !== undefined) return group.surfaceStyles[surface];
+    return this.defaultStyleOf(groupName);
   }
 
   /** True when this surface carries a selection that `--unset` can remove. */
@@ -1403,6 +1418,7 @@ export class Workbench {
     const isSurfaceStyle = op.kind === "surfaceStyle" || op.kind === "surfaceStyleUnset";
     const isSubstitution = op.kind === "substitution" || op.kind === "substitutionUnset";
     const isCategoryStyle = op.kind === "categoryStyle" || op.kind === "categoryStyleUnset";
+    const isDefaultStyle = op.kind === "defaultStyle";
     this.stagedOps = this.stagedOps.filter((existing) => {
       // A surface has at most one pending selection: picking again (or `use
       // default`) replaces the earlier op rather than stacking set + unset.
@@ -1423,6 +1439,10 @@ export class Workbench {
       if (isCategoryStyle) {
         const existingCategory = existing.kind === "categoryStyle" || existing.kind === "categoryStyleUnset";
         if (existingCategory && existing.group === op.group && existing.category === op.category) return false;
+        return true;
+      }
+      if (isDefaultStyle) {
+        if (existing.kind === "defaultStyle" && existing.group === op.group) return false;
         return true;
       }
       return !(
@@ -1522,12 +1542,63 @@ export class Workbench {
    * Stage the style a consumer category renders (`category_styles`, schema 3).
    * The category is where the place lives; every consumer of the icon follows.
    */
+  /** The icon's default drawing (staged `default_style`, else schema order). */
+  defaultStyleOf(groupName: string): string {
+    const group = this.groups[groupName];
+    if (!group) return IMPLICIT_STYLE;
+    const staged = this.stagedDefaultStyles[groupName];
+    if (staged !== undefined) return staged;
+    return group.defaultStyle ?? stylesOf(group)[0] ?? IMPLICIT_STYLE;
+  }
+
+  /** True when the icon's default drawing differs from the schema fallback. */
+  defaultStyleOverridden(groupName: string): boolean {
+    return this.stagedDefaultStyles[groupName] !== undefined || this.groups[groupName]?.defaultStyle !== undefined;
+  }
+
+  /** Select the icon's default drawing (`default_style`, schema_major 3). */
+  setDefaultStyle(groupName: string, style: string): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    if (!this.stylesOf(groupName).includes(style)) return false;
+    if (this.defaultStyleOf(groupName) === style) return true;
+    this.stagedDefaultStyles[groupName] = style;
+    this.pushOp({
+      kind: "defaultStyle",
+      group: groupName,
+      style,
+      sentence: `${groupName} - default drawing is ${style}`,
+      yaml:
+        `${groupName}:\n  default_style: ${style}` +
+        `   # itr manifest set-default-style --style ${style}`,
+    });
+    return true;
+  }
+
   setCategoryStyle(groupName: string, category: "bar" | "panel", style: string): boolean {
     const group = this.groups[groupName];
     if (!group) return false;
     if (!this.stylesOf(groupName).includes(style)) return false;
-    if (styleForCategory(group, category) === style) return true;
+    if (this.categoryStyleOf(groupName, category) === style) return true;
     this.stagedCategoryStyles[groupName] ??= {};
+    if (style === this.defaultStyleOf(groupName)) {
+      // Picking the icon's default drawing clears the override; a category
+      // inherits the default instead of writing a redundant row.
+      if (group.categoryStyles[category] === undefined && this.stagedCategoryStyles[groupName][category] === undefined) {
+        return true;
+      }
+      this.stagedCategoryStyles[groupName][category] = null;
+      this.pushOp({
+        kind: "categoryStyleUnset",
+        group: groupName,
+        category,
+        sentence: `${groupName} - ${category === "bar" ? "the bar" : "panels"} back to the default drawing`,
+        yaml:
+          `${groupName}:\n  category_styles:\n    # ${category}: removed` +
+          `   # itr manifest set-category-style --category ${category} --unset`,
+      });
+      return true;
+    }
     this.stagedCategoryStyles[groupName][category] = style;
     this.pushOp({
       kind: "categoryStyle",
@@ -1542,19 +1613,23 @@ export class Workbench {
     return true;
   }
 
-  /** The style a category currently renders (staged, then the corpus rule). */
+  /** The style a category currently renders (staged, then the default). */
   categoryStyleOf(groupName: string, category: "bar" | "panel"): string {
     const group = this.groups[groupName];
     if (!group) return IMPLICIT_STYLE;
     const staged = this.stagedCategoryStyles[groupName];
     if (staged !== undefined && Object.prototype.hasOwnProperty.call(staged, category)) {
-      return staged[category] ?? (group.defaultStyle ?? stylesOf(group)[0]);
+      return staged[category] ?? this.defaultStyleOf(groupName);
     }
-    return styleForCategory(group, category);
+    return group.categoryStyles[category] ?? this.defaultStyleOf(groupName);
   }
 
-  /** True when the corpus (not the default) carries a category override. */
+  /** True when the category carries an override, staged or on disk. */
   categoryOverridden(groupName: string, category: "bar" | "panel"): boolean {
+    const staged = this.stagedCategoryStyles[groupName];
+    if (staged !== undefined && Object.prototype.hasOwnProperty.call(staged, category)) {
+      return staged[category] !== null;
+    }
     return this.groups[groupName]?.categoryStyles[category] !== undefined;
   }
 
@@ -1562,7 +1637,21 @@ export class Workbench {
   unsetCategoryStyle(groupName: string, category: "bar" | "panel"): boolean {
     const group = this.groups[groupName];
     if (!group) return false;
-    if (group.categoryStyles[category] === undefined) return false;
+    const staged = this.stagedCategoryStyles[groupName]?.[category];
+    if (group.categoryStyles[category] === undefined) {
+      if (staged === undefined || staged === null) return false;
+      delete this.stagedCategoryStyles[groupName]?.[category];
+      this.stagedOps = this.stagedOps.filter(
+        (existing) =>
+          !(
+            (existing.kind === "categoryStyle" || existing.kind === "categoryStyleUnset") &&
+            existing.group === groupName &&
+            existing.category === category
+          ),
+      );
+      return true;
+    }
+    if (staged === null) return true;
     this.stagedCategoryStyles[groupName] ??= {};
     this.stagedCategoryStyles[groupName][category] = null;
     this.pushOp({
@@ -2273,6 +2362,9 @@ export class Workbench {
     this.stagedGroupTokenUnsets = {};
     this.stagedPinScopes = {};
     this.stagedSurfaceStyles = {};
+    this.stagedDefaultStyles = {};
+    this.stagedCategoryStyles = {};
+    this.stagedSubstitutions = {};
     this.stagedPlaceholders = {};
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;
@@ -2489,6 +2581,10 @@ export class Workbench {
         if (style === null) writes.push({ kind: "surfaceStyleUnset", group, surface: resolved });
         else writes.push({ kind: "surfaceStyle", group, surface: resolved, style });
       }
+    }
+
+    for (const [group, style] of Object.entries(this.stagedDefaultStyles)) {
+      writes.push({ kind: "defaultStyle", group, style });
     }
 
     for (const [group, categories] of Object.entries(this.stagedCategoryStyles)) {
@@ -2784,6 +2880,12 @@ export class Workbench {
             issues.push(`unsafe placeholder token '${write.token}'`);
           }
           break;
+        case "defaultStyle":
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (!this.stylesOf(write.group).includes(write.style)) {
+            issues.push(`default style '${write.style}' is not declared by '${write.group}'`);
+          }
+          break;
         case "categoryStyle":
         case "categoryStyleUnset":
           if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
@@ -2861,6 +2963,10 @@ export class Workbench {
         if (style === null) delete group.surfaceStyles[surface];
         else group.surfaceStyles[surface] = style;
       }
+    }
+    for (const [groupName, style] of Object.entries(this.stagedDefaultStyles)) {
+      const group = this.groups[groupName];
+      if (group !== undefined) group.defaultStyle = style;
     }
     for (const [groupName, categories] of Object.entries(this.stagedCategoryStyles)) {
       const group = this.groups[groupName];
@@ -3014,6 +3120,9 @@ export class Workbench {
     this.stagedGroupTokenUnsets = {};
     this.stagedPinScopes = {};
     this.stagedSurfaceStyles = {};
+    this.stagedDefaultStyles = {};
+    this.stagedCategoryStyles = {};
+    this.stagedSubstitutions = {};
     this.stagedPlaceholders = {};
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;

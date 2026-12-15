@@ -12,7 +12,7 @@ import { panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
 import { categoryForSurface, rowForState, styleForCategory, styleForSurface, stylesOf, substituteFor, variantsOf, artFromShow } from "../lib/workbench/corpus.ts";
 import { ManifestReadError, readManifestRows } from "../lib/workbench/manifest-read.ts";
 import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
-import { manifestSetCategoryStyleArgv, manifestSubstitutionSetArgv, manifestSubstitutionUnsetArgv } from "../lib/workbench/manifest-verbs.ts";
+import { manifestSetCategoryStyleArgv, manifestSetDefaultStyleArgv, manifestSubstitutionSetArgv, manifestSubstitutionUnsetArgv } from "../lib/workbench/manifest-verbs.ts";
 import { normalizeSvgText, parseArt, canonicalize } from "../lib/workbench/serialize.ts";
 import {
   SPOT_STATE_OWNED_WARNING,
@@ -1322,6 +1322,16 @@ console.log("\nworkbench engine cases agree");
     ["manifest", "set-category-style", "/icons.yaml", "--group", "wifi", "--category", "panel", "--style", "badge"],
   );
   check(
+    "the set-default-style argv names the icon default drawing",
+    manifestSetDefaultStyleArgv({ iconsYaml: "/icons.yaml", group: "wifi", style: "badge" }),
+    ["manifest", "set-default-style", "/icons.yaml", "--group", "wifi", "--style", "badge"],
+  );
+  check(
+    "the default-style unset argv carries --unset",
+    manifestSetDefaultStyleArgv({ iconsYaml: "/icons.yaml", group: "wifi", unset: true }),
+    ["manifest", "set-default-style", "/icons.yaml", "--group", "wifi", "--unset"],
+  );
+  check(
     "the category unset argv carries --unset",
     manifestSetCategoryStyleArgv({ iconsYaml: "/icons.yaml", group: "wifi", category: "bar", unset: true }),
     ["manifest", "set-category-style", "/icons.yaml", "--group", "wifi", "--category", "bar", "--unset"],
@@ -1347,4 +1357,24 @@ console.log("\nworkbench engine cases agree");
     engine.writeInstructions().filter((write) => write.kind === "substitution"),
     [{ kind: "substitution", group: "bluetooth", cell: "bluetooth-off/badge", target: "rune" }]);
   check("an undeclared substitution target is refused", engine.setSubstitution("bluetooth", "bluetooth-off/badge", "nope"), false);
+}
+
+// ---- schema_major 3: the icon default drawing and override cycling -------
+{
+  const engine = bench();
+  const initial = engine.defaultStyleOf("bluetooth");
+  check("the icon default drawing follows the corpus", initial, "rune");
+  check("choosing the default drawing stages it", engine.setDefaultStyle("bluetooth", "badge"), true);
+  check("the staged default reaches the plan",
+    engine.writeInstructions().filter((write) => write.kind === "defaultStyle"),
+    [{ kind: "defaultStyle", group: "bluetooth", style: "badge" }]);
+  check("a category with no override follows the staged default", engine.categoryStyleOf("bluetooth", "bar"), "badge");
+  // The panel override exists on disk; cycling rune -> badge -> rune must keep
+  // changing (the stale corpus comparison used to freeze the second click).
+  check("panel accepts the alternate drawing", engine.setCategoryStyle("bluetooth", "panel", "rune"), true);
+  check("panel accepts the default drawing again", engine.setCategoryStyle("bluetooth", "panel", "badge"), true);
+  check("panel follows the effective choice after cycling", engine.categoryStyleOf("bluetooth", "panel"), "badge");
+  check("the stale panel op is not duplicated",
+    engine.writeInstructions().filter((write) => write.kind === "categoryStyle" || write.kind === "categoryStyleUnset").length <= 1,
+    true);
 }
