@@ -1105,6 +1105,15 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
   }
   renderAll();
+  // The mapping show is loaded asynchronously (and refreshed after a save or a
+  // target change); rebuild the corpus so an initially empty pane fills in.
+  createEffect(() => {
+    props.show();
+    props.inputs().iconsYaml;
+    loadCorpus();
+    reloadManifests();
+    renderAll();
+  });
   // A wallpaper change repaints the provider palette while this window stays
   // open. Track the roles so previews, role swatches and dropdown dots follow
   // the live theme instead of the palette captured at construction.
