@@ -4,7 +4,6 @@
 
 import { Gdk, Gtk } from "ags/gtk4";
 import GdkPixbuf from "gi://GdkPixbuf?version=2.0";
-import Rsvg from "gi://Rsvg?version=2.0";
 
 const cache = new Map<string, Gdk.Texture>();
 let blank: Gdk.Texture | null = null;
@@ -23,6 +22,11 @@ function blankTexture(): Gdk.Texture {
  * An empty/unparseable document returns the blank texture instead of throwing:
  * a slice that paints before its corpus lands must not abort the mount queue
  * (the REQ-013 empty-corpus regression).
+ *
+ * The requested size is handed to the vector loader via size-prepared so
+ * librsvg renders at 28px directly (antialiased, aspect preserved). Rendering
+ * a 1024px raster and bilinear-downscaling it skipped pixels and looked
+ * pixelated/stretched.
  */
 export function textureForSvg(svg: string, size?: number): Gdk.Texture {
   const text = String(svg ?? "");
@@ -31,16 +35,23 @@ export function textureForSvg(svg: string, size?: number): Gdk.Texture {
   const cached = cache.get(key);
   if (cached) return cached;
   try {
-    const handle = Rsvg.Handle.new_from_data(new TextEncoder().encode(text));
-    let pixbuf = handle.get_pixbuf();
-    if (pixbuf === null) return blankTexture();
-    // A picture's natural size is the paintable's intrinsic size, so rasterise
-    // at the requested size instead of letting a 512px document inflate the
-    // widget (REQ-150: the place previews were poster-sized).
+    const loader = new GdkPixbuf.PixbufLoader();
     if (size !== undefined && size > 0) {
-      const scaled = pixbuf.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR);
-      if (scaled !== null) pixbuf = scaled;
+      loader.connect("size-prepared", (target: GdkPixbuf.PixbufLoader, width: number, height: number) => {
+        const sourceW = Number(width);
+        const sourceH = Number(height);
+        if (!(sourceW > 0) || !(sourceH > 0)) return;
+        const scale = size / Math.max(sourceW, sourceH);
+        target.set_size(
+          Math.max(1, Math.round(sourceW * scale)),
+          Math.max(1, Math.round(sourceH * scale)),
+        );
+      });
     }
+    loader.write(new TextEncoder().encode(text));
+    loader.close();
+    const pixbuf = loader.get_pixbuf();
+    if (pixbuf === null) return blankTexture();
     const texture = Gdk.Texture.new_for_pixbuf(pixbuf);
     if (cache.size > 512) cache.clear();
     cache.set(key, texture);
