@@ -45,10 +45,10 @@ import { paletteFingerprint } from "../../lib/palette.ts";
 import { parseVocabularyRoles } from "../../lib/workbench/vocabulary.ts";
 import { isSpinePath, mtimeOf, resolveTargets, vocabularyPathFor } from "../../lib/inputs.ts";
 
-const PIN_SCOPES: ReadonlyArray<{ value: PinScope; label: string }> = [
-  { value: "drawing", label: "This drawing" },
-  { value: "style", label: "All states in this style" },
-  { value: "group", label: "All variants" },
+const PIN_SCOPES: ReadonlyArray<{ value: PinScope; label: string; hint: string }> = [
+  { value: "drawing", label: "This drawing", hint: "Only this one drawing (this state + this style)." },
+  { value: "style", label: "All states in this style", hint: "Every state that uses this style; other styles stay unchanged." },
+  { value: "group", label: "All variants", hint: "Every drawing of this icon, across all states and styles." },
 ];
 
 function pinScopeLabel(scope: PinScope): string {
@@ -81,7 +81,14 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let selectedGroup: string | null = null;
   let selectedStyle = "default";
   let selectedState: string | null = null;
-  type MenuEntry = { text: string; selected?: boolean; note?: boolean; swatch?: string | null; onPick?: () => void };
+  type MenuEntry = {
+    text: string;
+    selected?: boolean;
+    note?: boolean;
+    hint?: string;
+    swatch?: string | null;
+    onPick?: () => void;
+  };
   let openMenu: { trigger: Gtk.Widget; items: MenuEntry[]; title?: string; width: number } | null = null;
   /** UI-only scope choice for a computed placeholder before its role is picked. */
   const pendingScopes: Record<string, PinScope> = {};
@@ -285,10 +292,21 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       line.set_halign(Gtk.Align.FILL);
       line.append(label(entry.selected === true ? "✓" : "", "wb-menu-check"));
       if (entry.swatch !== undefined && entry.swatch !== null) line.append(roleDot(entry.swatch));
-      const itemText = label(entry.text, "wb-menu-item-label");
-      itemText.set_xalign(0);
-      itemText.set_hexpand(true);
-      line.append(itemText);
+      if (entry.hint !== undefined) {
+        const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1, hexpand: true });
+        const itemText = label(entry.text, "wb-menu-item-label");
+        itemText.set_xalign(0);
+        const itemHint = label(entry.hint, "wb-menu-hint", true);
+        itemHint.set_xalign(0);
+        body.append(itemText);
+        body.append(itemHint);
+        line.append(body);
+      } else {
+        const itemText = label(entry.text, "wb-menu-item-label");
+        itemText.set_xalign(0);
+        itemText.set_hexpand(true);
+        line.append(itemText);
+      }
       item.set_child(line);
       item.set_halign(Gtk.Align.FILL);
       item.connect("clicked", () => {
@@ -983,24 +1001,41 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       return section;
     }
     const fields = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
+    const fieldsGrid = new Gtk.Grid({ column_spacing: 10, row_spacing: 8, css_classes: ["wb-ph-grid"] });
+    fieldsGrid.set_hexpand(true);
+    let fieldRow = 0;
     for (const field of fields) {
-      const row = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, css_classes: ["wb-token-row"] });
-      row.append(label(field.token, "wb-token-name"));
-      row.append(new Gtk.Box({ hexpand: true }));
+      const tokenLabel = label(field.token, "wb-token-name");
+      tokenLabel.set_xalign(0);
+      tokenLabel.set_hexpand(true);
+      tokenLabel.set_valign(Gtk.Align.CENTER);
+      fieldsGrid.attach(tokenLabel, 0, fieldRow, 1, 1);
+      const origin = label(field.origin ?? "", "wb-place-family");
+      origin.set_size_request(130, -1);
+      origin.set_xalign(0);
+      origin.set_valign(Gtk.Align.CENTER);
       if (field.surfaceOwned === true) {
-        row.append(label("automatic (surface ink)", "wb-place-family"));
+        const auto = label("automatic (surface ink)", "wb-place-family");
+        auto.set_xalign(0);
+        auto.set_valign(Gtk.Align.CENTER);
+        fieldsGrid.attach(auto, 1, fieldRow, 1, 1);
       } else {
         const scopeKey = `${groupId}|${variant}|${field.token}`;
         const activeScope: PinScope = field.scope ?? pendingScopes[scopeKey] ?? "drawing";
+        const valueBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+        valueBox.set_size_request(240, -1);
+        valueBox.set_halign(Gtk.Align.START);
+        valueBox.set_valign(Gtk.Align.CENTER);
         const scopeButton = new Gtk.Button({ css_classes: ["wb-select", "wb-scope-btn"] });
         scopeButton.set_child(selectChild(pinScopeLabel(activeScope), true));
-        scopeButton.set_size_request(170, -1);
-        scopeButton.set_halign(Gtk.Align.END);
+        scopeButton.set_size_request(190, -1);
+        scopeButton.set_halign(Gtk.Align.START);
         scopeButton.connect("clicked", () => {
           openDropdown(
             scopeButton,
             PIN_SCOPES.map((entry) => ({
               text: entry.label,
+              hint: entry.hint,
               selected: entry.value === activeScope,
               onPick: () => {
                 pendingScopes[scopeKey] = entry.value;
@@ -1015,7 +1050,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
                 renderAll();
               },
             })),
-            220,
+            360,
           );
         });
         if (field.family === "color") {
@@ -1024,7 +1059,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           const choose = new Gtk.Button({ css_classes: ["wb-select", "wb-rolebtn"] });
           choose.set_child(selectChild(currentLabel));
           choose.set_size_request(200, -1);
-          choose.set_halign(Gtk.Align.END);
+          choose.set_halign(Gtk.Align.START);
           const pickRole = (role: string): void => {
             const scope = activeScope;
             pendingScopes[scopeKey] = scope;
@@ -1050,11 +1085,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
               280,
             );
           });
-          row.append(choose);
-          row.append(roleDot(roleColorFor(field.value)));
-          row.append(scopeButton);
+          valueBox.append(choose);
+          valueBox.append(roleDot(roleColorFor(field.value)));
         } else {
           const entry = new Gtk.Entry({ text: field.value, width_chars: 6 });
+          entry.set_size_request(200, -1);
           entry.connect("activate", () => {
             const scope = activeScope;
             pendingScopes[scopeKey] = scope;
@@ -1065,13 +1100,15 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             toast(`${field.token} → ${entry.get_text().trim()} (${pinScopeLabel(scope).toLowerCase()})`);
             renderAll();
           });
-          row.append(entry);
-          row.append(scopeButton);
+          valueBox.append(entry);
         }
-        row.append(label(field.origin ?? "", "wb-place-family"));
+        fieldsGrid.attach(valueBox, 1, fieldRow, 1, 1);
+        fieldsGrid.attach(scopeButton, 2, fieldRow, 1, 1);
       }
-      section.append(row);
+      fieldsGrid.attach(origin, 3, fieldRow, 1, 1);
+      fieldRow += 1;
     }
+    section.append(fieldsGrid);
     section.append(
       label(
         "Scope picks how far a placeholder change reaches: this drawing, all states in this style, or all variants of the icon.",

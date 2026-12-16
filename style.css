@@ -1132,6 +1132,13 @@ window#icon-color-mapping-editor-window {
   padding: 5px 11px;
   color: alpha(@on_surface, 0.85);
 }
+.wb-menu-hint {
+  font-size: 11px;
+  color: @on_surface_variant;
+}
+.wb-ph-grid {
+  margin-top: 4px;
+}
 .wb-menu-scroll {
   border: none;
   background-color: transparent;
