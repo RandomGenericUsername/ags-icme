@@ -504,6 +504,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         }
         if (!panelsStarted) {
           sideHost.append(label("Panels", "wb-inv-title"));
+          sideHost.append(
+            label(
+              "Rows and widgets inside the bar's panels; their icons follow the panel look.",
+              "wb-inv-notice",
+              true,
+            ),
+          );
           panelsStarted = true;
         }
         const expander = new Gtk.Expander({
@@ -784,18 +791,53 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         true,
       ),
     );
+    const ownCategory: "bar" | "panel" = selectedPanelLabel === "Bar" ? "bar" : "panel";
+    const ownSurface = ownCategory === "bar" ? ("wallpaper" as const) : ("dark-glass" as const);
+    const otherSurface = ownCategory === "bar" ? ("dark-glass" as const) : ("wallpaper" as const);
+    const ownStyle = engine.styleOf(slot.group, ownSurface);
     const chips = new Gtk.Box({ spacing: 10, css_classes: ["wb-axis"] });
-    for (const surface of ["wallpaper", "dark-glass"] as const) {
+    for (const [surface, isHere] of [
+      [ownSurface, true],
+      [otherSurface, false],
+    ] as const) {
       const style = engine.styleOf(slot.group, surface);
       const variant = slot.variant ?? engine.variantFor(slot.group, slot.state ?? "", surface) ?? Object.keys(group?.variants ?? {})[0] ?? "";
       const art = variant === "" ? "" : engine.renderState(slot.group, slot.state ?? group?.variants[variant]?.state ?? variant, variant, surface, style);
-      const chip = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, css_classes: ["wb-chip"] });
-      chip.set_size_request(180, 56);
-      chip.append(label(surface === "wallpaper" ? "In the bar" : "In panels", "wb-note", false));
-      chip.append(art === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 40));
+      const chip = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 8,
+        css_classes: ["wb-chip", ...(isHere ? ["wb-chip-here"] : ["wb-chip-other"])],
+      });
+      chip.set_size_request(isHere ? 230 : 280, 56);
+      chip.append(
+        label(
+          isHere
+            ? surface === "wallpaper"
+              ? "Here — in the bar"
+              : "Here — in the panels"
+            : surface === "wallpaper"
+              ? "Same icon, if it were in the bar"
+              : "Same icon, if it were in the panels",
+          "wb-note",
+          false,
+        ),
+      );
+      chip.append(art === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 32));
+      chip.append(label(style, "wb-chip-style", false));
       chips.append(chip);
     }
     box.append(chips);
+    box.append(
+      label(
+        `This place lives in ${ownCategory === "bar" ? "the bar" : "panels"}, so it automatically draws the In ${
+          ownCategory === "bar" ? "bar" : "panels"
+        } style (currently ${ownStyle}). The other card is only how the same icon would look in the ${
+          ownCategory === "bar" ? "panels" : "bar"
+        } — it is not this place.`,
+        "wb-note",
+        true,
+      ),
+    );
     const decide = button(`Decide how ${friendlyName(slot.group)} draws →`, "wb-link", () => selectIcon(slot.group));
     box.append(decide);
     box.append(drawingsGrid(slot));
