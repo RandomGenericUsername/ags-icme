@@ -1068,6 +1068,16 @@ window#icon-color-mapping-editor-window {
 .wb-rolebtn {
   min-width: 190px;
 }
+.wb-scope-btn {
+  min-width: 170px;
+  padding: 5px 8px;
+}
+.wb-scope-btn .wb-select-label {
+  font-size: 11px;
+}
+.wb-scope-btn .wb-select-caret {
+  font-size: 9px;
+}
 .wb-cell-select {
   min-width: 0;
   padding: 2px 6px;

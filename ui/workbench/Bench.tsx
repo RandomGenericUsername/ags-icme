@@ -23,7 +23,7 @@ import {
   readWorkbenchDescriptor,
   saveRouting,
 } from "./Workbench";
-import { Workbench, artFromShow, buildCorpus } from "../../lib/workbench/engine.ts";
+import { Workbench, artFromShow, buildCorpus, type PinScope } from "../../lib/workbench/engine.ts";
 import { substituteFor } from "../../lib/workbench/corpus.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import {
@@ -44,6 +44,16 @@ import { targetFooterLabel } from "../../lib/workbench/copy.ts";
 import { paletteFingerprint } from "../../lib/palette.ts";
 import { parseVocabularyRoles } from "../../lib/workbench/vocabulary.ts";
 import { isSpinePath, mtimeOf, resolveTargets, vocabularyPathFor } from "../../lib/inputs.ts";
+
+const PIN_SCOPES: ReadonlyArray<{ value: PinScope; label: string }> = [
+  { value: "drawing", label: "This drawing" },
+  { value: "style", label: "All states in this style" },
+  { value: "group", label: "All variants" },
+];
+
+function pinScopeLabel(scope: PinScope): string {
+  return PIN_SCOPES.find((entry) => entry.value === scope)?.label ?? scope;
+}
 
 function button(text: string, css: string | string[], onClick: () => void): Gtk.Button {
   const control = new Gtk.Button({ label: text, css_classes: Array.isArray(css) ? css : [css] });
@@ -73,6 +83,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let selectedState: string | null = null;
   type MenuEntry = { text: string; selected?: boolean; note?: boolean; swatch?: string | null; onPick?: () => void };
   let openMenu: { trigger: Gtk.Widget; items: MenuEntry[]; title?: string; width: number } | null = null;
+  /** UI-only scope choice for a computed placeholder before its role is picked. */
+  const pendingScopes: Record<string, PinScope> = {};
   let status: Gtk.Label;
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"], hexpand: true, vexpand: true });
@@ -977,54 +989,96 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       row.append(new Gtk.Box({ hexpand: true }));
       if (field.surfaceOwned === true) {
         row.append(label("automatic (surface ink)", "wb-place-family"));
-      } else if (field.family === "color") {
-        const options = field.roleOptions ?? [];
-        const currentLabel = field.value === "" ? "computed" : field.value;
-        const choose = new Gtk.Button({ css_classes: ["wb-select", "wb-rolebtn"] });
-        choose.set_child(selectChild(currentLabel));
-        choose.set_size_request(200, -1);
-        choose.set_halign(Gtk.Align.END);
-        const pickRole = (role: string): void => {
-          if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: role, scope: "drawing" } })) {
-            toast(`${field.token} could not be staged`);
-            return;
-          }
-          toast(`${field.token} → ${role === "" ? "computed" : role}`);
-          renderAll();
-        };
-        choose.connect("clicked", () => {
+      } else {
+        const scopeKey = `${groupId}|${variant}|${field.token}`;
+        const activeScope: PinScope = field.scope ?? pendingScopes[scopeKey] ?? "drawing";
+        const scopeButton = new Gtk.Button({ css_classes: ["wb-select", "wb-scope-btn"] });
+        scopeButton.set_child(selectChild(pinScopeLabel(activeScope), true));
+        scopeButton.set_size_request(170, -1);
+        scopeButton.set_halign(Gtk.Align.END);
+        scopeButton.connect("clicked", () => {
           openDropdown(
-            choose,
-            [
-              { text: "computed", selected: field.value === "", onPick: () => pickRole("") },
-              ...options.map((option) => ({
-                text: option.role,
-                selected: option.role === field.value,
-                swatch: option.color ?? null,
-                onPick: () => pickRole(option.role),
-              })),
-            ],
-            280,
+            scopeButton,
+            PIN_SCOPES.map((entry) => ({
+              text: entry.label,
+              selected: entry.value === activeScope,
+              onPick: () => {
+                pendingScopes[scopeKey] = entry.value;
+                // A staged/existing value follows the new scope immediately;
+                // a computed color just remembers the scope for the next pick.
+                if (field.family === "opacity" || field.value !== "") {
+                  engine.stageScopedTokens(groupId, variant, selectedStyle, {
+                    [field.token]: { value: field.value, scope: entry.value },
+                  });
+                  toast(`${field.token} applies to ${entry.label.toLowerCase()}`);
+                }
+                renderAll();
+              },
+            })),
+            220,
           );
         });
-        row.append(choose);
-        row.append(roleDot(roleColorFor(field.value)));
-      } else {
-        const entry = new Gtk.Entry({ text: field.value, width_chars: 6 });
-        entry.connect("activate", () => {
-          if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: entry.get_text().trim(), scope: "drawing" } })) {
-            toast(`${field.token} must be a number in 0..1`);
-            return;
-          }
-          toast(`${field.token} → ${entry.get_text().trim()}`);
-          renderAll();
-        });
-        row.append(entry);
+        if (field.family === "color") {
+          const options = field.roleOptions ?? [];
+          const currentLabel = field.value === "" ? "computed" : field.value;
+          const choose = new Gtk.Button({ css_classes: ["wb-select", "wb-rolebtn"] });
+          choose.set_child(selectChild(currentLabel));
+          choose.set_size_request(200, -1);
+          choose.set_halign(Gtk.Align.END);
+          const pickRole = (role: string): void => {
+            const scope = activeScope;
+            pendingScopes[scopeKey] = scope;
+            if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: role, scope } })) {
+              toast(`${field.token} could not be staged`);
+              return;
+            }
+            toast(`${field.token} → ${role === "" ? "computed" : role} (${pinScopeLabel(scope).toLowerCase()})`);
+            renderAll();
+          };
+          choose.connect("clicked", () => {
+            openDropdown(
+              choose,
+              [
+                { text: "computed", selected: field.value === "", onPick: () => pickRole("") },
+                ...options.map((option) => ({
+                  text: option.role,
+                  selected: option.role === field.value,
+                  swatch: option.color ?? null,
+                  onPick: () => pickRole(option.role),
+                })),
+              ],
+              280,
+            );
+          });
+          row.append(choose);
+          row.append(roleDot(roleColorFor(field.value)));
+          row.append(scopeButton);
+        } else {
+          const entry = new Gtk.Entry({ text: field.value, width_chars: 6 });
+          entry.connect("activate", () => {
+            const scope = activeScope;
+            pendingScopes[scopeKey] = scope;
+            if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: entry.get_text().trim(), scope } })) {
+              toast(`${field.token} must be a number in 0..1`);
+              return;
+            }
+            toast(`${field.token} → ${entry.get_text().trim()} (${pinScopeLabel(scope).toLowerCase()})`);
+            renderAll();
+          });
+          row.append(entry);
+          row.append(scopeButton);
+        }
+        row.append(label(field.origin ?? "", "wb-place-family"));
       }
-      row.append(label(field.origin ?? "", "wb-place-family"));
       section.append(row);
     }
-    section.append(label("Each drawing owns its placeholders; the skin resolves the roles.", "wb-note", true));
+    section.append(
+      label(
+        "Scope picks how far a placeholder change reaches: this drawing, all states in this style, or all variants of the icon.",
+        "wb-note",
+        true,
+      ),
+    );
     return section;
   }
 
