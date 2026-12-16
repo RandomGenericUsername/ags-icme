@@ -794,14 +794,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const ownCategory: "bar" | "panel" = selectedPanelLabel === "Bar" ? "bar" : "panel";
     const ownSurface = ownCategory === "bar" ? ("wallpaper" as const) : ("dark-glass" as const);
     const ownStyle = engine.styleOf(slot.group, ownSurface);
-    const chip = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, css_classes: ["wb-chip", "wb-chip-here"] });
-    chip.set_size_request(250, 56);
-    chip.append(label(ownCategory === "bar" ? "Here — in the bar" : "Here — in the panels", "wb-note", false));
-    const variant = slot.variant ?? engine.variantFor(slot.group, slot.state ?? "", ownSurface) ?? Object.keys(group?.variants ?? {})[0] ?? "";
-    const art = variant === "" ? "" : engine.renderState(slot.group, slot.state ?? group?.variants[variant]?.state ?? variant, variant, ownSurface, ownStyle);
-    chip.append(art === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 32));
-    chip.append(label(ownStyle, "wb-chip-style", false));
-    box.append(chip);
     box.append(
       label(
         `This place lives in ${ownCategory === "bar" ? "the bar" : "panels"}, so it automatically draws the In ${
