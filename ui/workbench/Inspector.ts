@@ -227,25 +227,40 @@ export function groupInspector(props: GroupInspectorProps): Gtk.Widget {
         const rowBox = new Gtk.Box({ spacing: 6, css_classes: ["wb-axis"] });
         rowBox.append(label(entry.state, "wb-note", false));
         const current = props.engine.substitutionOf(group.id, entry.state, props.style);
-        const options = ["default", ...group.styles.filter((style) => style !== props.style), "not_drawn"];
-        const at = Math.max(0, options.indexOf(current));
+        const defaultStyle = props.engine.defaultStyleOf(group.id);
+        const styles = props.engine.stylesOf(group.id);
+        const drawn = (style: string): boolean =>
+          props.engine
+            .tilesForStyle(group.id, style)
+            .some((tile) => tile.state === entry.state && tile.hasRow);
+        const options = [
+          "default",
+          ...styles.filter(
+            (style) => style !== props.style && style !== defaultStyle && drawn(style),
+          ),
+        ];
+        const at = options.indexOf(current);
         const next = options[(at + 1) % options.length];
-        const shows = button(
-          current === "default" ? "shows the default drawing" : current === "not_drawn" ? "shows nothing" : `shows the ${current} drawing`,
-          ["wb-axisbtn"],
-          () => {
-            if (next === "default") {
-              props.engine.unsetSubstitution(group.id, `${entry.state}/${props.style}`);
-            } else if (props.engine.setSubstitution(group.id, `${entry.state}/${props.style}`, next)) {
-              // staged
-            } else {
-              props.onToast(`${next} cannot fill ${entry.state}/${props.style}`);
-              return;
-            }
-            props.onChanged();
-            props.onToast(`${group.id}: ${entry.state} x ${props.style} now ${next === "default" ? "uses the default drawing" : next === "not_drawn" ? "shows nothing" : `shows the ${next} drawing`}`);
-          },
-        );
+        const currentLabel =
+          current === "default"
+            ? "shows the default drawing"
+            : styles.includes(current)
+              ? `shows the ${current} drawing`
+              : "not drawn yet";
+        const shows = button(currentLabel, ["wb-axisbtn"], () => {
+          if (next === "default") {
+            props.engine.unsetSubstitution(group.id, `${entry.state}/${props.style}`);
+          } else if (!props.engine.setSubstitution(group.id, `${entry.state}/${props.style}`, next)) {
+            props.onToast(`${next} cannot fill ${entry.state}/${props.style}`);
+            return;
+          }
+          props.onChanged();
+          props.onToast(
+            `${group.id}: ${entry.state} x ${props.style} now ${
+              next === "default" ? "uses the default drawing" : `uses the ${next} drawing`
+            }`,
+          );
+        });
         rowBox.append(shows);
         body.append(rowBox);
       }

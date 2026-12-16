@@ -1172,3 +1172,30 @@ window#icon-color-mapping-editor-window {
 .wb-cell-pick:hover {
   background-color: transparent;
 }
+
+/* Inline add-placeholder form (REQ-150 feedback). */
+.wb-addform {
+  border: 1px solid alpha(@on_surface, 0.09);
+  border-radius: 10px;
+  background-color: alpha(@on_surface, 0.025);
+  padding: 10px;
+  margin-top: 8px;
+}
+.wb-add-label {
+  color: @on_surface_variant;
+  font-size: 11px;
+}
+.wb-addform .wb-hint {
+  padding: 2px 0;
+}
+.wb-addform .wb-note {
+  margin-top: 4px;
+}
+.wb-addform .wb-fbtn {
+  margin-top: 0;
+}
+.wb-add-error {
+  color: @error;
+  font-size: 11px;
+  margin-top: 2px;
+}

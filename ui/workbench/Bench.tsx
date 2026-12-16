@@ -23,8 +23,15 @@ import {
   readWorkbenchDescriptor,
   saveRouting,
 } from "./Workbench";
-import { Workbench, artFromShow, buildCorpus, type PinScope } from "../../lib/workbench/engine.ts";
-import { substituteFor } from "../../lib/workbench/corpus.ts";
+import {
+  ADD_PLACEHOLDER_NOTE,
+  OPACITY_TOKENS,
+  Workbench,
+  artFromShow,
+  buildCorpus,
+  type PinScope,
+} from "../../lib/workbench/engine.ts";
+import { OPACITY_ATTRS, type OpacityAttr } from "../../lib/svg.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import {
   buildLibrary,
@@ -92,7 +99,33 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let openMenu: { trigger: Gtk.Widget; items: MenuEntry[]; title?: string; width: number } | null = null;
   /** UI-only scope choice for a computed placeholder before its role is picked. */
   const pendingScopes: Record<string, PinScope> = {};
+  /** Inline "add a placeholder" form state for the selected drawing. */
+  let addDrawingKey = "";
+  let addOpen = false;
+  let addTargetId: number | null = null;
+  let addToken = "COLOR_HIGHLIGHT";
+  let addFamily: "color" | "opacity" = "color";
+  let addRole = "on_surface";
+  let addAttr: OpacityAttr = "fill-opacity";
+  let addValue = "0.5";
+  let addError = "";
+  let addFocusToken = false;
   let status: Gtk.Label;
+
+  function resetAddDraft(): void {
+    addTargetId = null;
+    addToken = "COLOR_HIGHLIGHT";
+    addFamily = "color";
+    addRole = "on_surface";
+    addAttr = "fill-opacity";
+    addValue = "0.5";
+    addError = "";
+    addFocusToken = false;
+  }
+
+  function addFamilyFor(token: string): "color" | "opacity" {
+    return token.trim().toUpperCase().startsWith("OPACITY_") ? "opacity" : "color";
+  }
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"], hexpand: true, vexpand: true });
   const top = new Gtk.Box({ spacing: 10, css_classes: ["wb-top"] });
@@ -544,30 +577,35 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
   }
 
-  /** The menu choices for a missing cell: default, another drawn style, not drawn. */
+  /** The menu choices for a missing cell: the automatic default or another drawn style. */
   function substitutionMenu(
     groupId: string,
     state: string,
     style: string,
     current: string,
+    explicit: string | null,
     onChanged: () => void,
   ): MenuEntry[] {
     const styles = engine.stylesOf(groupId);
-    const defaultStyle = engine.groups[groupId]?.defaultStyle ?? styles[0];
+    const defaultStyle = engine.defaultStyleOf(groupId);
     const drawn = (candidate: string): boolean =>
       engine.tilesForStyle(groupId, candidate).some((entry) => entry.state === state && entry.hasRow);
+    const defaultDraws = defaultStyle !== style && drawn(defaultStyle);
     const choices: Array<{ value: string; text: string; label: string }> = [];
-    if (defaultStyle !== undefined && defaultStyle !== style && drawn(defaultStyle)) {
-      choices.push({ value: "default", text: "default", label: "shows the default drawing" });
+    if (defaultStyle !== style && (defaultDraws || explicit !== null)) {
+      choices.push({
+        value: "default",
+        text: "default",
+        label: defaultDraws ? "shows the default drawing" : "uses the default drawing when it exists",
+      });
     }
     for (const candidate of styles) {
       if (candidate === style || candidate === defaultStyle || !drawn(candidate)) continue;
       choices.push({ value: candidate, text: `show ${candidate}`, label: `shows the ${candidate} drawing` });
     }
-    choices.push({ value: "not_drawn", text: "not drawn", label: "shows nothing" });
     return choices.map((choice) => ({
       text: choice.text,
-      selected: choice.value === current,
+      selected: choice.value === current || (choice.value === "default" && current === defaultStyle),
       onPick: () => {
         if (choice.value === current) return;
         const cell = `${state}/${style}`;
@@ -582,35 +620,83 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }));
   }
 
+  type MissingCellInfo = {
+    borrowStyle: string | null;
+    borrowVariant: string | null;
+    caption: string;
+    current: string;
+    explicit: string | null;
+    defaultStyle: string;
+    candidates: string[];
+  };
+
   /** What a missing cell currently borrows (preview art + honest caption). */
-  function missingCellInfo(
-    groupId: string,
-    state: string,
-    style: string,
-  ): { borrowStyle: string | null; borrowVariant: string | null; caption: string; current: string } {
+  function missingCellInfo(groupId: string, state: string, style: string): MissingCellInfo {
+    const defaultStyle = engine.defaultStyleOf(groupId);
     const group = engine.groups[groupId];
-    const current = engine.substitutionOf(groupId, state, style);
-    if (group !== undefined) {
-      const answer = substituteFor(group, state, style);
-      if (answer.kind === "style") {
-        const tile = engine.tilesForStyle(groupId, answer.style).find((entry) => entry.state === state && entry.hasRow);
-        if (tile !== undefined) {
-          return {
-            borrowStyle: answer.style,
-            borrowVariant: tile.variant,
-            caption: current === "default" ? "uses default" : `uses ${answer.style}`,
-            current,
-          };
-        }
-      }
+    if (group === undefined) {
+      return {
+        borrowStyle: null,
+        borrowVariant: null,
+        caption: "not drawn yet",
+        current: "none",
+        explicit: null,
+        defaultStyle,
+        candidates: [],
+      };
     }
-    return { borrowStyle: null, borrowVariant: null, caption: "not drawn", current };
+    const styles = engine.stylesOf(groupId);
+    const drawn = (candidate: string): boolean =>
+      engine.tilesForStyle(groupId, candidate).some((entry) => entry.state === state && entry.hasRow);
+    const candidates = styles.filter(
+      (candidate) => candidate !== style && candidate !== defaultStyle && drawn(candidate),
+    );
+    const explicit = engine.substitutionOverride(groupId, state, style);
+    const automaticDefault = engine.substitutionOf(groupId, state, style) === "default";
+    const resolved = explicit ?? (automaticDefault ? defaultStyle : null);
+    if (resolved !== null) {
+      const tile = engine.tilesForStyle(groupId, resolved).find(
+        (entry) => entry.state === state && entry.hasRow,
+      );
+      return {
+        borrowStyle: resolved,
+        borrowVariant: tile?.variant ?? `${state}-${resolved}`,
+        caption: explicit !== null ? `uses ${explicit}` : "uses default",
+        current: explicit ?? "default",
+        explicit,
+        defaultStyle,
+        candidates,
+      };
+    }
+    return {
+      borrowStyle: null,
+      borrowVariant: null,
+      caption: "not drawn yet",
+      current: "none",
+      explicit: null,
+      defaultStyle,
+      candidates,
+    };
   }
 
-  function hasDrawnStyle(groupId: string, state: string): boolean {
-    return engine
-      .stylesOf(groupId)
-      .some((style) => engine.tilesForStyle(groupId, style).some((entry) => entry.state === state && entry.hasRow));
+  /** Append borrowed art + its caption, or the honest empty marker. */
+  function appendMissingCell(
+    box: Gtk.Box,
+    groupId: string,
+    state: string,
+    info: MissingCellInfo,
+    surface: UsageSlot["surface"],
+    size: number,
+  ): void {
+    if (info.borrowStyle !== null && info.borrowVariant !== null) {
+      const art = engine.renderState(groupId, state, info.borrowVariant, surface, info.borrowStyle);
+      if (art.trim() !== "") {
+        box.append(iconPicture(art, size));
+        box.append(label(info.caption, "wb-cell-state", false));
+        return;
+      }
+    }
+    box.append(label("not drawn yet", "wb-note", false));
   }
 
   function assignGroup(slot: UsageSlot, next: string): void {
@@ -660,7 +746,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const group = engine.groups[slot.group];
     if (group === undefined) return box;
     box.append(label(`Drawings — ${friendlyName(slot.group)}`, "wb-ins-title"));
-    box.append(label("The same icon in every state and style; a hole is marked, never silent.", "wb-note", true));
+    box.append(label("The same icon in every state and style; a missing drawing shows the default drawing.", "wb-note", true));
     const styles = engine.stylesOf(slot.group);
     const states = engine.stateKeys(slot.group);
     const liveKey = engine.slot(slot.id)?.stateKey;
@@ -698,13 +784,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           cell.append(label(style, "wb-place-family"));
         } else {
           const info = missingCellInfo(slot.group, state, style);
-          if (info.borrowVariant !== null && info.borrowStyle !== null) {
-            const art = engine.renderState(slot.group, state, info.borrowVariant, slot.surface, info.borrowStyle);
-            cell.append(art.trim() === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 24));
-          } else {
-            cell.append(label("not drawn", "wb-note", false));
-          }
-          cell.append(label(info.caption, "wb-cell-state", false));
+          appendMissingCell(cell, slot.group, state, info, slot.surface, 24);
         }
         const click = new Gtk.GestureClick();
         click.connect("pressed", () => {
@@ -936,13 +1016,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           const pick = new Gtk.Button({ css_classes: ["wb-cell-pick"] });
           const pickBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2 });
           pickBox.set_halign(Gtk.Align.CENTER);
-          if (info.borrowVariant !== null && info.borrowStyle !== null) {
-            const art = engine.renderState(groupId, state, info.borrowVariant, "wallpaper", info.borrowStyle);
-            pickBox.append(art.trim() === "" ? label("not drawn", "wb-note", false) : iconPicture(art, 24));
-          } else {
-            pickBox.append(label("not drawn", "wb-note", false));
-          }
-          pickBox.append(label(info.caption, "wb-cell-state", false));
+          appendMissingCell(pickBox, groupId, state, info, "wallpaper", 24);
           pick.set_child(pickBox);
           pick.connect("clicked", () => {
             selectedState = state;
@@ -950,14 +1024,18 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             renderAll();
           });
           cell.append(pick);
-          if (hasDrawnStyle(groupId, state)) {
+          if (info.candidates.length > 0 || info.explicit !== null) {
             const currentText =
-              info.current === "default" ? "default" : info.current === "not_drawn" ? "not drawn" : info.current;
+              info.explicit !== null ? info.explicit : info.current === "default" ? "default" : "choose";
             const shows = new Gtk.Button({ css_classes: ["wb-select", "wb-cell-select"] });
             shows.set_child(selectChild(currentText, true));
             shows.set_halign(Gtk.Align.FILL);
             shows.connect("clicked", () => {
-              openDropdown(shows, substitutionMenu(groupId, state, style, info.current, renderAll), 200);
+              openDropdown(
+                shows,
+                substitutionMenu(groupId, state, style, info.current, info.explicit, renderAll),
+                200,
+              );
             });
             cell.append(shows);
           }
@@ -969,7 +1047,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     }
     drawings.append(grid);
     drawings.append(
-      label("A missing cell uses the default drawing; change what it shows in the cell's dropdown.", "wb-note", true),
+      label(
+        "A missing cell uses the default drawing automatically; when another drawing is available, the cell's dropdown can override it.",
+        "wb-note",
+        true,
+      ),
     );
     box.append(drawings);
 
@@ -1006,6 +1088,12 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         label("This drawing is not drawn yet — it has no placeholders to select.", "wb-note", true),
       );
       return section;
+    }
+    const drawingKey = `${groupId}|${state}|${selectedStyle}|${variant}`;
+    if (addDrawingKey !== drawingKey) {
+      addDrawingKey = drawingKey;
+      addOpen = false;
+      resetAddDraft();
     }
     const fields = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
     const fieldsGrid = new Gtk.Grid({ column_spacing: 10, row_spacing: 8, css_classes: ["wb-ph-grid"] });
@@ -1081,13 +1169,20 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             openDropdown(
               choose,
               [
-                { text: "computed", selected: field.value === "", onPick: () => pickRole("") },
-                ...options.map((option) => ({
-                  text: option.role,
-                  selected: option.role === field.value,
-                  swatch: option.color ?? null,
-                  onPick: () => pickRole(option.role),
-                })),
+                {
+                  text: "computed",
+                  hint: "surface ink (no pin)",
+                  selected: field.value === "",
+                  onPick: () => pickRole(""),
+                },
+                ...options
+                  .filter((option) => option.role !== "")
+                  .map((option) => ({
+                    text: option.role,
+                    selected: option.role === field.value,
+                    swatch: option.color ?? null,
+                    onPick: () => pickRole(option.role),
+                  })),
               ],
               280,
             );
@@ -1123,6 +1218,237 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         true,
       ),
     );
+
+    // ---- add a placeholder to this drawing ---------------------------------
+    const addArea = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6 });
+    const addToggle = button(addOpen ? "Close add placeholder" : "Add a placeholder", ["wb-axisbtn", "wb-add"], () => {
+      addOpen = !addOpen;
+      addError = "";
+      if (!addOpen) resetAddDraft();
+      renderAll();
+    });
+    addToggle.set_halign(Gtk.Align.START);
+    addArea.append(addToggle);
+    if (addOpen) {
+      const targets = engine.placeholderTargets(groupId, variant);
+      if (addTargetId !== null && !targets.some((target) => target.id === addTargetId)) addTargetId = null;
+      const selectedTarget = addTargetId === null ? undefined : targets.find((target) => target.id === addTargetId);
+      const form = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-addform"] });
+
+      const targetRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      const targetLabel = label("Target", "wb-add-label", false);
+      targetLabel.set_size_request(96, -1);
+      targetRow.append(targetLabel);
+      const targetButton = new Gtk.Button({ css_classes: ["wb-select"] });
+      const targetText =
+        selectedTarget === undefined
+          ? "Whole art — every painted shape"
+          : `Shape ${selectedTarget.id} · ${selectedTarget.tag} ${selectedTarget.paintAttr}=${selectedTarget.value}`;
+      targetButton.set_child(selectChild(targetText));
+      targetButton.set_size_request(340, -1);
+      targetButton.set_halign(Gtk.Align.START);
+      targetButton.connect("clicked", () => {
+        const items: MenuEntry[] = [
+          {
+            text: "Whole art — every painted shape",
+            selected: addTargetId === null,
+            onPick: () => {
+              addTargetId = null;
+              addError = "";
+              renderAll();
+            },
+          },
+          ...targets.map(
+            (target): MenuEntry => ({
+              text: `Shape ${target.id} · ${target.tag} ${target.paintAttr}=${target.value}`,
+              ...(target.placeholder !== null ? { hint: `already paints {{${target.placeholder}}}` } : {}),
+              selected: addTargetId === target.id,
+              onPick: () => {
+                addTargetId = target.id;
+                addError = "";
+                renderAll();
+              },
+            }),
+          ),
+        ];
+        openDropdown(targetButton, items, 360, "Shape to add the placeholder to");
+      });
+      targetRow.append(targetButton);
+      form.append(targetRow);
+
+      const tokenRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      const tokenLabel = label("Token name", "wb-add-label", false);
+      tokenLabel.set_size_request(96, -1);
+      tokenRow.append(tokenLabel);
+      const tokenEntry = new Gtk.Entry({ text: addToken, width_chars: 24, css_classes: ["wb-input"] });
+      tokenEntry.set_hexpand(false);
+      tokenEntry.connect("changed", () => {
+        addToken = tokenEntry.get_text();
+        const nextFamily = addFamilyFor(addToken);
+        if (nextFamily !== addFamily) {
+          addFamily = nextFamily;
+          addFocusToken = true;
+          renderAll();
+        }
+      });
+      if (addFocusToken) {
+        addFocusToken = false;
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+          tokenEntry.grab_focus();
+          return false;
+        });
+      }
+      tokenRow.append(tokenEntry);
+      form.append(tokenRow);
+
+      const quickRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 4 });
+      const quickLabel = label("Common", "wb-add-label", false);
+      quickLabel.set_size_request(96, -1);
+      quickRow.append(quickLabel);
+      for (const quick of ["COLOR_HIGHLIGHT", "COLOR_ACCENT", ...OPACITY_TOKENS]) {
+        const chip = new Gtk.Button({
+          label: quick,
+          css_classes: ["wb-axisbtn", ...(addToken.trim().toUpperCase() === quick ? ["wb-sel"] : [])],
+        });
+        chip.connect("clicked", () => {
+          addToken = quick;
+          addFamily = addFamilyFor(quick);
+          addError = "";
+          addFocusToken = false;
+          renderAll();
+        });
+        quickRow.append(chip);
+      }
+      form.append(quickRow);
+      form.append(
+        label(
+          `Type any COLOR_* or OPACITY_* token and press Insert. Try COLOR_HIGHLIGHT or an opacity token (${OPACITY_TOKENS.join(", ")}).`,
+          "wb-hint",
+          true,
+        ),
+      );
+
+      let valueEntry: Gtk.Entry | null = null;
+      if (addFamily === "color") {
+        const roleOptions = engine.roleOptions().filter((option) => option.role !== "");
+        if (!roleOptions.some((option) => option.role === addRole)) {
+          addRole = roleOptions[0]?.role ?? "on_surface";
+        }
+        const roleRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+        const roleLabel = label("Color role", "wb-add-label", false);
+        roleLabel.set_size_request(96, -1);
+        roleRow.append(roleLabel);
+        const roleButton = new Gtk.Button({ css_classes: ["wb-select", "wb-rolebtn"] });
+        roleButton.set_child(selectChild(addRole));
+        roleButton.set_size_request(220, -1);
+        roleButton.set_halign(Gtk.Align.START);
+        roleButton.connect("clicked", () => {
+          openDropdown(
+            roleButton,
+            roleOptions.map((option) => ({
+              text: option.role,
+              ...(option.available ? {} : { hint: "not in the skin palette" }),
+              selected: option.role === addRole,
+              swatch: option.color ?? null,
+              onPick: () => {
+                addRole = option.role;
+                addError = "";
+                renderAll();
+              },
+            })),
+            300,
+            "Palette role for the new color token",
+          );
+        });
+        roleRow.append(roleButton);
+        roleRow.append(roleDot(roleColorFor(addRole)));
+        form.append(roleRow);
+      } else {
+        const attrRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+        const attrLabel = label("Opacity attribute", "wb-add-label", false);
+        attrLabel.set_size_request(96, -1);
+        attrRow.append(attrLabel);
+        const attrButton = new Gtk.Button({ css_classes: ["wb-select"] });
+        attrButton.set_child(selectChild(addAttr));
+        attrButton.set_size_request(220, -1);
+        attrButton.set_halign(Gtk.Align.START);
+        attrButton.connect("clicked", () => {
+          openDropdown(
+            attrButton,
+            OPACITY_ATTRS.map((attr) => ({
+              text: attr,
+              selected: attr === addAttr,
+              onPick: () => {
+                addAttr = attr;
+                addError = "";
+                renderAll();
+              },
+            })),
+            220,
+            "Opacity attribute",
+          );
+        });
+        attrRow.append(attrButton);
+        form.append(attrRow);
+
+        const valueRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+        const valueLabel = label("Opacity value (0 to 1)", "wb-add-label", false);
+        valueLabel.set_size_request(96, -1);
+        valueRow.append(valueLabel);
+        const entry = new Gtk.Entry({ text: addValue, width_chars: 8, css_classes: ["wb-input"] });
+        entry.connect("changed", () => {
+          addValue = entry.get_text();
+        });
+        valueEntry = entry;
+        valueRow.append(entry);
+        form.append(valueRow);
+      }
+
+      const errorLabel = label(addError, "wb-add-error", true);
+      errorLabel.set_visible(addError !== "");
+      const actions = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      actions.append(
+        button("Insert + pin", ["wb-fbtn"], () => {
+          const token = (tokenEntry.get_text().trim() !== "" ? tokenEntry.get_text() : addToken).trim();
+          addToken = token;
+          const opacity = addFamilyFor(token) === "opacity";
+          const value = (valueEntry?.get_text() ?? addValue).trim();
+          const result = engine.addPlaceholder({
+            group: groupId,
+            variant,
+            shapeId: addTargetId,
+            token,
+            ...(opacity ? { attr: addAttr, value } : { role: addRole }),
+          });
+          if (!result.ok) {
+            const reason = result.reason ?? "add refused";
+            addError = reason;
+            errorLabel.set_label(reason);
+            errorLabel.set_visible(true);
+            toast(reason);
+            return;
+          }
+          const pinNote = opacity ? `${addAttr} ${value}` : addRole;
+          addOpen = false;
+          addFocusToken = false;
+          resetAddDraft();
+          toast(`${token.toUpperCase()} inserted and pinned to ${pinNote}`);
+          renderAll();
+        }),
+      );
+      actions.append(
+        button("Cancel", ["wb-axisbtn"], () => {
+          addOpen = false;
+          resetAddDraft();
+          renderAll();
+        }),
+      );
+      form.append(actions);
+      form.append(errorLabel);
+      addArea.append(form);
+      form.append(label(ADD_PLACEHOLDER_NOTE, "wb-note", true));
+    }
+    section.append(addArea);
     return section;
   }
 

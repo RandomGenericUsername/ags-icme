@@ -217,8 +217,9 @@ export function styleForCategory(group: GroupDef, category: "bar" | "panel"): st
 
 /**
  * What a missing `(state, style)` cell shows (schema_major 3):
- * an explicit substitute, the honest empty (`not_drawn`), or the prefilled
- * default drawing. `undefined` means the cell IS drawn.
+ * a valid explicit override, the automatic default drawing, or the internal
+ * missing marker (`not_drawn`) when no style draws the state. Legacy persisted
+ * `not_drawn` substitutions are treated as no override (the option is retired).
  */
 export function substituteFor(
   group: GroupDef,
@@ -226,11 +227,19 @@ export function substituteFor(
   style: string,
 ): { kind: "drawn" } | { kind: "not_drawn" } | { kind: "style"; style: string } {
   if (group.cells[state]?.[style] !== undefined) return { kind: "drawn" };
+  const styles = stylesOf(group);
   const explicit = group.substitutions[`${state}/${style}`];
-  if (explicit === "not_drawn") return { kind: "not_drawn" };
-  if (explicit !== undefined) return { kind: "style", style: explicit };
-  const fallback = group.defaultStyle ?? stylesOf(group)[0];
-  if (fallback !== style && group.cells[state]?.[fallback] !== undefined) {
+  if (
+    explicit !== undefined &&
+    explicit !== "not_drawn" &&
+    explicit !== style &&
+    styles.includes(explicit) &&
+    group.cells[state]?.[explicit] !== undefined
+  ) {
+    return { kind: "style", style: explicit };
+  }
+  const fallback = group.defaultStyle ?? styles[0];
+  if (fallback !== undefined && fallback !== style && group.cells[state]?.[fallback] !== undefined) {
     return { kind: "style", style: fallback };
   }
   return { kind: "not_drawn" };

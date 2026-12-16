@@ -828,6 +828,39 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
 }
 {
   const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });
+  workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: "COLOR_HIGHLIGHT",
+    role: "primary",
+  });
+  check(
+    "a staged insert can be repinned before save",
+    workbench.stageScopedTokens("volume", "lowest", "default", {
+      COLOR_HIGHLIGHT: { value: "error", scope: "drawing" },
+    }),
+    true,
+  );
+  check(
+    "the repinned insert keeps its template rewrite and updated pin",
+    workbench
+      .writeInstructions()
+      .filter((write) => write.kind === "placeholder" || write.kind === "pin")
+      .map((write) => [write.kind, write.token, write.kind === "pin" ? write.value : ""]),
+    [
+      ["placeholder", "COLOR_HIGHLIGHT", ""],
+      ["pin", "COLOR_HIGHLIGHT", "error"],
+    ],
+  );
+  check(
+    "the repinned insert renders the new role",
+    workbench.render("volume", "lowest", "wallpaper").includes(FALLBACK_PALETTE.error),
+    true,
+  );
+}
+{
+  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });
   const before = workbench.render("volume", "lowest", "wallpaper");
   workbench.addPlaceholder({
     group: "volume",
@@ -1290,15 +1323,16 @@ console.log("\nworkbench engine cases agree");
     group: "demo",
     surface: "wallpaper",
     serves: ["wallpaper", "dark-glass"],
-    styles: ["bare", "badge"],
+    styles: ["bare", "badge", "wide", "empty"],
     surfaceStyles: {},
     defaultStyle: "bare",
     categoryStyles: { panel: "badge" },
     substitutions: { "low/badge": "not_drawn" },
     states: {},
     cells: {
-      full: { bare: "full", badge: "full-badge" },
-      low: { bare: "low" },
+      full: { bare: "full", badge: "full-badge", wide: "full-wide" },
+      low: { bare: "low", wide: "low-wide" },
+      solo: { wide: "solo-wide" },
     },
     variants: {},
     groupPins: {},
@@ -1308,9 +1342,23 @@ console.log("\nworkbench engine cases agree");
   check("the bar draws the default style", styleForCategory(group, "bar"), "bare");
   check("panels draw the category override", styleForCategory(group, "panel"), "badge");
   check("a drawn cell is drawn", substituteFor(group, "full", "badge").kind, "drawn");
-  check("not_drawn is the honest empty", substituteFor(group, "low", "badge").kind, "not_drawn");
+  const legacy = substituteFor(group, "low", "badge");
+  check("a legacy not_drawn row falls back to the default drawing", [legacy.kind, legacy.style], ["style", "bare"]);
   const prefill = substituteFor({ ...group, substitutions: {} }, "low", "badge");
   check("a missing cell prefills the default drawing", [prefill.kind, prefill.style], ["style", "bare"]);
+  const explicit = substituteFor({ ...group, substitutions: { "low/badge": "wide" } }, "low", "badge");
+  check("an explicit drawn-style override still wins", [explicit.kind, explicit.style], ["style", "wide"]);
+  const undrawn = substituteFor({ ...group, substitutions: { "low/badge": "empty" } }, "low", "badge");
+  check("an override that does not draw the state falls back to default", [undrawn.kind, undrawn.style], ["style", "bare"]);
+  const undeclared = substituteFor({ ...group, substitutions: { "low/badge": "nope" } }, "low", "badge");
+  check("an undeclared override falls back to default", [undeclared.kind, undeclared.style], ["style", "bare"]);
+  check(
+    "a missing default with no override is honestly empty",
+    substituteFor(group, "solo", "badge").kind,
+    "not_drawn",
+  );
+  const soloOverride = substituteFor({ ...group, substitutions: { "solo/badge": "wide" } }, "solo", "badge");
+  check("an explicit override works when the default lacks the state", [soloOverride.kind, soloOverride.style], ["style", "wide"]);
   check("styleForSurface prefers the category rule", styleForSurface(group, "dark-glass"), "badge");
 }
 
@@ -1352,11 +1400,62 @@ console.log("\nworkbench engine cases agree");
   check("the staged category op reaches the plan",
     engine.writeInstructions().filter((write) => write.kind === "categoryStyle"),
     [{ kind: "categoryStyle", group: "bluetooth", category: "panel", style: "badge" }]);
-  check("a substitution stages on the icon", engine.setSubstitution("bluetooth", "bluetooth-off/badge", "rune"), true);
+
+  const demoGroup = {
+    group: "demo",
+    surface: "wallpaper",
+    serves: ["wallpaper"],
+    styles: ["bare", "badge", "wide", "empty"],
+    surfaceStyles: {},
+    categoryStyles: {},
+    substitutions: {},
+    defaultStyle: "bare",
+    states: { full: "full", low: "low", ghost: "ghost", solo: "solo" },
+    cells: {
+      full: { bare: "full", badge: "full-badge", wide: "full-wide" },
+      low: { bare: "low", wide: "low-wide" },
+      solo: { wide: "solo-wide" },
+    },
+    variants: {},
+    groupPins: {},
+  };
+  const substitutions = new Workbench({
+    corpus: { ...structuredClone(CORPUS), demo: demoGroup },
+    palette: FALLBACK_PALETTE,
+    layout: SLOTS,
+  });
+  check("a substitution stages on a missing cell", substitutions.setSubstitution("demo", "low/badge", "wide"), true);
   check("the staged substitution reaches the plan",
-    engine.writeInstructions().filter((write) => write.kind === "substitution"),
-    [{ kind: "substitution", group: "bluetooth", cell: "bluetooth-off/badge", target: "rune" }]);
-  check("an undeclared substitution target is refused", engine.setSubstitution("bluetooth", "bluetooth-off/badge", "nope"), false);
+    substitutions.writeInstructions().filter((write) => write.kind === "substitution"),
+    [{ kind: "substitution", group: "demo", cell: "low/badge", target: "wide" }]);
+  check("the staged substitution resolves the cell", substitutions.substitutionOf("demo", "low", "badge"), "wide");
+  check("a valid substitution passes preflight", substitutions.preflight(substitutions.writeInstructions()), []);
+  check("a not_drawn substitution target is refused", substitutions.setSubstitution("demo", "low/badge", "not_drawn"), false);
+  check("an undeclared substitution target is refused", substitutions.setSubstitution("demo", "low/badge", "nope"), false);
+  check("a target that does not draw the state is refused", substitutions.setSubstitution("demo", "low/badge", "empty"), false);
+  check("the cell's own style is not a valid target", substitutions.setSubstitution("demo", "low/badge", "badge"), false);
+  check("a drawn cell cannot be substituted", substitutions.setSubstitution("demo", "full/badge", "wide"), false);
+  check("an unknown state cannot be substituted", substitutions.setSubstitution("demo", "nope/badge", "wide"), false);
+  check(
+    "preflight rejects a not_drawn target",
+    substitutions.preflight([
+      { kind: "substitution", group: "demo", cell: "low/badge", target: "not_drawn", sentence: "", yaml: "" },
+    ]).length > 0,
+    true,
+  );
+  check("unset restores the automatic default", (substitutions.unsetSubstitution("demo", "low/badge"), substitutions.substitutionOf("demo", "low", "badge")), "default");
+
+  const legacyEngine = new Workbench({
+    corpus: {
+      ...structuredClone(CORPUS),
+      demo: { ...structuredClone(demoGroup), substitutions: { "low/badge": "not_drawn" } },
+    },
+    palette: FALLBACK_PALETTE,
+    layout: SLOTS,
+  });
+  check("legacy not_drawn on disk resolves to the default", legacyEngine.substitutionOf("demo", "low", "badge"), "default");
+  check("legacy not_drawn is not an explicit override", legacyEngine.substitutionOverride("demo", "low", "badge"), null);
+  check("no-drawing cells resolve to the internal empty marker", legacyEngine.substitutionOf("demo", "solo", "badge"), "not_drawn");
 }
 
 // ---- schema_major 3: the icon default drawing and override cycling -------

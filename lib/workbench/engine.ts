@@ -45,7 +45,6 @@ import {
   categoryForSurface,
   styleForCategory,
   styleForSurface,
-  substituteFor,
   stylesOf,
   variantsOf,
   type Corpus,
@@ -114,7 +113,7 @@ export interface StagedOp {
   category?: "bar" | "panel";
   /** The `<state>/<style>` cell a `substitution*` op targets. */
   cell?: string;
-  /** The substitution target (`not_drawn` or a declared style). */
+  /** The substitution target (a declared style that draws the state). */
   target?: string;
   /** The token a `tokens` / `groupPin` op writes. */
   token?: string;
@@ -518,13 +517,13 @@ const STYLE_NOTE =
 const TOKEN_NOTE =
   "A pin maps a placeholder to a palette role (the corpus color_mappings). " +
   "Leave it empty and the computed surface ink wins. OPACITY_* take numbers 0..1.";
-const ADD_PLACEHOLDER_NOTE =
+export const ADD_PLACEHOLDER_NOTE =
   "Add inserts a COLOR_* token into the shape's paint attribute, or an " +
   "OPACITY_* token into the chosen opacity attribute (fill-opacity, " +
   "stroke-opacity or opacity). A color token is pinned to a role; an opacity " +
   "token takes a number from 0 to 1. Save rewrites the template first, then " +
   "the mapping.";
-const OPACITY_TOKENS: readonly string[] = [
+export const OPACITY_TOKENS: readonly string[] = [
   "OPACITY_DIM",
   "OPACITY_SOFT",
   "OPACITY_STRONG",
@@ -571,7 +570,7 @@ export class Workbench {
     string,
     Record<
       string,
-      { token: string; shapeIds: number[]; templateRel: string; tpl: string; attr?: OpacityAttr }
+      Array<{ token: string; shapeIds: number[]; templateRel: string; tpl: string; attr?: OpacityAttr }>
     >
   > = {};
   private stagedOps: StagedOp[] = [];
@@ -806,8 +805,10 @@ export class Workbench {
     if (staged) return staged.tpl;
     const saved = this.savedStyleArt[groupName]?.[style]?.[state];
     if (saved) return saved.tpl;
-    const stagedPlaceholder = this.stagedPlaceholders[groupName]?.[variant];
-    if (stagedPlaceholder) return stagedPlaceholder.tpl;
+    const stagedPlaceholders = this.stagedPlaceholders[groupName]?.[variant];
+    if (stagedPlaceholders !== undefined && stagedPlaceholders.length > 0) {
+      return stagedPlaceholders[stagedPlaceholders.length - 1].tpl;
+    }
     const stagedImport = this.imported[groupName]?.[variant];
     if (stagedImport) return stagedImport.tpl;
     return group.variants[variant]?.svg ?? emptyTemplate();
@@ -1666,14 +1667,53 @@ export class Workbench {
     return true;
   }
 
+  /** True when `style` actually draws `state` (corpus cell or loaded art). */
+  private styleDrawsState(groupName: string, style: string, state: string): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    if (group.cells[state]?.[style] !== undefined) return true;
+    if (this.stagedStyleArt[groupName]?.[style]?.[state] !== undefined) return true;
+    if (this.savedStyleArt[groupName]?.[style]?.[state] !== undefined) return true;
+    return false;
+  }
+
+  /**
+   * The effective explicit override for a missing cell, or null when the cell
+   * follows the automatic default. Legacy persisted `not_drawn` rows are
+   * ignored (the owner retired the option), so they fall back to the default.
+   */
+  substitutionOverride(groupName: string, state: string, style: string): string | null {
+    const group = this.groups[groupName];
+    if (!group) return null;
+    const cell = `${state}/${style}`;
+    const stagedMap = this.stagedSubstitutions[groupName];
+    const hasStaged = stagedMap !== undefined && Object.prototype.hasOwnProperty.call(stagedMap, cell);
+    const raw = hasStaged ? stagedMap[cell] : group.substitutions[cell];
+    if (raw === undefined || raw === null || raw === "not_drawn") return null;
+    if (raw === style) return null;
+    if (!this.stylesOf(groupName).includes(raw)) return null;
+    if (!this.styleDrawsState(groupName, raw, state)) return null;
+    return raw;
+  }
+
   /** Answer a missing `<state>/<style>` cell explicitly (schema 3). */
   setSubstitution(groupName: string, cell: string, target: string): boolean {
     const group = this.groups[groupName];
     if (!group) return false;
-    const [state, style] = cell.split("/");
+    const parts = cell.split("/");
+    if (parts.length !== 2) return false;
+    const [state, style] = parts;
     if (!state || !style) return false;
+    if (!this.stateKeys(groupName).includes(state)) return false;
     if (!this.stylesOf(groupName).includes(style)) return false;
-    if (target !== "not_drawn" && !this.stylesOf(groupName).includes(target)) return false;
+    // Only a missing cell can carry an explicit answer; a drawn cell is fixed.
+    if (this.styleDrawsState(groupName, style, state)) return false;
+    // The retired "not drawn" choice is not authorable. The target must be a
+    // declared style that actually draws this state and differs from the cell.
+    if (target === "not_drawn") return false;
+    if (!this.stylesOf(groupName).includes(target)) return false;
+    if (target === style) return false;
+    if (!this.styleDrawsState(groupName, target, state)) return false;
     this.stagedSubstitutions[groupName] ??= {};
     this.stagedSubstitutions[groupName][cell] = target;
     this.pushOp({
@@ -1681,7 +1721,7 @@ export class Workbench {
       group: groupName,
       cell,
       target,
-      sentence: `${groupName} - ${state} x ${style} shows ${target === "not_drawn" ? "nothing (not drawn)" : `the ${target} drawing`}`,
+      sentence: `${groupName} - ${state} x ${style} shows the ${target} drawing`,
       yaml:
         `${groupName}:\n  substitutions:\n    ${cell}: ${target}` +
         `   # itr manifest substitution-set --cell ${cell} --to ${target}`,
@@ -1689,26 +1729,18 @@ export class Workbench {
     return true;
   }
 
-  /** What a missing cell currently shows: default, a style, or not_drawn. */
+  /**
+   * What a missing cell currently shows: the effective explicit override, the
+   * automatic default drawing, or the internal missing marker (`not_drawn`)
+   * when no style draws the state.
+   */
   substitutionOf(groupName: string, state: string, style: string): string {
     const group = this.groups[groupName];
-    if (!group) return "default";
-    const cell = `${state}/${style}`;
-    const staged = this.stagedSubstitutions[groupName]?.[cell];
-    if (staged === null) return "default";
-    if (typeof staged === "string") return staged;
-    const fallback = group.defaultStyle ?? stylesOf(group)[0];
-    const explicit = group.substitutions[cell];
-    if (explicit !== undefined) {
-      if (explicit === "not_drawn") return "not_drawn";
-      if (explicit === fallback) return "default";
-      return explicit;
-    }
-    // No explicit row: the prefilled answer is the default drawing when the
-    // default style draws this state, otherwise the cell is honestly empty.
-    if (fallback !== undefined && fallback !== style && group.cells[state]?.[fallback] !== undefined) {
-      return "default";
-    }
+    if (!group) return "not_drawn";
+    const explicit = this.substitutionOverride(groupName, state, style);
+    if (explicit !== null) return explicit;
+    const fallback = this.defaultStyleOf(groupName);
+    if (fallback !== style && this.styleDrawsState(groupName, fallback, state)) return "default";
     return "not_drawn";
   }
 
@@ -1936,7 +1968,9 @@ export class Workbench {
   placeholderTargets(groupName: string, variant: string): PlaceholderTarget[] {
     const row = this.groups[groupName]?.variants[variant];
     if (!row) return [];
-    return extractShapes(row.svg).map((shape) => ({
+    const staged = this.stagedPlaceholders[groupName]?.[variant] ?? [];
+    const svg = staged.length > 0 ? staged[staged.length - 1].tpl : row.svg;
+    return extractShapes(svg).map((shape) => ({
       id: shape.id,
       tag: shape.tag,
       paintAttr: shape.paintAttr,
@@ -1985,7 +2019,9 @@ export class Workbench {
         return { ok: false, reason: "an OPACITY_* value must be a number from 0 to 1" };
       }
     }
-    const shapes = extractShapes(row.svg);
+    const stagedBefore = this.stagedPlaceholders[args.group]?.[args.variant] ?? [];
+    const baseTpl = stagedBefore.length > 0 ? stagedBefore[stagedBefore.length - 1].tpl : row.svg;
+    const shapes = extractShapes(baseTpl);
     const chosen =
       args.shapeId === null
         ? shapes.filter((shape) => shape.literal !== "none" || shape.placeholder !== null)
@@ -1993,7 +2029,7 @@ export class Workbench {
     if (chosen.length === 0) {
       return { ok: false, reason: "no shape to insert the token into" };
     }
-    let tpl = row.svg;
+    let tpl = baseTpl;
     const shapeIds: number[] = [];
     const inherited: string[] = [];
     for (const shape of chosen) {
@@ -2023,13 +2059,14 @@ export class Workbench {
       return { ok: false, reason: "the edited SVG is no longer well-formed; nothing staged" };
     }
     this.stagedPlaceholders[args.group] ??= {};
-    this.stagedPlaceholders[args.group][args.variant] = {
+    this.stagedPlaceholders[args.group][args.variant] ??= [];
+    this.stagedPlaceholders[args.group][args.variant].push({
       token,
       shapeIds,
       templateRel: row.template,
       tpl,
       ...(attr === undefined ? {} : { attr }),
-    };
+    });
     this.pushOp({
       kind: "placeholder",
       group: args.group,
@@ -2688,16 +2725,18 @@ export class Workbench {
     writes.push(...templates);
 
     for (const [groupName, variants] of Object.entries(this.stagedPlaceholders)) {
-      for (const [variant, spec] of Object.entries(variants)) {
-        writes.push({
-          kind: "placeholder",
-          group: groupName,
-          variant,
-          templateRel: spec.templateRel,
-          shapeIds: [...spec.shapeIds],
-          token: spec.token,
-          ...(spec.attr === undefined ? {} : { attr: spec.attr }),
-        });
+      for (const [variant, specs] of Object.entries(variants)) {
+        for (const spec of specs) {
+          writes.push({
+            kind: "placeholder",
+            group: groupName,
+            variant,
+            templateRel: spec.templateRel,
+            shapeIds: [...spec.shapeIds],
+            token: spec.token,
+            ...(spec.attr === undefined ? {} : { attr: spec.attr }),
+          });
+        }
       }
     }
 
@@ -2897,17 +2936,28 @@ export class Workbench {
           }
           break;
         case "substitution":
-        case "substitutionUnset":
+        case "substitutionUnset": {
           if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
           if (!/^[^/]+\/[^/]+$/.test(write.cell)) {
             issues.push(`unsafe substitution cell '${write.cell}' (expected <state>/<style>)`);
+            break;
           }
-          if (write.kind === "substitution" && write.target !== "not_drawn") {
-            if (!this.stylesOf(write.group).includes(write.target)) {
-              issues.push(`substitution target '${write.target}' is not declared by '${write.group}'`);
+          const [cellState, cellStyle] = write.cell.split("/");
+          if (this.styleDrawsState(write.group, cellStyle, cellState)) {
+            issues.push(`substitution cell '${write.group}/${write.cell}' is already drawn`);
+          }
+          if (write.kind === "substitution") {
+            const target = write.target;
+            if (target === undefined || target === "not_drawn" || target === cellStyle) {
+              issues.push(`substitution target '${String(target)}' is not a drawing of '${write.group}'`);
+            } else if (!this.stylesOf(write.group).includes(target)) {
+              issues.push(`substitution target '${target}' is not declared by '${write.group}'`);
+            } else if (!this.styleDrawsState(write.group, target, cellState)) {
+              issues.push(`substitution target '${target}' does not draw '${cellState}' in '${write.group}'`);
             }
           }
           break;
+        }
         case "delete":
           if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
           if (!isValidName(write.variant)) issues.push(`unsafe variant name '${write.variant}'`);
@@ -3046,10 +3096,10 @@ export class Workbench {
     for (const [groupName, variants] of Object.entries(this.stagedPlaceholders)) {
       const group = this.groups[groupName];
       if (!group) continue;
-      for (const [variant, spec] of Object.entries(variants)) {
+      for (const [variant, specs] of Object.entries(variants)) {
         const row = group.variants[variant];
-        if (!row) continue;
-        row.svg = spec.tpl;
+        if (!row || specs.length === 0) continue;
+        row.svg = specs[specs.length - 1].tpl;
       }
     }
     for (const [groupName, variants] of Object.entries(this.stagedTokens)) {
