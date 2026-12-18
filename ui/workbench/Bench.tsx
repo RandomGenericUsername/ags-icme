@@ -535,22 +535,38 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   /** One SVG chooser through Gtk.FileDialog; reads the chosen file with GLib. */
-  async function pickSvgFile(): Promise<{ fileName: string; text: string } | null> {
-    const dialog = new Gtk.FileDialog({ title: "Choose an SVG" });
-    let file: Gio.File | null = null;
-    try {
-      file = await dialog.open(null, null);
-    } catch {
-      return null;
-    }
-    const path = file === null ? null : file.get_path();
-    if (path === null) return null;
-    const [ok, bytes] = GLib.file_get_contents(path);
-    if (!ok) return null;
-    return {
-      fileName: GLib.path_get_basename(path),
-      text: new TextDecoder().decode(bytes),
-    };
+  function pickSvgFile(): Promise<{ fileName: string; text: string } | null> {
+    return new Promise((resolve) => {
+      const dialog = new Gtk.FileDialog({ title: "Choose an SVG" });
+      const parent = root.get_root() instanceof Gtk.Window ? (root.get_root() as Gtk.Window) : null;
+      try {
+        // This GJS runtime only exposes the callback form of Gtk.FileDialog.open
+        // (the 2-arg promise overload throws "At least 3 arguments required").
+        dialog.open(parent, null, (_source, result) => {
+          try {
+            const file = dialog.open_finish(result);
+            const path = file === null ? null : file.get_path();
+            if (path === null) {
+              resolve(null);
+              return;
+            }
+            const [ok, bytes] = GLib.file_get_contents(path);
+            if (!ok) {
+              resolve(null);
+              return;
+            }
+            resolve({
+              fileName: GLib.path_get_basename(path),
+              text: new TextDecoder().decode(bytes),
+            });
+          } catch {
+            resolve(null);
+          }
+        });
+      } catch {
+        resolve(null);
+      }
+    });
   }
 
   /** A display-only preview of chosen SVG bytes (preview substitution never throws). */
