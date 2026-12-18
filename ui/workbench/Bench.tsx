@@ -210,6 +210,12 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let addAttr: OpacityAttr = "fill-opacity";
   let addValue = "0.5";
   let addError = "";
+  /** Standard placeholder names and their default roles, read from defaults.yaml. */
+  let placeholderDefaults: Record<string, string> = {
+    COLOR_BACKGROUND: "surface",
+    COLOR_SECONDARY: "secondary",
+    COLOR_ACCENT: "primary",
+  };
   /** Offscreen ID-buffer pixbufs keyed by the raw template bytes. */
   const shapeIdCache = new Map<string, GdkPixbuf.Pixbuf | null>();
   /**
@@ -608,6 +614,23 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const art = loaded ? artFromShow(loaded) : {};
       const vocabulary = manifestText(vocabularyPathFor(current.iconsYaml));
       engine.setRoleVocabulary(vocabulary === null ? [] : parseVocabularyRoles(vocabulary) ?? []);
+      const defaultsText = manifestText(
+        `${GLib.path_get_dirname(current.iconsYaml)}/defaults.yaml`,
+      );
+      if (defaultsText !== null) {
+        const parsedDefaults: Record<string, string> = {};
+        for (const rawLine of defaultsText.split("\n")) {
+          const match = /^\s{2}(COLOR_[A-Z0-9_]+):\s*([a-z][a-z0-9_]*)\s*$/.exec(rawLine);
+          if (match !== null) parsedDefaults[match[1]] = match[2];
+        }
+        if (Object.keys(parsedDefaults).length > 0) placeholderDefaults = parsedDefaults;
+      } else {
+        placeholderDefaults = {
+          COLOR_BACKGROUND: "surface",
+          COLOR_SECONDARY: "secondary",
+          COLOR_ACCENT: "primary",
+        };
+      }
       engine.setCorpus(buildCorpus(rows, art));
       engine.captureSnapshot(current.iconsYaml, current.templateRoot);
     } catch (error) {
@@ -1988,6 +2011,29 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
    * with, each pointing at a palette role (raw names), an opacity value, or
    * the computed surface ink. Edits stage through the engine's scoped pins.
    */
+  /** Standard + icon-used color placeholder names paired with their default roles. */
+  function colorPlaceholderSuggestions(groupId: string): Array<{ token: string; role: string }> {
+    const merged = new Map<string, string>();
+    for (const [token, role] of Object.entries(placeholderDefaults)) merged.set(token, role);
+    const group = engine.groups[groupId];
+    for (const [token, role] of Object.entries(group?.groupPins ?? {})) {
+      if (/^COLOR_[A-Z0-9_]+$/.test(token) && token !== "COLOR_FOREGROUND" && token !== "COLOR_JOIN") {
+        merged.set(token, role);
+      }
+    }
+    for (const row of Object.values(group?.variants ?? {})) {
+      for (const [token, role] of Object.entries(row.pins)) {
+        if (/^COLOR_[A-Z0-9_]+$/.test(token) && token !== "COLOR_FOREGROUND" && token !== "COLOR_JOIN") {
+          merged.set(token, role);
+        }
+      }
+    }
+    merged.delete("COLOR_FOREGROUND");
+    merged.delete("COLOR_JOIN");
+    const ordered = [...merged.entries()].sort(([a], [b]) => a.localeCompare(b));
+    return ordered.slice(0, 8).map(([token, role]) => ({ token, role }));
+  }
+
   function placeholdersSection(groupId: string): Gtk.Widget {
     const section = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
     const states = engine.stateKeys(groupId);
@@ -2214,10 +2260,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const shapesScroll = new Gtk.ScrolledWindow({
       hscrollbar_policy: Gtk.PolicyType.NEVER,
       vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-      propagate_natural_height: true,
-      max_content_height: 190,
       css_classes: ["wb-pe-shapes-scroll"],
     });
+    shapesScroll.set_size_request(-1, Math.min(Math.max(shapes.length, 1), 6) * 36 + 8);
     shapesScroll.set_child(shapeList);
     shapesCard.append(shapesScroll);
     leftCol.append(shapesCard);
@@ -2284,10 +2329,15 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         assign.append(line);
       } else {
         if (shape === undefined) return buildEmptyAssign();
+        const reservedInk = shape.placeholder === "COLOR_FOREGROUND" || shape.placeholder === "COLOR_JOIN";
         header.append(label(`Shape ${shape.id} · ${shape.tag}`, "wb-pe-assign-title"));
         header.append(
           label(
-            shape.placeholder === null ? "bare shape — no placeholder" : "already templated",
+            shape.placeholder === null
+              ? "bare shape — no placeholder"
+              : reservedInk
+                ? "automatic surface ink"
+                : `has {{${shape.placeholder}}}`,
             shape.placeholder === null
               ? "wb-pe-badge wb-pe-badge-warn"
               : "wb-pe-badge",
@@ -2327,9 +2377,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
               ? "inherited from an ancestor <g>; add the paint attribute on the shape in the source art first"
               : "inherited from an ancestor <g> — assigning a new color cannot override it; opacity keeps it";
         } else if (shape.placeholder === null) {
-          note = "fixed color; assigning a color placeholder replaces it";
+          note = "This shape paints with a fixed color. Adding a color placeholder below replaces that color on this shape.";
+        } else if (reservedInk) {
+          note = `This shape is painted with {{${shape.placeholder}}} — automatic surface ink supplied by the surface, not a palette role. Adding a color placeholder below replaces it on this shape with the role you pick.`;
         } else {
-          note = "assigning a new color replaces the existing color token; opacity keeps it";
+          note = `This shape is painted with {{${shape.placeholder}}}. Adding a color placeholder below replaces that token on this shape; any opacity tokens stay.`;
         }
         if (note !== "") paint.append(label(note, "wb-pe-paint-note", true));
         assign.append(paint);
@@ -2389,20 +2441,26 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         spacing: 4,
         css_classes: ["wb-pe-quick"],
       });
-      const quickTokens =
+      const quickSuggestions =
         addMode === "color"
-          ? ["COLOR_HIGHLIGHT", "COLOR_ACCENT", "COLOR_BACKGROUND"]
-          : [...OPACITY_TOKENS];
-      for (const quickToken of quickTokens) {
+          ? colorPlaceholderSuggestions(groupId)
+          : OPACITY_TOKENS.map((token) => ({ token, role: "" }));
+      for (const suggestion of quickSuggestions) {
         const chip = new Gtk.Button({
-          label: quickToken,
+          label: suggestion.token,
           css_classes: [
             "wb-pe-chip",
-            ...(addToken.trim().toUpperCase() === quickToken ? ["wb-sel"] : []),
+            ...(addToken.trim().toUpperCase() === suggestion.token ? ["wb-sel"] : []),
           ],
         });
         chip.connect("clicked", () => {
-          addToken = quickToken;
+          addToken = suggestion.token;
+          if (addMode === "color" && suggestion.role !== "") {
+            const usable = engine.roleOptions().some(
+              (option) => option.role === suggestion.role && option.available,
+            );
+            if (usable) addRole = suggestion.role;
+          }
           addError = "";
           renderAll();
         });
@@ -2472,10 +2530,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           const roleScroll = new Gtk.ScrolledWindow({
             hscrollbar_policy: Gtk.PolicyType.NEVER,
             vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-            propagate_natural_height: true,
-            max_content_height: 160,
             css_classes: ["wb-pe-role-scroll"],
           });
+          roleScroll.set_size_request(-1, 280);
           roleScroll.set_child(roleGrid);
           roleSection.append(roleScroll);
         }
@@ -2529,6 +2586,37 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         assign.append(valueSection);
       }
 
+      const tokenPreview = addToken.trim().toUpperCase() || (addMode === "color" ? "COLOR_*" : "OPACITY_*");
+      let afterText = "";
+      if (addMode === "color") {
+        if (whole) {
+          const anyTemplated = shapes.some((entry) => entry.placeholder !== null);
+          afterText = `After applying: every painted shape will paint with {{${tokenPreview}}} mapping to ${addRole} instead of its current color${anyTemplated ? " token" : ""}.`;
+        } else if (shape !== undefined) {
+          if (shape.placeholder !== null) {
+            const oldLabel =
+              shape.placeholder === "COLOR_FOREGROUND" || shape.placeholder === "COLOR_JOIN"
+                ? `automatic surface ink ({{${shape.placeholder}}})`
+                : `{{${shape.placeholder}}}`;
+            afterText = `After applying: Shape ${shape.id} will paint with {{${tokenPreview}}} mapping to ${addRole}, replacing ${oldLabel}.`;
+          } else {
+            afterText = `After applying: Shape ${shape.id} will paint with {{${tokenPreview}}} mapping to ${addRole}, replacing its fixed color ${shape.literal ?? "none"}.`;
+          }
+        }
+      } else if (shape !== undefined) {
+        const opacityNow = (valueEntry?.get_text() ?? addValue).trim() || addValue;
+        const colorDesc =
+          shape.placeholder !== null
+            ? `Its color {{${shape.placeholder}}} stays.`
+            : "Its fixed color stays.";
+        afterText = `After applying: Shape ${shape.id} gets {{${tokenPreview}}} = ${opacityNow} on ${addAttr}. ${colorDesc}`;
+      } else {
+        const opacityNow = (valueEntry?.get_text() ?? addValue).trim() || addValue;
+        afterText = `After applying: every painted shape gets {{${tokenPreview}}} = ${opacityNow} on ${addAttr}; colors stay.`;
+      }
+      const afterLine = label(afterText, "wb-pe-note", true);
+      afterLine.set_margin_top(8);
+      assign.append(afterLine);
       const errorLabel = label(addError, "wb-add-error", true);
       errorLabel.set_visible(addError !== "");
       const actions = new Gtk.Box({
@@ -2537,9 +2625,17 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         css_classes: ["wb-pe-actions"],
       });
       const applyLabel = whole
-        ? "Add placeholder to every shape"
+        ? addMode === "color"
+          ? shapes.some((entry) => entry.placeholder !== null)
+            ? "Replace colors on every shape"
+            : "Add color placeholder to every shape"
+          : "Add opacity placeholder to every shape"
         : shape !== undefined
-          ? `Add placeholder to Shape ${shape.id}`
+          ? addMode === "color"
+            ? shape.placeholder !== null
+              ? `Replace color on Shape ${shape.id}`
+              : `Add color placeholder to Shape ${shape.id}`
+            : `Add opacity placeholder to Shape ${shape.id}`
           : "Add placeholder";
       actions.append(
         button(applyLabel, ["wb-pe-primary"], () => {
@@ -2554,6 +2650,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             validation = "an opacity placeholder token must start with OPACITY_";
           } else if (!opacity && !tokenUpper.startsWith("COLOR_")) {
             validation = "a color placeholder token must start with COLOR_";
+          } else if (
+            !opacity &&
+            (tokenUpper === "COLOR_FOREGROUND" || tokenUpper === "COLOR_JOIN")
+          ) {
+            validation = `${tokenUpper} is automatic surface ink and cannot be mapped to a role — choose another placeholder name.`;
           }
           if (validation !== "") {
             addError = validation;

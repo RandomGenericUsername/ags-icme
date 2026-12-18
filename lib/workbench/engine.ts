@@ -2022,6 +2022,12 @@ export class Workbench {
     if (!opacity && args.attr !== undefined) {
       return { ok: false, reason: "a COLOR_* token is written to fill/stroke, not an opacity attribute" };
     }
+    if (!opacity && (token === "COLOR_FOREGROUND" || token === "COLOR_JOIN")) {
+      return {
+        ok: false,
+        reason: `${token} is automatic surface ink and cannot be mapped to a palette role`,
+      };
+    }
     const role = String(args.role ?? "").trim();
     if (!opacity && role !== "" && !/^[a-z][a-z0-9_]*$/.test(role)) {
       return { ok: false, reason: `'${role}' is not a palette role name` };
