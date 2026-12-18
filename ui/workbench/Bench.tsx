@@ -85,6 +85,64 @@ function button(text: string, css: string | string[], onClick: () => void): Gtk.
   return control;
 }
 
+type SvgPickResult = { fileName: string; text: string };
+type SvgPickerEntry = { kind: "dir" | "file"; name: string; path: string };
+
+/** Last folder the in-window picker showed (module state, like a dialog's memory). */
+let lastSvgPickerDir = "";
+
+function pickerErrorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Synchronous folder read: folders first, then *.svg files, alphabetical. */
+function readSvgDirectory(dir: string): { ok: true; entries: SvgPickerEntry[] } | { ok: false; error: string } {
+  const folders: SvgPickerEntry[] = [];
+  const files: SvgPickerEntry[] = [];
+  try {
+    const enumerator = Gio.File.new_for_path(dir).enumerate_children(
+      "standard::name,standard::type",
+      Gio.FileQueryInfoFlags.NONE,
+      null,
+    );
+    try {
+      let info = enumerator.next_file(null);
+      while (info !== null) {
+        const name = info.get_name();
+        if (!name.startsWith(".")) {
+          const path = GLib.build_filenamev([dir, name]);
+          let type = info.get_file_type();
+          if (type === Gio.FileType.SYMBOLIC_LINK) {
+            try {
+              type = Gio.File.new_for_path(path).query_file_type(Gio.FileQueryInfoFlags.NONE, null);
+            } catch {
+              // A dangling link is simply not listed.
+            }
+          }
+          if (type === Gio.FileType.DIRECTORY) folders.push({ kind: "dir", name, path });
+          else if (type === Gio.FileType.REGULAR && name.toLowerCase().endsWith(".svg")) {
+            files.push({ kind: "file", name, path });
+          }
+        }
+        info = enumerator.next_file(null);
+      }
+    } finally {
+      try {
+        enumerator.close(null);
+      } catch {
+        // Closing a failed enumeration must not hide the listing result.
+      }
+    }
+  } catch (error) {
+    return { ok: false, error: pickerErrorText(error) };
+  }
+  const byName = (left: SvgPickerEntry, right: SvgPickerEntry): number =>
+    left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+  folders.sort(byName);
+  files.sort(byName);
+  return { ok: true, entries: [...folders, ...files] };
+}
+
 export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let descriptor = readWorkbenchDescriptor();
   let manifestLoad = loadConsumerManifests(readManifestFiles().files);
@@ -114,6 +172,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     onPick?: () => void;
   };
   let openMenu: { trigger: Gtk.Widget; items: MenuEntry[]; title?: string; width: number } | null = null;
+  /** In-window SVG picker (REQ-150): native dialogs crash on this layer shell. */
+  let pendingSvgPick: ((picked: SvgPickResult) => void) | null = null;
+  let svgPickerOpen = false;
+  let svgPickerDir = "";
+  let svgPickerInput = "";
+  let svgPickerError = "";
+  let svgPickerEntries: SvgPickerEntry[] = [];
   /** UI-only scope choice for a computed placeholder before its role is picked. */
   const pendingScopes: Record<string, PinScope> = {};
   /** Inline "add a placeholder" form state for the selected drawing. */
@@ -149,7 +214,17 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let addStyleRows: Array<{ state: string; svg: string; fileName: string }> = [];
   let status: Gtk.Label;
 
+  function resetSvgPicker(): void {
+    pendingSvgPick = null;
+    svgPickerOpen = false;
+    svgPickerDir = "";
+    svgPickerInput = "";
+    svgPickerError = "";
+    svgPickerEntries = [];
+  }
+
   function resetNewIconDraft(): void {
+    resetSvgPicker();
     newIconOpen = false;
     newIconName = "";
     newIconError = "";
@@ -158,6 +233,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function resetAddStyleDraft(): void {
+    resetSvgPicker();
     addStyleOpen = false;
     addStyleGroup = null;
     addStyleName = "";
@@ -268,6 +344,24 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   const menuLayer = new Gtk.Fixed({ hexpand: true, vexpand: true, css_classes: ["wb-menu-layer"] });
   menuLayer.set_visible(false);
   overlay.add_overlay(menuLayer);
+
+  // The SVG picker is an ordinary in-window overlay above the workbench: a
+  // native file dialog crashes this layer-shell compositor (xdg-foreign).
+  const pickerLayer = new Gtk.Box({
+    orientation: Gtk.Orientation.VERTICAL,
+    hexpand: true,
+    vexpand: true,
+    css_classes: ["wb-picker-layer"],
+  });
+  pickerLayer.set_halign(Gtk.Align.FILL);
+  pickerLayer.set_valign(Gtk.Align.FILL);
+  pickerLayer.set_visible(false);
+  const pickerScrim = new Gtk.GestureClick();
+  pickerScrim.connect("pressed", () => {
+    // Swallow clicks on the dim scrim so the workbench underneath stays put.
+  });
+  pickerLayer.add_controller(pickerScrim);
+  overlay.add_overlay(pickerLayer);
 
   function clearMenuHost(): void {
     let child = menuLayer.get_first_child();
@@ -534,39 +628,229 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     renderAll();
   }
 
-  /** One SVG chooser through Gtk.FileDialog; reads the chosen file with GLib. */
-  function pickSvgFile(): Promise<{ fileName: string; text: string } | null> {
-    return new Promise((resolve) => {
-      const dialog = new Gtk.FileDialog({ title: "Choose an SVG" });
-      const parent = root.get_root() instanceof Gtk.Window ? (root.get_root() as Gtk.Window) : null;
-      try {
-        // This GJS runtime only exposes the callback form of Gtk.FileDialog.open
-        // (the 2-arg promise overload throws "At least 3 arguments required").
-        dialog.open(parent, null, (_source, result) => {
-          try {
-            const file = dialog.open_finish(result);
-            const path = file === null ? null : file.get_path();
-            if (path === null) {
-              resolve(null);
-              return;
-            }
-            const [ok, bytes] = GLib.file_get_contents(path);
-            if (!ok) {
-              resolve(null);
-              return;
-            }
-            resolve({
-              fileName: GLib.path_get_basename(path),
-              text: new TextDecoder().decode(bytes),
-            });
-          } catch {
-            resolve(null);
-          }
-        });
-      } catch {
-        resolve(null);
+  /** Open the in-window SVG picker; the callback runs with the chosen file. */
+  function openSvgPicker(onPicked: (picked: SvgPickResult) => void): void {
+    closeMenu();
+    resetSvgPicker();
+    pendingSvgPick = onPicked;
+    svgPickerOpen = true;
+    const remembered =
+      lastSvgPickerDir !== "" && GLib.file_test(lastSvgPickerDir, GLib.FileTest.IS_DIR)
+        ? lastSvgPickerDir
+        : GLib.get_home_dir();
+    const loaded = readSvgDirectory(remembered);
+    svgPickerDir = remembered;
+    svgPickerInput = remembered;
+    if (loaded.ok) {
+      svgPickerEntries = loaded.entries;
+    } else {
+      svgPickerEntries = [];
+      svgPickerError = `Cannot open ${remembered}: ${loaded.error}`;
+    }
+    renderAll();
+  }
+
+  function navigateSvgDir(dir: string): void {
+    const target = GLib.canonicalize_filename(dir, svgPickerDir || null);
+    const loaded = readSvgDirectory(target);
+    if (!loaded.ok) {
+      svgPickerError = `Cannot open ${target}: ${loaded.error}`;
+      renderPicker();
+      return;
+    }
+    svgPickerDir = target;
+    svgPickerInput = target;
+    svgPickerEntries = loaded.entries;
+    svgPickerError = "";
+    lastSvgPickerDir = target;
+    renderPicker();
+  }
+
+  function chooseSvgPath(path: string): void {
+    const target = GLib.canonicalize_filename(path, svgPickerDir || null);
+    if (!target.toLowerCase().endsWith(".svg")) {
+      svgPickerError = `${target} is not an .svg file.`;
+      renderPicker();
+      return;
+    }
+    let text = "";
+    try {
+      const [ok, bytes] = GLib.file_get_contents(target);
+      if (!ok) {
+        svgPickerError = `Could not read ${target}`;
+        renderPicker();
+        return;
       }
+      text = new TextDecoder().decode(bytes);
+    } catch (error) {
+      svgPickerError = `Could not read ${target}: ${pickerErrorText(error)}`;
+      renderPicker();
+      return;
+    }
+    const callback = pendingSvgPick;
+    const fileName = GLib.path_get_basename(target);
+    lastSvgPickerDir = GLib.path_get_dirname(target);
+    resetSvgPicker();
+    if (callback !== null) {
+      callback({ fileName, text });
+    } else {
+      renderAll();
+    }
+  }
+
+  function goToSvgLocation(raw: string): void {
+    const typed = raw.trim();
+    svgPickerInput = raw;
+    if (typed === "") {
+      svgPickerError = "Enter a folder path or an .svg file path.";
+      renderPicker();
+      return;
+    }
+    let target = typed;
+    if (target === "~") target = GLib.get_home_dir();
+    else if (target.startsWith("~/")) target = GLib.build_filenamev([GLib.get_home_dir(), target.slice(2)]);
+    if (!GLib.path_is_absolute(target)) target = GLib.build_filenamev([svgPickerDir, target]);
+    target = GLib.canonicalize_filename(target, svgPickerDir || null);
+    if (!GLib.file_test(target, GLib.FileTest.EXISTS)) {
+      svgPickerError = `No such folder or file: ${target}`;
+      renderPicker();
+      return;
+    }
+    if (GLib.file_test(target, GLib.FileTest.IS_DIR)) {
+      navigateSvgDir(target);
+      return;
+    }
+    if (GLib.file_test(target, GLib.FileTest.IS_REGULAR)) {
+      chooseSvgPath(target);
+      return;
+    }
+    svgPickerError = `${target} is not a folder or .svg file.`;
+    renderPicker();
+  }
+
+  function clearPickerHost(): void {
+    let child = pickerLayer.get_first_child();
+    while (child !== null) {
+      const next = child.get_next_sibling();
+      pickerLayer.remove(child);
+      child = next;
+    }
+  }
+
+  /** Rebuild the picker layer from state; hidden whenever no pick is pending. */
+  function renderPicker(): void {
+    clearPickerHost();
+    if (!svgPickerOpen || pendingSvgPick === null) {
+      pickerLayer.set_visible(false);
+      return;
+    }
+    pickerLayer.set_visible(true);
+    const card = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 10, css_classes: ["wb-picker-card"] });
+    card.set_size_request(640, -1);
+    card.set_halign(Gtk.Align.CENTER);
+    card.set_valign(Gtk.Align.CENTER);
+    card.set_vexpand(true);
+
+    card.append(label("Choose an SVG", "wb-picker-title"));
+    card.append(label("Current folder", "wb-field-label"));
+    const current = label(svgPickerDir, "wb-picker-current", true);
+    current.set_xalign(0);
+    current.set_hexpand(true);
+    current.set_selectable(true);
+    card.append(current);
+
+    const pathRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    const pathEntry = new Gtk.Entry({
+      text: svgPickerInput,
+      placeholder_text: "Folder path or .svg file path",
+      hexpand: true,
+      css_classes: ["wb-input", "wb-picker-entry"],
     });
+    pathEntry.connect("changed", () => {
+      svgPickerInput = pathEntry.get_text();
+    });
+    pathEntry.connect("activate", () => {
+      goToSvgLocation(pathEntry.get_text());
+    });
+    pathRow.append(pathEntry);
+    pathRow.append(
+      button("Go", ["wb-fbtn", "wb-picker-go"], () => {
+        goToSvgLocation(pathEntry.get_text());
+      }),
+    );
+    card.append(pathRow);
+
+    const parent = GLib.path_get_dirname(svgPickerDir);
+    const navRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    const up = button("Up", "wb-axisbtn", () => {
+      if (parent !== svgPickerDir) navigateSvgDir(parent);
+    });
+    up.set_sensitive(parent !== svgPickerDir);
+    navRow.append(up);
+    navRow.append(label("Click a folder to open it, or an SVG file to choose it.", "wb-note", true));
+    card.append(navRow);
+
+    if (svgPickerError !== "") {
+      const errorLabel = label(svgPickerError, "wb-picker-error", true);
+      errorLabel.set_xalign(0);
+      errorLabel.set_hexpand(true);
+      card.append(errorLabel);
+    }
+
+    const list = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ["wb-picker-list"] });
+    if (svgPickerEntries.length === 0) {
+      list.append(
+        label(
+          svgPickerError === "" ? "No SVG files in this folder." : "No folders or SVG files to show here.",
+          "wb-picker-empty",
+          true,
+        ),
+      );
+    } else {
+      for (const entry of svgPickerEntries) {
+        const row = new Gtk.Button({ css_classes: ["wb-picker-row"] });
+        const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+        line.set_hexpand(true);
+        line.append(
+          label(
+            entry.kind === "dir" ? "▸" : "SVG",
+            entry.kind === "dir" ? "wb-picker-glyph" : "wb-picker-glyph wb-picker-glyph-file",
+          ),
+        );
+        const name = label(entry.name, entry.kind === "dir" ? "wb-picker-name wb-picker-folder" : "wb-picker-name");
+        name.set_xalign(0);
+        name.set_hexpand(true);
+        name.set_ellipsize(Pango.EllipsizeMode.MIDDLE);
+        line.append(name);
+        row.set_child(line);
+        row.set_halign(Gtk.Align.FILL);
+        row.connect("clicked", () => {
+          if (entry.kind === "dir") navigateSvgDir(entry.path);
+          else chooseSvgPath(entry.path);
+        });
+        list.append(row);
+      }
+    }
+    const scroller = new Gtk.ScrolledWindow({
+      hscrollbar_policy: Gtk.PolicyType.NEVER,
+      vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+      css_classes: ["wb-picker-scroll"],
+    });
+    scroller.set_size_request(-1, Math.min(320, Math.max(96, svgPickerEntries.length * 34 + 12)));
+    scroller.set_child(list);
+    card.append(scroller);
+
+    const footerRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    footerRow.append(label("The row changes only when you choose a file.", "wb-note", true));
+    footerRow.append(new Gtk.Box({ hexpand: true }));
+    footerRow.append(
+      button("Cancel", "wb-ghost", () => {
+        resetSvgPicker();
+        renderAll();
+      }),
+    );
+    card.append(footerRow);
+    pickerLayer.append(card);
   }
 
   /** A display-only preview of chosen SVG bytes (preview substitution never throws). */
@@ -1210,8 +1494,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         row.svg.trim() !== "" ? "Replace" : "Choose SVG…",
         "wb-axisbtn",
         () => {
-          void pickSvgFile().then((picked) => {
-            if (picked === null) return;
+          openSvgPicker((picked) => {
             row.svg = picked.text;
             row.fileName = picked.fileName;
             newIconError = "";
@@ -1388,8 +1671,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         row.svg.trim() !== "" ? "Replace" : "Choose SVG…",
         "wb-axisbtn",
         () => {
-          void pickSvgFile().then((picked) => {
-            if (picked === null) return;
+          openSvgPicker((picked) => {
             row.svg = picked.text;
             row.fileName = picked.fileName;
             addStyleError = "";
@@ -2068,6 +2350,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     closeMenu();
     renderSidebar();
     renderPane();
+    renderPicker();
     const inputs = props.inputs();
     targetLabel.set_label(
       targetFooterLabel(isSpinePath(inputs.iconsYaml) ? "installed" : "repo", props.repoRoot()),
