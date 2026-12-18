@@ -2065,6 +2065,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       addDrawingKey = drawingKey;
       resetAddDraft();
     }
+    const fields = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
     section.append(
       label(
         "Click a shape in the drawing to select it. Hover highlights the shape; the selection outline stays while you choose how it should be painted.",
@@ -2435,6 +2436,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         addToken = tokenEntry.get_text();
         addError = "";
       });
+      tokenEntry.connect("activate", () => {
+        addToken = tokenEntry.get_text();
+        addError = "";
+        renderAll();
+      });
       tokenField.append(tokenEntry);
       const quick = new Gtk.Box({
         orientation: Gtk.Orientation.HORIZONTAL,
@@ -2469,8 +2475,35 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       tokenField.append(quick);
       assign.append(tokenField);
 
+      const existingColorField =
+        addMode === "color"
+          ? fields.find((entry) => entry.family === "color" && entry.token === addToken.trim().toUpperCase())
+          : undefined;
+      const existingOpacityField =
+        addMode === "opacity"
+          ? fields.find((entry) => entry.family === "opacity" && entry.token === addToken.trim().toUpperCase())
+          : undefined;
       let valueEntry: Gtk.Entry | null = null;
-      if (addMode === "color") {
+      if (addMode === "color" && existingColorField !== undefined) {
+        const existingSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 5 });
+        existingSection.add_css_class("wb-pe-form-row");
+        existingSection.append(label("Placeholder already in this drawing", "wb-pe-field-label"));
+        const mappingRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 7 });
+        const roleColor = roleColorFor(existingColorField.value);
+        mappingRow.append(roleDot(roleColor));
+        mappingRow.append(label(`{{${existingColorField.token}}}`, "wb-pe-paint-code"));
+        mappingRow.append(label("maps to", "wb-pe-paint-label"));
+        mappingRow.append(label(existingColorField.value === "" ? "computed" : existingColorField.value, "wb-pe-paint-code"));
+        existingSection.append(mappingRow);
+        existingSection.append(
+          label(
+            "This placeholder is already listed below. Adding it to a shape reuses that mapping and leaves its color and scope unchanged. To change its color or scope, edit it in Existing placeholders below.",
+            "wb-pe-tiny",
+            true,
+          ),
+        );
+        assign.append(existingSection);
+      } else if (addMode === "color") {
         const roleOptions = engine.roleOptions().filter((option) => option.role !== "");
         const usableRoles = roleOptions.filter((option) => option.available);
         if (!usableRoles.some((option) => option.role === addRole)) {
@@ -2569,50 +2602,86 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         assign.append(attrSection);
         const valueSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
         valueSection.add_css_class("wb-pe-form-row");
-        valueSection.append(label("Value (0 to 1)", "wb-pe-field-label"));
-        const valueInput = new Gtk.Entry({
-          text: addValue,
-          width_chars: 8,
-          css_classes: ["wb-pe-input", "wb-pe-value"],
-        });
-        valueInput.set_halign(Gtk.Align.START);
-        valueInput.set_size_request(130, -1);
-        valueInput.connect("changed", () => {
-          addValue = valueInput.get_text();
-          addError = "";
-        });
-        valueEntry = valueInput;
-        valueSection.append(valueInput);
+        if (existingOpacityField !== undefined) {
+          valueSection.append(label("Placeholder already in this drawing", "wb-pe-field-label"));
+          const existingRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 5 });
+          existingRow.append(label(`{{${existingOpacityField.token}}}`, "wb-pe-paint-code"));
+          existingRow.append(label("=", "wb-pe-paint-label"));
+          existingRow.append(label(existingOpacityField.value === "" ? "computed" : existingOpacityField.value, "wb-pe-paint-code"));
+          valueSection.append(existingRow);
+          valueSection.append(
+            label(
+              "Adding this placeholder to a shape keeps its value and scope unchanged. To change the value or scope, edit it in Existing placeholders below.",
+              "wb-pe-tiny",
+              true,
+            ),
+          );
+        } else {
+          valueSection.append(label("Value (0 to 1)", "wb-pe-field-label"));
+          const valueInput = new Gtk.Entry({
+            text: addValue,
+            width_chars: 8,
+            css_classes: ["wb-pe-input", "wb-pe-value"],
+          });
+          valueInput.set_halign(Gtk.Align.START);
+          valueInput.set_size_request(130, -1);
+          valueInput.connect("changed", () => {
+            addValue = valueInput.get_text();
+            addError = "";
+          });
+          valueEntry = valueInput;
+          valueSection.append(valueInput);
+        }
         assign.append(valueSection);
       }
 
       const tokenPreview = addToken.trim().toUpperCase() || (addMode === "color" ? "COLOR_*" : "OPACITY_*");
+      const liveExistingColorField =
+        addMode === "color"
+          ? fields.find((entry) => entry.family === "color" && entry.token === tokenPreview)
+          : undefined;
+      const liveExistingOpacityField =
+        addMode === "opacity"
+          ? fields.find((entry) => entry.family === "opacity" && entry.token === tokenPreview)
+          : undefined;
       let afterText = "";
       if (addMode === "color") {
+        const existingNote =
+          liveExistingColorField !== undefined
+            ? `using this drawing's existing mapping${liveExistingColorField.value === "" ? "" : ` (${liveExistingColorField.value})`} — its color and scope stay unchanged (edit below)`
+            : `mapping to ${addRole}`;
         if (whole) {
           const anyTemplated = shapes.some((entry) => entry.placeholder !== null);
-          afterText = `After applying: every painted shape will paint with {{${tokenPreview}}} mapping to ${addRole} instead of its current color${anyTemplated ? " token" : ""}.`;
+          afterText = `After applying: every painted shape will paint with {{${tokenPreview}}} ${existingNote} instead of its current color${anyTemplated ? " token" : ""}.`;
         } else if (shape !== undefined) {
           if (shape.placeholder !== null) {
             const oldLabel =
               shape.placeholder === "COLOR_FOREGROUND" || shape.placeholder === "COLOR_JOIN"
                 ? `automatic surface ink ({{${shape.placeholder}}})`
                 : `{{${shape.placeholder}}}`;
-            afterText = `After applying: Shape ${shape.id} will paint with {{${tokenPreview}}} mapping to ${addRole}, replacing ${oldLabel}.`;
+            afterText = `After applying: Shape ${shape.id} will paint with {{${tokenPreview}}} ${existingNote}, replacing ${oldLabel}.`;
           } else {
-            afterText = `After applying: Shape ${shape.id} will paint with {{${tokenPreview}}} mapping to ${addRole}, replacing its fixed color ${shape.literal ?? "none"}.`;
+            afterText = `After applying: Shape ${shape.id} will paint with {{${tokenPreview}}} ${existingNote}, replacing its fixed color ${shape.literal ?? "none"}.`;
           }
         }
-      } else if (shape !== undefined) {
-        const opacityNow = (valueEntry?.get_text() ?? addValue).trim() || addValue;
-        const colorDesc =
-          shape.placeholder !== null
-            ? `Its color {{${shape.placeholder}}} stays.`
-            : "Its fixed color stays.";
-        afterText = `After applying: Shape ${shape.id} gets {{${tokenPreview}}} = ${opacityNow} on ${addAttr}. ${colorDesc}`;
       } else {
-        const opacityNow = (valueEntry?.get_text() ?? addValue).trim() || addValue;
-        afterText = `After applying: every painted shape gets {{${tokenPreview}}} = ${opacityNow} on ${addAttr}; colors stay.`;
+        const opacityNow =
+          liveExistingOpacityField !== undefined
+            ? liveExistingOpacityField.value
+            : (valueEntry?.get_text() ?? addValue).trim() || addValue;
+        const existingNote =
+          liveExistingOpacityField !== undefined
+            ? " — its value and scope stay unchanged (edit below)"
+            : "";
+        if (shape !== undefined) {
+          const colorDesc =
+            shape.placeholder !== null
+              ? `Its color {{${shape.placeholder}}} stays.`
+              : "Its fixed color stays.";
+          afterText = `After applying: Shape ${shape.id} gets {{${tokenPreview}}} = ${opacityNow} on ${addAttr}${existingNote}. ${colorDesc}`;
+        } else {
+          afterText = `After applying: every painted shape gets {{${tokenPreview}}} = ${opacityNow} on ${addAttr}${existingNote}; colors stay.`;
+        }
       }
       const afterLine = label(afterText, "wb-pe-note", true);
       afterLine.set_margin_top(8);
@@ -2626,16 +2695,24 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       });
       const applyLabel = whole
         ? addMode === "color"
-          ? shapes.some((entry) => entry.placeholder !== null)
-            ? "Replace colors on every shape"
-            : "Add color placeholder to every shape"
-          : "Add opacity placeholder to every shape"
+          ? existingColorField !== undefined
+            ? `Apply existing {{${tokenPreview}}} to every shape`
+            : shapes.some((entry) => entry.placeholder !== null)
+              ? "Replace colors on every shape"
+              : "Add color placeholder to every shape"
+          : existingOpacityField !== undefined
+            ? `Apply existing {{${tokenPreview}}} to every shape`
+            : "Add opacity placeholder to every shape"
         : shape !== undefined
           ? addMode === "color"
-            ? shape.placeholder !== null
-              ? `Replace color on Shape ${shape.id}`
-              : `Add color placeholder to Shape ${shape.id}`
-            : `Add opacity placeholder to Shape ${shape.id}`
+            ? existingColorField !== undefined
+              ? `Apply existing {{${tokenPreview}}} to Shape ${shape.id}`
+              : shape.placeholder !== null
+                ? `Replace color on Shape ${shape.id}`
+                : `Add color placeholder to Shape ${shape.id}`
+            : existingOpacityField !== undefined
+              ? `Apply existing {{${tokenPreview}}} to Shape ${shape.id}`
+              : `Add opacity placeholder to Shape ${shape.id}`
           : "Add placeholder";
       actions.append(
         button(applyLabel, ["wb-pe-primary"], () => {
@@ -2664,14 +2741,25 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             return;
           }
           addToken = tokenUpper;
-          const value = (valueEntry?.get_text() ?? addValue).trim();
+          const liveExistingColor = !opacity
+            ? fields.find((entry) => entry.family === "color" && entry.token === tokenUpper)
+            : undefined;
+          const liveExistingOpacity = opacity
+            ? fields.find((entry) => entry.family === "opacity" && entry.token === tokenUpper)
+            : undefined;
+          const value =
+            liveExistingOpacity !== undefined
+              ? liveExistingOpacity.value
+              : (valueEntry?.get_text() ?? addValue).trim();
           const targetId: number | null = whole ? null : shape !== undefined ? shape.id : null;
+          const reusingExisting = liveExistingColor !== undefined || liveExistingOpacity !== undefined;
           const result = engine.addPlaceholder({
             group: groupId,
             variant,
             shapeId: targetId,
             token,
-            ...(opacity ? { attr: addAttr, value } : { role: addRole }),
+            pin: !reusingExisting,
+            ...(opacity ? { attr: addAttr, value } : { role: reusingExisting ? "" : addRole }),
           });
           if (!result.ok) {
             const reason = result.reason ?? "add refused";
@@ -2681,7 +2769,19 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             toast(reason);
             return;
           }
-          const pinNote = opacity ? `${addAttr} ${value}` : addRole;
+          const liveExistingColorForToast = !opacity
+            ? fields.find((entry) => entry.family === "color" && entry.token === tokenUpper)
+            : undefined;
+          const liveExistingOpacityForToast = opacity
+            ? fields.find((entry) => entry.family === "opacity" && entry.token === tokenUpper)
+            : undefined;
+          const pinNote = opacity
+            ? liveExistingOpacityForToast !== undefined
+              ? `existing mapping (${liveExistingOpacityForToast.value})`
+              : `${addAttr} ${value}`
+            : liveExistingColorForToast !== undefined
+              ? `existing mapping${liveExistingColorForToast.value === "" ? "" : ` (${liveExistingColorForToast.value})`}`
+              : addRole;
           const where = whole
             ? `all painted shapes (${result.shapeIds?.length ?? 0})`
             : shape !== undefined
@@ -2706,7 +2806,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     rightCol.append(buildAssign());
     section.append(editor);
 
-    const fields = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
     section.append(label("Existing placeholders in this drawing", "wb-pe-existing-title"));
     const fieldsGrid = new Gtk.Grid({ column_spacing: 10, row_spacing: 8, css_classes: ["wb-ph-grid"] });
     fieldsGrid.set_hexpand(true);

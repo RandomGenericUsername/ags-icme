@@ -247,6 +247,8 @@ export interface AddPlaceholderArgs {
   attr?: OpacityAttr;
   /** The numeric OPACITY_* value to pin (default `1`). */
   value?: string;
+  /** False = insert/replace the template token without touching its pin. */
+  pin?: boolean;
 }
 
 export interface AddPlaceholderResult {
@@ -2105,7 +2107,7 @@ export class Workbench {
           )
           .join("\n"),
     });
-    if (opacity || role !== "") {
+    if (args.pin !== false && (opacity || role !== "")) {
       // The insert's pin is a fresh drawing-scope edit: it supersedes any
       // pending unset (or set) for the same token.
       this.clearStagedPin(args.group, token);
