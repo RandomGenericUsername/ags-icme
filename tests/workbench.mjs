@@ -48,6 +48,17 @@ import {
   CURRENT_MANIFEST,
   fixtureShow,
 } from "./corpus-fixture.mjs";
+import {
+  consumerProjectionYamlPath,
+  manifestPersistenceWrites,
+} from "../lib/workbench/persist.ts";
+import {
+  iconIdFromName,
+  prepareSvgImport,
+  representativeVariantForState,
+  styleNameError,
+  validateNewIcon,
+} from "../lib/workbench/create.ts";
 import { loadV12Corpus } from "./corpus-fixture.mjs";
 
 let failures = 0;
@@ -552,7 +563,7 @@ check("EMPTY_PROPOSAL is inert", EMPTY_PROPOSAL.files.length, 0);
   const styleRow = writes.filter((write) => write.kind === "variant")[0];
   check("a style-art row carries state + style", [styleRow.variant, styleRow.state, styleRow.style], ["wifi-full-sharp", "wifi-full", "sharp"]);
   check("a style-art row names a relative template and a bare output", [styleRow.templateRel, styleRow.outputRel], [
-    "network/sharp/wifi-full.svg",
+    "network/wifi-full/sharp/icon.svg",
     "network-sharp-wifi-full.svg",
   ]);
   const category = writes[0];
@@ -1477,3 +1488,323 @@ console.log("\nworkbench engine cases agree");
     engine.writeInstructions().filter((write) => write.kind === "categoryStyle" || write.kind === "categoryStyleUnset").length <= 1,
     true);
 }
+
+// ---- 2a: new icon wizard (name + surfaces + named drawings) --------------
+{
+  check("a name becomes a manifest group id", iconIdFromName("  Signal  "), "signal");
+  check("a multi-word name becomes a lowercase kebab id", iconIdFromName("Clipboard history"), "clipboard-history");
+  check("non-alphanumerics collapse to one hyphen", iconIdFromName("Wi-Fi / 5G!"), "wi-fi-5g");
+  const literal = prepareSvgImport(
+    '<svg viewBox="0 0 24 24"><path d="M12 2v20" fill="#abcdef"/></svg>',
+  );
+  check("prepareSvgImport reads a well-formed SVG", literal.ok, true);
+  check(
+    "literal ink proposes COLOR_FOREGROUND like the legacy import",
+    literal.ok ? literal.env.COLOR_FOREGROUND : null,
+    "COLOR_FOREGROUND",
+  );
+  check(
+    "malformed SVG is refused before staging",
+    prepareSvgImport("<svg><path d='M0 0'></svg>").ok,
+    false,
+  );
+
+  const drawings = [
+    { state: "full", svg: '<svg viewBox="0 0 24 24"><path d="M1 1h2" fill="#abcdef"/></svg>' },
+    { state: "high", svg: '<svg viewBox="0 0 24 24"><path d="M2 2h2" fill="#abcdef"/></svg>' },
+    { state: "medium", svg: '<svg viewBox="0 0 24 24"><path d="M3 3h2" fill="#abcdef"/></svg>' },
+    { state: "low", svg: '<svg viewBox="0 0 24 24"><path d="M4 4h2" fill="#abcdef"/></svg>' },
+  ];
+  const surfaces = ["wallpaper", "dark-glass"];
+  const valid = validateNewIcon(CORPUS, "Signal", surfaces, drawings);
+  check("valid new icon derives id and primary surface", valid.ok ? [valid.id, valid.primarySurface, valid.serves] : null, [
+    "signal",
+    "wallpaper",
+    ["wallpaper", "dark-glass"],
+  ]);
+  check("duplicate group id is refused", validateNewIcon(CORPUS, "Volume", surfaces, drawings).ok, false);
+  check("empty name is refused", validateNewIcon(CORPUS, "  ", surfaces, drawings).ok, false);
+  check("empty surface choice is refused", validateNewIcon(CORPUS, "Signal", [], drawings).ok, false);
+  check("duplicate state name is refused", validateNewIcon(CORPUS, "Signal", surfaces, [drawings[0], drawings[0]]).ok, false);
+  check("missing SVG is refused", validateNewIcon(CORPUS, "Signal", surfaces, [{ state: "full", svg: "" }]).ok, false);
+  check(
+    "solid-only chooses solid as the primary surface",
+    (() => {
+      const only = validateNewIcon(CORPUS, "Signal", ["solid"], [drawings[0]]);
+      return only.ok ? [only.primarySurface, only.serves] : null;
+    })(),
+    ["solid", ["solid"]],
+  );
+
+  const workbench = bench();
+  check("new icon stages the group row", workbench.createGroup("signal", "wallpaper", surfaces), true);
+  for (const row of drawings) {
+    const prepared = prepareSvgImport(row.svg);
+    ok(`prepare ${row.state}`, prepared.ok);
+    if (!prepared.ok) continue;
+    check(
+      `import ${row.state} into the implicit default style`,
+      workbench.importVariant("signal", row.state, prepared.svg, prepared.env, "wallpaper"),
+      true,
+    );
+  }
+  check("staged imports expose their state rows before save", workbench.stateKeys("signal"), [
+    "full",
+    "high",
+    "medium",
+    "low",
+  ]);
+  check(
+    "staged imports resolve as default-style tiles",
+    workbench.tilesForStyle("signal", "default").map((tile) => [tile.state, tile.variant, tile.hasRow]),
+    [
+      ["full", "full", true],
+      ["high", "high", true],
+      ["medium", "medium", true],
+      ["low", "low", true],
+    ],
+  );
+  const writes = workbench.writeInstructions();
+  check("new icon write plan order", writes.map((write) => write.kind), [
+    "group",
+    "variant",
+    "variant",
+    "variant",
+    "variant",
+    "template",
+    "template",
+    "template",
+    "template",
+  ]);
+  check("new icon group payload", writes[0], {
+    kind: "group",
+    group: "signal",
+    surface: "wallpaper",
+    serves: ["wallpaper", "dark-glass"],
+  });
+  check(
+    "new icon variant payloads carry state + canonical path",
+    writes
+      .filter((write) => write.kind === "variant")
+      .map((write) => [write.variant, write.state, write.style, write.templateRel, write.outputRel]),
+    [
+      ["full", "full", undefined, "signal/full/default/icon.svg", "signal-full.svg"],
+      ["high", "high", undefined, "signal/high/default/icon.svg", "signal-high.svg"],
+      ["medium", "medium", undefined, "signal/medium/default/icon.svg", "signal-medium.svg"],
+      ["low", "low", undefined, "signal/low/default/icon.svg", "signal-low.svg"],
+    ],
+  );
+  const templateWrites = writes.filter((write) => write.kind === "template");
+  check(
+    "new icon template payloads are tokenized canonical files",
+    templateWrites.map((write) => [
+      write.variant,
+      write.templateRel,
+      write.svg.includes('fill="{{COLOR_FOREGROUND}}"'),
+    ]),
+    [
+      ["full", "signal/full/default/icon.svg", true],
+      ["high", "signal/high/default/icon.svg", true],
+      ["medium", "signal/medium/default/icon.svg", true],
+      ["low", "signal/low/default/icon.svg", true],
+    ],
+  );
+  check("new icon plan passes preflight", workbench.preflight(writes, "/repo/templates"), []);
+  const saved = await workbench.save({ async apply() {} });
+  check("new icon saves through the fake executor", saved.ok, true);
+  check(
+    "saved new icon joins the model with every named state",
+    Object.values(workbench.groups.signal.variants).map((row) => [
+      row.name,
+      row.state,
+      row.style,
+      row.template,
+      row.output,
+    ]),
+    [
+      ["full", "full", "default", "signal/full/default/icon.svg", "signal-full.svg"],
+      ["high", "high", "default", "signal/high/default/icon.svg", "signal-high.svg"],
+      ["medium", "medium", "default", "signal/medium/default/icon.svg", "signal-medium.svg"],
+      ["low", "low", "default", "signal/low/default/icon.svg", "signal-low.svg"],
+    ],
+  );
+  check("saved new icon state map agrees", workbench.stateKeys("signal"), ["full", "high", "medium", "low"]);
+}
+{
+  const workbench = bench();
+  const svg = '<svg viewBox="0 0 24 24"><path d="M5 5h4" fill="{{COLOR_FOREGROUND}}"/></svg>';
+  check("single-default icon stages group", workbench.createGroup("clipboard-history", "solid", ["solid"]), true);
+  check(
+    "single-default icon stages its one drawing",
+    workbench.importVariant("clipboard-history", "default", svg, {}, "solid"),
+    true,
+  );
+  const writes = workbench.writeInstructions();
+  check("single-default plan order", writes.map((write) => write.kind), ["group", "variant", "template"]);
+  check(
+    "single-default row payload",
+    [writes[1].variant, writes[1].state, writes[1].templateRel, writes[1].outputRel],
+    ["default", "default", "clipboard-history/default/default/icon.svg", "clipboard-history-default.svg"],
+  );
+  check("single-default plan passes preflight", workbench.preflight(writes, "/repo/templates"), []);
+}
+
+// ---- 3a: add style form (name only + optional art per state) -------------
+{
+  const workbench = new Workbench({
+    corpus: structuredClone(LIBRARY_CORPUS),
+    palette: FALLBACK_PALETTE,
+    layout: SLOTS_PANELS,
+  });
+  check("blank style name is refused", styleNameError("   ", workbench.stylesOf("wifi")) !== null, true);
+  check("invalid style name is refused", styleNameError("Outline!", workbench.stylesOf("wifi")) !== null, true);
+  check("duplicate style name is refused", styleNameError("badge", workbench.stylesOf("wifi")) !== null, true);
+  check("new style name passes", styleNameError("outline", workbench.stylesOf("wifi")), null);
+  check(
+    "representative variant maps an existing state to its corpus row",
+    representativeVariantForState(workbench, "wifi", "full"),
+    "full",
+  );
+  check(
+    "representative variant maps a state-table entry to its row name",
+    representativeVariantForState(workbench, "volume", "volume-medium"),
+    "medium",
+  );
+
+  check("createStyle stages the new style", workbench.createStyle("wifi", "outline"), true);
+  check("style joins the selectable axis", workbench.stylesOf("wifi"), ["bare", "badge", "outline"]);
+  const svg = '<svg viewBox="0 0 24 24"><path d="M9 9h9" fill="#abcdef"/></svg>';
+  const prepared = prepareSvgImport(svg);
+  ok("style SVG prepares", prepared.ok);
+  if (prepared.ok) {
+    for (const state of ["full", "high"]) {
+      const variant = representativeVariantForState(workbench, "wifi", state);
+      check(
+        `loadStyleArt ${state} into outline`,
+        workbench.loadStyleArt("wifi", "outline", variant, prepared.svg, prepared.env, "wallpaper"),
+        true,
+      );
+    }
+  }
+  check(
+    "loaded style cells are real rows while empty cells stay placeholders",
+    workbench.tilesForStyle("wifi", "outline").map((tile) => [tile.state, tile.variant, tile.hasRow]),
+    [
+      ["full", "full-outline", true],
+      ["high", "high-outline", true],
+      ["medium", "medium-outline", false],
+      ["low", "low-outline", false],
+    ],
+  );
+  check(
+    "loaded style art renders with the tokenized ink",
+    workbench.renderState("wifi", "full", "full-outline", "wallpaper", "outline").includes("M9 9h9"),
+    true,
+  );
+  const writes = workbench.writeInstructions();
+  check("add-style write plan order", writes.map((write) => write.kind), [
+    "style",
+    "variant",
+    "variant",
+    "template",
+    "template",
+  ]);
+  check("add-style style payload", writes[0], { kind: "style", group: "wifi", style: "outline" });
+  check(
+    "add-style variant payloads",
+    writes
+      .filter((write) => write.kind === "variant")
+      .map((write) => [write.variant, write.state, write.style, write.templateRel, write.outputRel]),
+    [
+      ["full-outline", "full", "outline", "wifi/full/outline/icon.svg", "wifi-outline-full.svg"],
+      ["high-outline", "high", "outline", "wifi/high/outline/icon.svg", "wifi-outline-high.svg"],
+    ],
+  );
+  check(
+    "add-style template payloads",
+    writes
+      .filter((write) => write.kind === "template")
+      .map((write) => [write.variant, write.templateRel, write.svg.includes('fill="{{COLOR_FOREGROUND}}"')]),
+    [
+      ["full-outline", "wifi/full/outline/icon.svg", true],
+      ["high-outline", "wifi/high/outline/icon.svg", true],
+    ],
+  );
+  check("add-style plan passes preflight", workbench.preflight(writes, "/repo/templates"), []);
+}
+{
+  const workbench = new Workbench({ corpus: structuredClone(LIBRARY_CORPUS), layout: SLOTS_PANELS });
+  check("empty add-style creates the style without art", workbench.createStyle("wifi", "outline"), true);
+  const writes = workbench.writeInstructions();
+  check("empty add-style plan is exactly the style row", writes, [
+    { kind: "style", group: "wifi", style: "outline" },
+  ]);
+  check("empty add-style plan passes preflight", workbench.preflight(writes, "/repo/templates"), []);
+  const saved = await workbench.save({ async apply() {} });
+  check("empty add-style saves", saved.ok, true);
+  check("saved style is in the axis", workbench.stylesOf("wifi").includes("outline"), true);
+}
+{
+  const workbench = bench();
+  workbench.createGroup("clock", "wallpaper", ["wallpaper"]);
+  workbench.createStyle("clock", "outline");
+  const saved = await workbench.save({ async apply() {} });
+  check("a style on an unstyled new icon saves", saved.ok, true);
+  check("saving add-style keeps the implicit default style", workbench.stylesOf("clock"), ["default", "outline"]);
+}
+
+// ---- C: Shows persistence writes the authored manifest + projection ------
+{
+  const prepared = {
+    yaml: "version: 1\nid: bar\nslots: []\npanels: []\n",
+    json: '{"id":"bar","panels":[],"slots":[],"surface":"wallpaper","version":1}\n',
+    registryJson: '{"actions":[]}\n',
+    manifest: {},
+    slotId: "bar-audio",
+    change: "slot",
+  };
+  const projection = consumerProjectionYamlPath("/data", "bar");
+  check("projection YAML path is the bench's read path", projection, "/data/dotfiles/icon-consumers/bar.yaml");
+  const writes = manifestPersistenceWrites({
+    checkout: "/repo/ags-bar/",
+    prepared,
+    exists: () => true,
+    projectionYamlPath: projection,
+  });
+  check(
+    "Shows persistence writes authored files then the projection",
+    writes.map((write) => [write.kind, write.path]),
+    [
+      ["yaml", "/repo/ags-bar/icon-consumer.yaml"],
+      ["json", "/repo/ags-bar/icon-consumer.json"],
+      ["registry", "/repo/ags-bar/consumer-registry.json"],
+      ["projection", "/data/dotfiles/icon-consumers/bar.yaml"],
+    ],
+  );
+  check("authored YAML carries the prepared binding", writes[0].contents, prepared.yaml);
+  check("projection YAML mirrors the prepared binding", writes[3].contents, prepared.yaml);
+  const minimal = manifestPersistenceWrites({
+    checkout: "/repo/ags-bar",
+    prepared: { ...prepared, json: undefined, registryJson: undefined },
+    exists: () => false,
+  });
+  check("optional siblings are only written when they exist", minimal.map((write) => write.kind), ["yaml"]);
+
+  const benchSource = fs.readFileSync(new URL("../ui/workbench/Bench.tsx", import.meta.url), "utf8");
+  ok("Bench Shows writes the authored manifest checkout", benchSource.includes("manifestPersistenceWrites("));
+  ok("Bench reads the manifest source checkout", /manifestLoad\.sources\[consumerId\]/.test(benchSource));
+  ok("Bench updates the projection YAML path", /projectionYamlPath/.test(benchSource));
+  ok("Bench validates before applying", /validatePreparedManifest\(/.test(benchSource));
+  ok("Bench still applies live and reloads manifests", /applyToDesktop\(/.test(benchSource) && /reloadManifests\(\)/.test(benchSource));
+  ok(
+    "Bench no longer claims a Shows edit reverts at the next provision",
+    !benchSource.includes("reverts at the next provision") &&
+      !benchSource.includes("live until the next provision"),
+  );
+}
+
+if (failures > 0) {
+  console.error(`\n${failures} failure(s)`);
+  process.exit(1);
+}
+console.log("\nworkbench new-icon/style/persistence cases agree");

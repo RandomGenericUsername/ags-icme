@@ -12,6 +12,7 @@
 
 import { createEffect } from "ags";
 import { Gtk } from "ags/gtk4";
+import Gio from "gi://Gio?version=2.0";
 import GLib from "gi://GLib?version=2.0";
 import Pango from "gi://Pango?version=1.0";
 import type { WorkbenchProps } from "./Workbench";
@@ -31,11 +32,14 @@ import {
   buildCorpus,
   type PinScope,
 } from "../../lib/workbench/engine.ts";
+import { substitute } from "../../lib/substitute.ts";
+import { TOKEN_ROLES } from "../../lib/workbench/art.ts";
 import { OPACITY_ATTRS, type OpacityAttr } from "../../lib/svg.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import {
   buildLibrary,
   buildUsage,
+  findUsageSlot,
   loadConsumerManifests,
   prepareSlotEdit,
   type LibraryGroup,
@@ -43,6 +47,19 @@ import {
   type UsageConsumer,
   type UsageSlot,
 } from "../../lib/workbench/manifests.ts";
+import { validatePreparedManifest } from "../../lib/workbench/apply.ts";
+import {
+  consumerProjectionYamlPath,
+  manifestPersistenceWrites,
+} from "../../lib/workbench/persist.ts";
+import {
+  iconIdFromName,
+  prepareSvgImport,
+  representativeVariantForState,
+  styleNameError,
+  validateNewIcon,
+} from "../../lib/workbench/create.ts";
+import { tokenizeForeground } from "../../lib/workbench/serialize.ts";
 import { groupInspector } from "./Inspector";
 import { applyToDesktop } from "./apply-gio.ts";
 import { iconPicture } from "./glyph.ts";
@@ -110,7 +127,43 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let addValue = "0.5";
   let addError = "";
   let addFocusToken = false;
+  /**
+   * 2a — New icon wizard. Single screen; leaving via Cancel or selecting a
+   * place/icon resets the draft (nothing is staged until Create icon).
+   */
+  type DraftDrawing = { state: string; svg: string; fileName: string };
+  let newIconOpen = false;
+  let newIconName = "";
+  let newIconError = "";
+  let newIconSurfaces: Record<"wallpaper" | "dark-glass" | "solid", boolean> = {
+    wallpaper: true,
+    "dark-glass": true,
+    solid: false,
+  };
+  let newIconDrawings: DraftDrawing[] = [{ state: "default", svg: "", fileName: "" }];
+  /** 3a — inline Add style form on the icon page. */
+  let addStyleOpen = false;
+  let addStyleGroup: string | null = null;
+  let addStyleName = "";
+  let addStyleError = "";
+  let addStyleRows: Array<{ state: string; svg: string; fileName: string }> = [];
   let status: Gtk.Label;
+
+  function resetNewIconDraft(): void {
+    newIconOpen = false;
+    newIconName = "";
+    newIconError = "";
+    newIconSurfaces = { wallpaper: true, "dark-glass": true, solid: false };
+    newIconDrawings = [{ state: "default", svg: "", fileName: "" }];
+  }
+
+  function resetAddStyleDraft(): void {
+    addStyleOpen = false;
+    addStyleGroup = null;
+    addStyleName = "";
+    addStyleError = "";
+    addStyleRows = [];
+  }
 
   function resetAddDraft(): void {
     addTargetId = null;
@@ -430,6 +483,16 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     manifestLoad = loadConsumerManifests(readManifestFiles().files);
     consumers = buildUsage(manifestLoad.manifests);
     library = buildLibrary(engine.groups, null, {}).sections;
+    // Keep the selected place pointing at the reloaded slot: after a Shows
+    // edit the manifest now names the new icon and the pane must show it.
+    if (selectedSlot !== null) {
+      const lookup = findUsageSlot(consumers, selectedSlot.consumer, selectedSlot.id);
+      if (lookup !== null) {
+        selectedSlot = lookup.slot;
+        selectedPanelLabel = lookup.panel.label;
+        selectedConsumerLabel = lookup.consumer.label;
+      }
+    }
   }
 
   function clearHost(host: Gtk.Box): void {
@@ -442,6 +505,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function selectPlace(consumer: UsageConsumer, panelLabel: string, slot: UsageSlot): void {
+    resetNewIconDraft();
+    resetAddStyleDraft();
     selectedSlot = slot;
     selectedPanelLabel = panelLabel;
     selectedConsumerLabel = consumer.label;
@@ -450,12 +515,62 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function selectIcon(groupId: string, style?: string, state?: string): void {
+    resetNewIconDraft();
+    resetAddStyleDraft();
     selectedGroup = groupId;
     selectedSlot = null;
     const group = engine.groups[groupId];
     selectedStyle = style ?? (group === undefined ? "default" : engine.styleOf(groupId, "wallpaper") ?? "default");
     selectedState = state ?? null;
     renderAll();
+  }
+
+  function openNewIcon(): void {
+    resetNewIconDraft();
+    resetAddStyleDraft();
+    newIconOpen = true;
+    selectedGroup = null;
+    closeMenu();
+    renderAll();
+  }
+
+  /** One SVG chooser through Gtk.FileDialog; reads the chosen file with GLib. */
+  async function pickSvgFile(): Promise<{ fileName: string; text: string } | null> {
+    const dialog = new Gtk.FileDialog({ title: "Choose an SVG" });
+    let file: Gio.File | null = null;
+    try {
+      file = await dialog.open(null, null);
+    } catch {
+      return null;
+    }
+    const path = file === null ? null : file.get_path();
+    if (path === null) return null;
+    const [ok, bytes] = GLib.file_get_contents(path);
+    if (!ok) return null;
+    return {
+      fileName: GLib.path_get_basename(path),
+      text: new TextDecoder().decode(bytes),
+    };
+  }
+
+  /** A display-only preview of chosen SVG bytes (preview substitution never throws). */
+  function previewArt(raw: string): string {
+    const prepared = prepareSvgImport(raw);
+    if (!prepared.ok) return "";
+    const template =
+      prepared.env.COLOR_FOREGROUND === "COLOR_FOREGROUND"
+        ? tokenizeForeground(prepared.svg)
+        : prepared.svg;
+    const env: Record<string, string> = {
+      ...TOKEN_ROLES,
+      COLOR_FOREGROUND: engine.surfaceContract("wallpaper").role,
+    };
+    for (const [token, value] of Object.entries(prepared.env)) {
+      if (token === "COLOR_FOREGROUND") continue;
+      if (/^#[0-9a-fA-F]{6}$/.test(value) || /^[a-z][a-z0-9_]*$/.test(value)) env[token] = value;
+      else if (/^-?\d+(?:\.\d+)?$/.test(value)) env[token] = value;
+    }
+    return substitute(template, env, props.palette(), "preview");
   }
 
   function iconLabel(groupId: string): string {
@@ -558,7 +673,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       }
     }
     sideHost.append(new Gtk.Separator({ margin_top: 10, margin_bottom: 6 }));
-    sideHost.append(label("Icons", "wb-inv-title"));
+    const iconsHead = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+    iconsHead.append(label("Icons", "wb-inv-title"));
+    iconsHead.append(new Gtk.Box({ hexpand: true }));
+    iconsHead.append(
+      button("+ New icon", "wb-axisbtn", () => openNewIcon()),
+    );
+    sideHost.append(iconsHead);
     sideHost.append(label("An icon owns its drawings, colors and where it draws.", "wb-inv-notice", true));
     const groups = Object.keys(engine.groups).sort();
     for (const groupId of groups) {
@@ -699,17 +820,64 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     box.append(label("not drawn yet", "wb-note", false));
   }
 
+  function canShowState(
+    groupId: string,
+    liveKey: string | undefined,
+    variant: string | undefined,
+  ): boolean {
+    const target = engine.groups[groupId];
+    if (target === undefined) return false;
+    if (liveKey !== undefined) {
+      return (
+        engine.stateKeys(groupId).includes(liveKey) ||
+        target.states[liveKey] !== undefined ||
+        Object.values(target.variants).some((row) => row.state === liveKey) ||
+        target.variants[liveKey] !== undefined
+      );
+    }
+    if (variant !== undefined) {
+      return (
+        target.variants[variant] !== undefined ||
+        engine.variantsOf(groupId).includes(variant) ||
+        engine.tilesForStyle(groupId, engine.defaultStyleOf(groupId)).some(
+          (tile) => tile.variant === variant && tile.hasRow,
+        )
+      );
+    }
+    return true;
+  }
+
+  /** Write the authored app manifest and refresh the stale projection YAML. */
+  function writeAuthoredManifest(
+    consumerId: string,
+    prepared: import("../../lib/workbench/manifests.ts").PreparedManifest,
+  ): { ok: true } | { ok: false; reason: string } {
+    const source = manifestLoad.sources[consumerId];
+    if (source?.checkout === undefined) {
+      return {
+        ok: false,
+        reason: "This app's icon file is not in a repo checkout; Shows cannot be saved there.",
+      };
+    }
+    const writes = manifestPersistenceWrites({
+      checkout: source.checkout,
+      prepared,
+      exists: (path) => GLib.file_test(path, GLib.FileTest.EXISTS),
+      projectionYamlPath: consumerProjectionYamlPath(GLib.get_user_data_dir(), consumerId),
+    });
+    for (const write of writes) {
+      const dir = GLib.path_get_dirname(write.path);
+      GLib.mkdir_with_parents(dir, 0o755);
+      if (!GLib.file_set_contents(write.path, write.contents)) {
+        return { ok: false, reason: `could not write ${write.path}` };
+      }
+    }
+    return { ok: true };
+  }
+
   function assignGroup(slot: UsageSlot, next: string): void {
     const liveKey = engine.slot(slot.id)?.stateKey;
-    const target = engine.groups[next];
-    const resolves =
-      target !== undefined &&
-      (liveKey !== undefined
-        ? target.states[liveKey] !== undefined
-        : slot.variant !== undefined
-          ? target.variants[slot.variant] !== undefined
-          : true);
-    if (!resolves) {
+    if (!canShowState(next, liveKey, slot.variant)) {
       toast(`${friendlyName(next)} cannot show this place's state${liveKey === undefined ? "" : ` (${liveKey})`}; pick a family that declares it`);
       renderAll();
       return;
@@ -725,13 +893,36 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       renderAll();
       return;
     }
-    const result = applyToDesktop(slot.consumer, prepared.prepared, engine.groups, manifestLoad.registries[slot.consumer]);
-    if (!result.ok) {
-      toast(`refused: ${result.issues.join("; ")}`);
+    const validation = validatePreparedManifest(
+      slot.consumer,
+      prepared.prepared,
+      engine.groups,
+      manifestLoad.registries[slot.consumer],
+    );
+    if (!validation.ok) {
+      toast(`refused: ${validation.issues.join("; ")}`);
       renderAll();
       return;
     }
-    toast(`Shows ${friendlyName(next)} — live now, reverts at the next provision`);
+    const saved = writeAuthoredManifest(slot.consumer, prepared.prepared);
+    if (!saved.ok) {
+      toast(saved.reason);
+      renderAll();
+      return;
+    }
+    const result = applyToDesktop(
+      slot.consumer,
+      prepared.prepared,
+      engine.groups,
+      manifestLoad.registries[slot.consumer],
+    );
+    if (!result.ok) {
+      toast(`Shows saved, but the desktop update was refused: ${result.issues.join("; ")}`);
+      reloadManifests();
+      renderAll();
+      return;
+    }
+    toast(`Shows ${friendlyName(next)} — saved and live now`);
     reloadManifests();
     renderAll();
   }
@@ -822,6 +1013,390 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     return box;
   }
 
+  function newIconIdHint(): string {
+    const trimmed = newIconName.trim();
+    if (trimmed === "") return "Shown in the sidebar and stored as a lowercase manifest id.";
+    const id = iconIdFromName(trimmed);
+    if (id === "") return "Use at least one letter or number for the icon name.";
+    return `Shown in the sidebar as ${humanize(id)} · stored as ${id}`;
+  }
+
+  function createNewIcon(): void {
+    const surfaces: Array<"wallpaper" | "dark-glass" | "solid"> = [];
+    if (newIconSurfaces.wallpaper) surfaces.push("wallpaper");
+    if (newIconSurfaces["dark-glass"]) surfaces.push("dark-glass");
+    if (newIconSurfaces.solid) surfaces.push("solid");
+    const drawings = newIconDrawings.map((row) => ({ state: row.state.trim(), svg: row.svg }));
+    const checked = validateNewIcon(engine.groups, newIconName, surfaces, drawings);
+    if (!checked.ok) {
+      newIconError = checked.reason;
+      toast(checked.reason);
+      renderAll();
+      return;
+    }
+    const preparedRows: Array<{ state: string; svg: string; env: Record<string, string> }> = [];
+    for (const row of drawings) {
+      const prepared = prepareSvgImport(row.svg);
+      if (!prepared.ok) {
+        newIconError = prepared.reason;
+        toast(prepared.reason);
+        renderAll();
+        return;
+      }
+      preparedRows.push({ state: row.state, svg: prepared.svg, env: prepared.env });
+    }
+    if (!engine.createGroup(checked.id, checked.primarySurface, checked.serves)) {
+      const reason = `An icon named ${checked.id} already exists.`;
+      newIconError = reason;
+      toast(reason);
+      renderAll();
+      return;
+    }
+    for (const row of preparedRows) {
+      if (!engine.importVariant(checked.id, row.state, row.svg, row.env, checked.primarySurface)) {
+        const reason = `Could not add the ${row.state} drawing.`;
+        newIconError = reason;
+        toast(reason);
+        renderAll();
+        return;
+      }
+    }
+    const issues = engine.preflight(engine.writeInstructions(), props.inputs().templateRoot);
+    if (issues.length > 0) {
+      const reason = issues.join("; ");
+      newIconError = reason;
+      toast(`new icon refused: ${reason}`);
+      renderAll();
+      return;
+    }
+    const name = humanize(checked.id);
+    const count = preparedRows.length;
+    resetNewIconDraft();
+    selectIcon(checked.id);
+    toast(`${name} and ${count} drawing${count === 1 ? "" : "s"} staged — Save & regenerate writes them`);
+  }
+
+  function newIconPane(): Gtk.Widget {
+    const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 10, css_classes: ["wb-pane-card"] });
+    box.append(label("New icon", "wb-ins-title"));
+    box.append(
+      label(
+        "A named icon family that owns its drawings. You can assign it to existing places later from a place's Shows.",
+        "wb-note",
+        true,
+      ),
+    );
+
+    const nameSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
+    nameSection.append(label("Name & where it can draw", "wb-ins-title"));
+    nameSection.append(label("Icon name", "wb-field-label"));
+    const nameEntry = new Gtk.Entry({
+      text: newIconName,
+      placeholder_text: "e.g. Signal or Clipboard history",
+      hexpand: true,
+      css_classes: ["wb-input"],
+    });
+    const errorLabel = label(newIconError, "wb-add-error", true);
+    errorLabel.set_visible(newIconError !== "");
+    const idHint = label(newIconIdHint(), "wb-note", true);
+    nameEntry.connect("changed", () => {
+      newIconName = nameEntry.get_text();
+      newIconError = "";
+      errorLabel.set_visible(false);
+      idHint.set_label(newIconIdHint());
+    });
+    nameSection.append(nameEntry);
+    nameSection.append(idHint);
+    nameSection.append(errorLabel);
+
+    const where = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
+    where.append(label("Where can it draw?", "wb-ins-title"));
+    const pills = new Gtk.Box({ spacing: 4, css_classes: ["wb-axis"] });
+    const surfaceOptions: Array<{
+      surface: "wallpaper" | "dark-glass" | "solid";
+      text: string;
+    }> = [
+      { surface: "wallpaper", text: "In the bar (wallpaper)" },
+      { surface: "dark-glass", text: "In panels (dark glass)" },
+      { surface: "solid", text: "On solid backgrounds" },
+    ];
+    for (const option of surfaceOptions) {
+      const toggle = new Gtk.ToggleButton({
+        label: option.text,
+        active: newIconSurfaces[option.surface],
+        css_classes: ["wb-laddbtn"],
+      });
+      toggle.connect("toggled", () => {
+        newIconSurfaces[option.surface] = toggle.get_active();
+        newIconError = "";
+        errorLabel.set_visible(false);
+      });
+      pills.append(toggle);
+    }
+    where.append(pills);
+    where.append(
+      label(
+        "These are the surfaces the icon's drawings are valid for. Most icons need the bar and panels; solid is optional.",
+        "wb-note",
+        true,
+      ),
+    );
+    box.append(nameSection);
+    box.append(where);
+
+    const drawings = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
+    const drawingsHead = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+    drawingsHead.append(
+      label(
+        `Drawings · ${newIconDrawings.length} ${newIconDrawings.length === 1 ? "drawing" : "drawings"}`,
+        "wb-ins-title",
+      ),
+    );
+    drawingsHead.append(new Gtk.Box({ hexpand: true }));
+    drawingsHead.append(label("default style", "wb-place-family"));
+    drawings.append(drawingsHead);
+    drawings.append(
+      label(
+        "Every icon needs at least one drawing. Add as many named states as you need — for example full, high, medium, low, or a single default. They all start in the icon's default style; add more styles later on the icon page.",
+        "wb-note",
+        true,
+      ),
+    );
+    const header = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    header.append(label("State name", "wb-field-label"));
+    header.append(label("Drawing (SVG)", "wb-field-label"));
+    drawings.append(header);
+
+    newIconDrawings.forEach((row, index) => {
+      const rowBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, css_classes: ["wb-addform"] });
+      const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      const stateEntry = new Gtk.Entry({
+        text: row.state,
+        width_chars: 14,
+        placeholder_text: "default",
+        css_classes: ["wb-input"],
+      });
+      stateEntry.connect("changed", () => {
+        row.state = stateEntry.get_text();
+        newIconError = "";
+        errorLabel.set_visible(false);
+      });
+      line.append(stateEntry);
+      const preview = row.svg.trim() !== "" ? previewArt(row.svg) : "";
+      if (preview.trim() !== "") line.append(iconPicture(preview, 24));
+      line.append(
+        label(
+          row.svg.trim() !== "" ? `${row.fileName || "SVG"} · loaded` : "no drawing yet",
+          "wb-place-family",
+        ),
+      );
+      const choose = button(
+        row.svg.trim() !== "" ? "Replace" : "Choose SVG…",
+        "wb-axisbtn",
+        () => {
+          void pickSvgFile().then((picked) => {
+            if (picked === null) return;
+            row.svg = picked.text;
+            row.fileName = picked.fileName;
+            newIconError = "";
+            renderAll();
+          });
+        },
+      );
+      line.append(choose);
+      const remove = button("×", "wb-ghost", () => {
+        if (newIconDrawings.length <= 1) return;
+        newIconDrawings.splice(index, 1);
+        newIconError = "";
+        renderAll();
+      });
+      remove.set_sensitive(newIconDrawings.length > 1);
+      line.append(remove);
+      rowBox.append(line);
+      drawings.append(rowBox);
+    });
+    const addDrawing = button("+ Add drawing", "wb-axisbtn", () => {
+      newIconDrawings.push({ state: "", svg: "", fileName: "" });
+      newIconError = "";
+      renderAll();
+    });
+    addDrawing.set_halign(Gtk.Align.START);
+    drawings.append(addDrawing);
+    drawings.append(
+      label(
+        "Missing states later (for example another state you add without art) automatically use the default drawing. Add more styles on the icon page when you need a second look.",
+        "wb-note",
+        true,
+      ),
+    );
+    box.append(drawings);
+
+    const actions = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    actions.append(button("Create icon", "wb-fbtn", () => createNewIcon()));
+    actions.append(
+      button("Cancel", "wb-ghost", () => {
+        resetNewIconDraft();
+        renderAll();
+      }),
+    );
+    box.append(actions);
+    box.append(
+      label(
+        "Stages the new icon and its drawings; Save & regenerate writes them. No place is changed yet.",
+        "wb-note",
+        true,
+      ),
+    );
+    return box;
+  }
+
+  function openAddStyle(groupId: string): void {
+    resetAddStyleDraft();
+    addStyleGroup = groupId;
+    addStyleOpen = true;
+    addStyleName = "";
+    addStyleError = "";
+    addStyleRows = engine.stateKeys(groupId).map((state) => ({ state, svg: "", fileName: "" }));
+    closeMenu();
+    renderAll();
+  }
+
+  function addStyle(groupId: string): void {
+    const name = addStyleName.trim();
+    const nameError = styleNameError(name, engine.stylesOf(groupId));
+    if (nameError !== null) {
+      addStyleError = nameError;
+      toast(nameError);
+      renderAll();
+      return;
+    }
+    const loaded: Array<{ state: string; svg: string; env: Record<string, string> }> = [];
+    for (const row of addStyleRows) {
+      if (row.svg.trim() === "") continue;
+      const prepared = prepareSvgImport(row.svg);
+      if (!prepared.ok) {
+        addStyleError = prepared.reason;
+        toast(prepared.reason);
+        renderAll();
+        return;
+      }
+      loaded.push({ state: row.state, svg: prepared.svg, env: prepared.env });
+    }
+    if (!engine.createStyle(groupId, name)) {
+      const reason = styleNameError(name, engine.stylesOf(groupId)) ?? `Style ${name} was refused.`;
+      addStyleError = reason;
+      toast(reason);
+      renderAll();
+      return;
+    }
+    let added = 0;
+    for (const item of loaded) {
+      const variant = representativeVariantForState(engine, groupId, item.state);
+      if (!engine.loadStyleArt(groupId, name, variant, item.svg, item.env, "wallpaper")) {
+        const reason = `Could not load the ${item.state} drawing into ${name}.`;
+        addStyleError = reason;
+        toast(reason);
+        renderAll();
+        return;
+      }
+      added += 1;
+    }
+    const issues = engine.preflight(engine.writeInstructions(), props.inputs().templateRoot);
+    if (issues.length > 0) {
+      const reason = issues.join("; ");
+      addStyleError = reason;
+      toast(`style refused: ${reason}`);
+      renderAll();
+      return;
+    }
+    selectedStyle = name;
+    resetAddStyleDraft();
+    toast(
+      `Style ${name} added${added > 0 ? ` with ${added} drawing${added === 1 ? "" : "s"}` : ""}. ` +
+        "It is now selectable under Where it draws; states without a drawing show the default drawing automatically.",
+    );
+    renderAll();
+  }
+
+  function addStyleForm(groupId: string): Gtk.Widget {
+    const form = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-addform"] });
+    form.append(label("Add a style", "wb-ins-title"));
+    form.append(
+      label(
+        `A style is another set of drawings across the icon's states. Drawings are optional now: states you leave empty keep using the default drawing (${engine.defaultStyleOf(groupId)}).`,
+        "wb-note",
+        true,
+      ),
+    );
+    form.append(label("Style name", "wb-field-label"));
+    const nameEntry = new Gtk.Entry({
+      text: addStyleName,
+      placeholder_text: "lowercase word, e.g. outline, badge, filled",
+      hexpand: true,
+      css_classes: ["wb-input"],
+    });
+    const errorLabel = label(addStyleError, "wb-add-error", true);
+    errorLabel.set_visible(addStyleError !== "");
+    nameEntry.connect("changed", () => {
+      addStyleName = nameEntry.get_text();
+      addStyleError = "";
+      errorLabel.set_visible(false);
+    });
+    form.append(nameEntry);
+    form.append(label("Drawings for this style (optional — choose an SVG per state)", "wb-field-label"));
+    if (addStyleRows.length === 0) {
+      form.append(
+        label(
+          "This icon has no named states yet. The style will be created with cells that keep using the default drawing.",
+          "wb-note",
+          true,
+        ),
+      );
+    }
+    for (const row of addStyleRows) {
+      const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+      const stateLabel = label(row.state, "wb-token-name");
+      stateLabel.set_size_request(84, -1);
+      line.append(stateLabel);
+      const preview = row.svg.trim() !== "" ? previewArt(row.svg) : "";
+      if (preview.trim() !== "") line.append(iconPicture(preview, 22));
+      line.append(
+        label(
+          row.svg.trim() !== ""
+            ? `${row.fileName || "SVG"} · loaded`
+            : `no drawing yet — will use default ${engine.defaultStyleOf(groupId)}`,
+          "wb-place-family",
+        ),
+      );
+      const choose = button(
+        row.svg.trim() !== "" ? "Replace" : "Choose SVG…",
+        "wb-axisbtn",
+        () => {
+          void pickSvgFile().then((picked) => {
+            if (picked === null) return;
+            row.svg = picked.text;
+            row.fileName = picked.fileName;
+            addStyleError = "";
+            renderAll();
+          });
+        },
+      );
+      line.append(choose);
+      form.append(line);
+    }
+    const actions = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+    actions.append(button("Add style", "wb-fbtn", () => addStyle(groupId)));
+    actions.append(
+      button("Cancel", "wb-ghost", () => {
+        resetAddStyleDraft();
+        renderAll();
+      }),
+    );
+    form.append(actions);
+    form.append(errorLabel);
+    return form;
+  }
+
   function placePane(): Gtk.Widget {
     const slot = selectedSlot;
     const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 10, css_classes: ["wb-inspector", "wb-pane-card"] });
@@ -833,13 +1408,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     box.append(label(selectedPanelLabel === "Bar" ? "Bar" : `${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
     const group = engine.groups[slot.group];
     const liveKey = engine.slot(slot.id)?.stateKey;
-    const compatible = (candidate: string): boolean => {
-      const candidateGroup = engine.groups[candidate];
-      if (candidateGroup === undefined) return false;
-      if (liveKey !== undefined) return candidateGroup.states[liveKey] !== undefined;
-      if (slot.variant !== undefined) return candidateGroup.variants[slot.variant] !== undefined;
-      return true;
-    };
+    const compatible = (candidate: string): boolean => canShowState(candidate, liveKey, slot.variant);
     const groupNames = Object.keys(engine.groups)
       .filter((candidate) => compatible(candidate) || candidate === slot.group)
       .sort((left, right) => friendlyName(left).localeCompare(friendlyName(right)));
@@ -972,7 +1541,19 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
 
     // The drawings: every state x style, the selected cell ringed.
     const drawings = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
-    drawings.append(label("Its drawings", "wb-ins-title"));
+    const drawingsHead = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+    drawingsHead.append(label("Its drawings", "wb-ins-title"));
+    drawingsHead.append(new Gtk.Box({ hexpand: true }));
+    drawingsHead.append(button("+ Style", "wb-axisbtn", () => openAddStyle(groupId)));
+    drawings.append(drawingsHead);
+    drawings.append(
+      label(
+        "The same icon in every state and style. A missing drawing uses the default drawing automatically.",
+        "wb-note",
+        true,
+      ),
+    );
+    if (addStyleOpen && addStyleGroup === groupId) drawings.append(addStyleForm(groupId));
     const states = engine.stateKeys(groupId);
     const grid = new Gtk.Grid({ column_spacing: 8, row_spacing: 8, css_classes: ["wb-vgrid"] });
     let column = 1;
@@ -1454,14 +2035,15 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
 
   function renderPane(): void {
     clearHost(right);
-    if (selectedGroup !== null) right.append(iconPane());
+    if (newIconOpen) right.append(newIconPane());
+    else if (selectedGroup !== null) right.append(iconPane());
     else right.append(placePane());
     const notice = props.notice();
     status.set_label(
       notice !== null
         ? notice
         : engine.stagedCount() === 0
-          ? "No changes yet. A Shows change is live until the next provision; Save keeps changes in the repo."
+          ? "No changes yet. A Shows change is saved to the app's icon file and applied live; Save keeps drawing changes in the repo."
           : `${engine.stagedCount()} change${engine.stagedCount() === 1 ? "" : "s"} to save - Save writes the repo, then the desktop refreshes.`,
     );
   }

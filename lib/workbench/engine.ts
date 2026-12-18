@@ -912,7 +912,13 @@ export class Workbench {
     if (!group) return [];
     const keys = Object.keys(group.states);
     if (keys.length > 0) return keys;
-    return [...new Set(Object.values(group.variants).map((row) => row.state))];
+    const stagedImports = Object.keys(this.imported[groupName] ?? {});
+    return [
+      ...new Set([
+        ...Object.values(group.variants).map((row) => row.state),
+        ...stagedImports.map((variant) => this.stateOf(groupName, variant)),
+      ]),
+    ];
   }
 
   /**
@@ -936,11 +942,19 @@ export class Workbench {
         continue;
       }
       if (!stagedStyle) continue;
+      if (this.stagedStyleArt[groupName]?.[style]?.[state] !== undefined) {
+        const variant = `${state}-${style}`;
+        entries.push({ state, variant, hasRow: true });
+        seen.add(variant);
+        continue;
+      }
       entries.push({ state, variant: `${state}-${style}`, hasRow: false });
     }
     for (const variant of Object.keys(this.imported[groupName] ?? {})) {
       if (seen.has(variant)) continue;
-      entries.push({ state: this.stateOf(groupName, variant), variant, hasRow: true });
+      const state = this.stateOf(groupName, variant);
+      if (entries.some((entry) => entry.state === state)) continue;
+      entries.push({ state, variant, hasRow: true });
     }
     return entries;
   }
@@ -2201,8 +2215,8 @@ export class Workbench {
   ): boolean {
     const group = this.groups[groupName];
     if (!group) return false;
-    const staged = this.stagedStyles[groupName]?.[style];
-    const declared = group.styles.includes(style) || group.shell === true;
+    const staged = this.stagedStyles[groupName]?.[style] === true;
+    const declared = group.styles.includes(style);
     if (!staged && !declared) return false;
     if (!isWellFormedSvg(rawSvg)) return false;
     const template = env?.COLOR_FOREGROUND === "COLOR_FOREGROUND" ? tokenizeForeground(rawSvg) : rawSvg;
@@ -2223,7 +2237,7 @@ export class Workbench {
         (opaque ? `  styles: [${[...new Set(this.stylesOf(groupName))].join(", ")}]\n` : "") +
         `  variants:\n    - { name: ${rowName}, state: ${state}` +
         (opaque ? `, style: ${style}` : "") +
-        `, template: ${groupName}/${style}/${state}.svg, output: ${groupName}-${style}-${state}.svg }`,
+        `, template: ${groupName}/${state}/${style}/icon.svg, output: ${groupName}-${style}-${state}.svg }`,
     });
     return true;
   }
@@ -2245,6 +2259,7 @@ export class Workbench {
     this.imported[groupName][name] = { tpl: template, env: { ...(env ?? {}) } };
     const params = rowMappings(env ?? {});
     const newGroup = this.newGroups[groupName];
+    const styleForPath = this.stylesOf(groupName)[0] ?? IMPLICIT_STYLE;
     this.pushOp({
       kind: "import",
       group: groupName,
@@ -2254,7 +2269,7 @@ export class Workbench {
         (newGroup
           ? `${groupName}:\n  surface: ${newGroup.surface}\n  serves: [${newGroup.serves.join(", ")}]\n`
           : "") +
-        `${groupName}:\n  variants:\n    - { name: ${name}, state: ${name}, template: ${groupName}/${name}.svg,` +
+        `${groupName}:\n  variants:\n    - { name: ${name}, state: ${name}, template: ${groupName}/${name}/${styleForPath}/icon.svg,` +
         ` output: ${groupName}-${name}.svg${
           Object.keys(params).length ? `, color_mappings: { ${Object.entries(params)
             .map(([token, value]) => `${token}: ${value}`)
@@ -2548,7 +2563,8 @@ export class Workbench {
     }
     const rowName = declared.length > 0 ? `${state}-${style}` : state;
     const rowStyle = declared.length > 0 ? style : undefined;
-    const requested = `${groupName}/${style}/${state}.svg`;
+    const templateStyle = declared.length > 0 ? style : IMPLICIT_STYLE;
+    const requested = `${groupName}/${state}/${templateStyle}/icon.svg`;
     const target = baseTarget(rowName, rowStyle, requested, `${groupName}-${style}-${state}.svg`, false);
     const decision = resolveTemplateTarget({
       requestedRel: requested,
@@ -2683,8 +2699,9 @@ export class Workbench {
     for (const [groupName, variants] of Object.entries(this.imported)) {
       const declared = this.willDeclareStyles(groupName);
       const style = declared.length > 0 ? this.styleOf(groupName) : undefined;
+      const templateStyle = style ?? IMPLICIT_STYLE;
       for (const [variant, art] of Object.entries(variants)) {
-        const requested = `${groupName}/${variant}.svg`;
+        const requested = `${groupName}/${variant}/${templateStyle}/icon.svg`;
         const decision = resolveTemplateTarget({
           requestedRel: requested,
           group: groupName,
@@ -3002,6 +3019,11 @@ export class Workbench {
     for (const [groupName, styles] of Object.entries(this.stagedStyles)) {
       const group = this.groups[groupName];
       if (!group) continue;
+      if (group.styles.length === 0 && !group.styles.includes(IMPLICIT_STYLE)) {
+        // `itr manifest add-style` keeps an unstyled group's existing rows valid
+        // by declaring the implicit `default` style beside the new one.
+        group.styles.push(IMPLICIT_STYLE);
+      }
       for (const style of Object.keys(styles)) {
         if (!group.styles.includes(style)) group.styles.push(style);
       }
@@ -3076,7 +3098,7 @@ export class Workbench {
       const style = group.styles.length > 0 ? this.styleOf(groupName) : IMPLICIT_STYLE;
       for (const [variant, art] of Object.entries(variants)) {
         const planned = this.plannedImportTargets[`${groupName}|${variant}`];
-        const templateRel = planned?.templateRel ?? `${groupName}/${variant}.svg`;
+        const templateRel = planned?.templateRel ?? `${groupName}/${variant}/${IMPLICIT_STYLE}/icon.svg`;
         const outputRel = planned?.outputRel ?? `${groupName}-${variant}.svg`;
         group.variants[variant] = {
           name: variant,
