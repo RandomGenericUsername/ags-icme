@@ -627,7 +627,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const lookup = findUsageSlot(consumers, selectedSlot.consumer, selectedSlot.id);
       if (lookup !== null) {
         selectedSlot = lookup.slot;
-        selectedPanelLabel = lookup.panel.label;
+        selectedPanelLabel = lookup.panel.id.endsWith(":slots") ? "Bar" : lookup.panel.label;
         selectedConsumerLabel = lookup.consumer.label;
       }
     }
@@ -1747,7 +1747,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       box.append(label("The places are the bar's rows and every row inside a panel.", "wb-note", true));
       return box;
     }
-    box.append(label(selectedPanelLabel === "Bar" ? "Bar" : `${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
+    const isBarStrip = selectedSlot.panel.endsWith(":slots");
+    box.append(label(isBarStrip ? "Bar" : `${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
     const group = engine.groups[slot.group];
     const liveKey = engine.slot(slot.id)?.stateKey;
     const compatible = (candidate: string): boolean => canShowState(candidate, liveKey, slot.variant);
@@ -1782,7 +1783,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         true,
       ),
     );
-    const ownCategory: "bar" | "panel" = selectedPanelLabel === "Bar" ? "bar" : "panel";
+    const ownCategory: "bar" | "panel" = isBarStrip ? "bar" : "panel";
     const ownSurface = ownCategory === "bar" ? ("wallpaper" as const) : ("dark-glass" as const);
     const ownStyle = engine.styleOf(slot.group, ownSurface);
     box.append(
