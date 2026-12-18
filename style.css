@@ -1291,3 +1291,352 @@ window#icon-color-mapping-editor-window {
   font-size: 12px;
   padding: 10px;
 }
+
+/* ==========================================================================
+   REQ-150 — graphical placeholder shape editor (approved mockup).
+   Preview stage + shape list on the left, assignment panel on the right.
+   Palette roles only; black is shading.
+   ========================================================================== */
+.wb-pe-sub {
+  font-size: 11px;
+  color: @on_surface_variant;
+  margin: 0 0 4px;
+}
+.wb-pe-editor {
+  margin-top: 4px;
+}
+.wb-pe-preview-card {
+  border: 1px solid alpha(@on_surface, 0.12);
+  border-radius: 11px;
+  background-color: alpha(#000000, 0.18);
+  padding: 10px;
+}
+.wb-pe-stage {
+  border-radius: 8px;
+  background-color: alpha(@on_surface, 0.02);
+}
+.wb-pe-fallback {
+  color: @on_surface_variant;
+  font-size: 11.5px;
+  padding: 12px;
+}
+.wb-pe-hint {
+  padding-top: 8px;
+}
+.wb-pe-hint-main {
+  font-size: 10.5px;
+  color: @on_surface_variant;
+}
+.wb-pe-hint-side {
+  font-size: 10.5px;
+  color: alpha(@on_surface_variant, 0.80);
+}
+.wb-pe-shapes {
+  border: 1px solid alpha(@on_surface, 0.12);
+  border-radius: 11px;
+  background-color: alpha(@on_surface, 0.015);
+}
+.wb-pe-shapes-head {
+  padding: 7px 10px;
+  background-color: alpha(@on_surface, 0.035);
+  border-bottom: 1px solid alpha(@on_surface, 0.12);
+}
+.wb-pe-shapes-title,
+.wb-pe-shapes-count {
+  font-size: 9.5px;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: @on_surface_variant;
+}
+.wb-pe-shapes-scroll,
+.wb-pe-role-scroll {
+  border: none;
+  background-color: transparent;
+}
+.wb-pe-shapes-scroll undershoot,
+.wb-pe-shapes-scroll overshoot,
+.wb-pe-role-scroll undershoot,
+.wb-pe-role-scroll overshoot {
+  background: none;
+}
+.wb-pe-shapes-list {
+  background-color: transparent;
+}
+.wb-pe-shapes-empty {
+  padding: 10px;
+  font-size: 11px;
+  color: @on_surface_variant;
+}
+.wb-pe-shape-row {
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid alpha(@on_surface, 0.06);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 6px 10px;
+  min-height: 0;
+  color: @on_surface_variant;
+  font-size: 11px;
+}
+.wb-pe-shape-row:hover {
+  background-color: alpha(@on_surface, 0.045);
+}
+.wb-pe-shape-row.wb-sel {
+  background-color: alpha(@primary, 0.11);
+  color: @on_surface;
+}
+.wb-pe-shape-sid {
+  min-width: 54px;
+  font-size: 11px;
+  color: @on_surface_variant;
+}
+.wb-pe-shape-row.wb-sel .wb-pe-shape-sid {
+  color: @primary;
+}
+.wb-pe-shape-tag {
+  min-width: 40px;
+  font-family: monospace;
+  font-size: 10px;
+  color: @on_surface_variant;
+}
+.wb-pe-shape-tok {
+  font-family: monospace;
+  font-size: 10.5px;
+  color: @on_surface;
+}
+.wb-pe-shape-bare {
+  font-family: monospace;
+  font-size: 10.5px;
+  color: @error;
+}
+.wb-pe-assign {
+  border: 1px solid alpha(@primary, 0.32);
+  border-radius: 11px;
+  background-color: alpha(@primary, 0.045);
+  padding: 12px 13px;
+  min-height: 300px;
+}
+.wb-pe-assign.wb-pe-assign-empty {
+  border-style: dashed;
+  border-color: alpha(@on_surface, 0.20);
+  background-color: alpha(@on_surface, 0.025);
+}
+.wb-pe-assign-head {
+  margin-bottom: 6px;
+}
+.wb-pe-assign-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: @on_surface;
+}
+.wb-pe-badge {
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 9.5px;
+  border: 1px solid alpha(@primary, 0.40);
+  color: @primary;
+  background-color: alpha(@primary, 0.10);
+}
+.wb-pe-badge.wb-pe-badge-warn {
+  border-color: alpha(@error, 0.45);
+  color: @error;
+  background-color: alpha(@error, 0.08);
+}
+.wb-pe-paint-text {
+  font-size: 11.5px;
+  color: @on_surface_variant;
+}
+.wb-pe-paint-label {
+  font-size: 11.5px;
+  color: @on_surface_variant;
+}
+.wb-pe-paint-code {
+  font-family: monospace;
+  font-size: 11px;
+  color: @on_surface;
+  background-color: alpha(@on_surface, 0.055);
+  border: 1px solid alpha(@on_surface, 0.12);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.wb-pe-paint-code.wb-pe-paint-bare {
+  color: @error;
+  border-color: alpha(@error, 0.28);
+  background-color: alpha(@error, 0.06);
+}
+.wb-pe-paint-note {
+  font-size: 10px;
+  color: @on_surface_variant;
+}
+.wb-pe-mode-tabs {
+  background-color: alpha(#000000, 0.15);
+  border: 1px solid alpha(@on_surface, 0.20);
+  border-radius: 9px;
+  padding: 2px;
+  margin-bottom: 8px;
+}
+.wb-pe-mode-tab {
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  color: @on_surface_variant;
+  box-shadow: none;
+  min-height: 0;
+}
+.wb-pe-mode-tab:hover {
+  color: @on_surface;
+}
+.wb-pe-mode-tab.wb-sel {
+  background-color: alpha(@primary, 0.18);
+  color: @primary;
+  border-color: alpha(@primary, 0.38);
+}
+.wb-pe-mode-note {
+  font-size: 11px;
+  color: @on_surface_variant;
+  margin: 0 0 4px;
+}
+.wb-pe-form-row {
+  margin-top: 9px;
+}
+.wb-pe-field-label {
+  font-size: 10.5px;
+  color: @on_surface_variant;
+}
+.wb-pe-input {
+  background-color: alpha(@on_surface, 0.05);
+  border: 1px solid alpha(@on_surface, 0.20);
+  border-radius: 8px;
+  color: @on_surface;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  box-shadow: none;
+}
+.wb-pe-input:focus {
+  border-color: @primary;
+}
+.wb-pe-quick {
+  margin-top: 5px;
+}
+.wb-pe-chip {
+  font-family: monospace;
+  font-size: 9.5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid alpha(@on_surface, 0.20);
+  background-color: transparent;
+  color: @on_surface_variant;
+  box-shadow: none;
+  min-height: 0;
+}
+.wb-pe-chip:hover {
+  border-color: @primary;
+  color: @primary;
+}
+.wb-pe-chip.wb-sel {
+  border-color: @primary;
+  color: @primary;
+  background-color: alpha(@primary, 0.10);
+}
+.wb-pe-role {
+  background-color: alpha(@on_surface, 0.025);
+  border: 1px solid alpha(@on_surface, 0.12);
+  border-radius: 7px;
+  padding: 5px 8px;
+  color: @on_surface_variant;
+  font-size: 11px;
+  box-shadow: none;
+  min-height: 0;
+}
+.wb-pe-role:hover {
+  border-color: alpha(@on_surface, 0.22);
+}
+.wb-pe-role.wb-sel {
+  border-color: @primary;
+  background-color: alpha(@primary, 0.12);
+  color: @on_surface;
+}
+.wb-pe-role:disabled {
+  opacity: 0.55;
+}
+.wb-pe-role.wb-pe-role-unavailable {
+  border-style: dashed;
+}
+.wb-pe-role-name {
+  font-size: 11px;
+  color: @on_surface_variant;
+}
+.wb-pe-role.wb-sel .wb-pe-role-name {
+  color: @on_surface;
+}
+.wb-pe-role-hint {
+  font-size: 9px;
+  color: @error;
+}
+.wb-pe-tiny {
+  font-size: 10px;
+  color: @on_surface_variant;
+}
+.wb-pe-segmented {
+  margin-top: 6px;
+}
+.wb-pe-seg {
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid alpha(@on_surface, 0.12);
+  background-color: transparent;
+  color: @on_surface_variant;
+  font-size: 11px;
+  font-family: monospace;
+  box-shadow: none;
+  min-height: 0;
+}
+.wb-pe-seg:hover {
+  border-color: alpha(@on_surface, 0.22);
+}
+.wb-pe-seg.wb-sel {
+  border-color: @primary;
+  color: @primary;
+  background-color: alpha(@primary, 0.11);
+}
+.wb-pe-actions {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid alpha(@on_surface, 0.09);
+}
+.wb-pe-primary {
+  background-color: alpha(@primary, 0.20);
+  border: 1px solid alpha(@primary, 0.55);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  color: @on_surface;
+  box-shadow: none;
+}
+.wb-pe-primary:hover {
+  border-color: @primary;
+}
+.wb-pe-ghost {
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+.wb-pe-note {
+  font-size: 11px;
+  color: @on_surface_variant;
+}
+.wb-pe-hintbox {
+  border: 1px dashed alpha(@on_surface, 0.20);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+.wb-pe-existing-title {
+  font-size: 10.5px;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: @on_surface_variant;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid alpha(@on_surface, 0.10);
+}

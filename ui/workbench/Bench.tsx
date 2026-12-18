@@ -12,6 +12,7 @@
 
 import { createEffect } from "ags";
 import { Gtk } from "ags/gtk4";
+import GdkPixbuf from "gi://GdkPixbuf?version=2.0";
 import Gio from "gi://Gio?version=2.0";
 import GLib from "gi://GLib?version=2.0";
 import Pango from "gi://Pango?version=1.0";
@@ -25,7 +26,6 @@ import {
   saveRouting,
 } from "./Workbench";
 import {
-  ADD_PLACEHOLDER_NOTE,
   OPACITY_TOKENS,
   Workbench,
   artFromShow,
@@ -34,7 +34,17 @@ import {
 } from "../../lib/workbench/engine.ts";
 import { substitute } from "../../lib/substitute.ts";
 import { TOKEN_ROLES } from "../../lib/workbench/art.ts";
-import { OPACITY_ATTRS, type OpacityAttr } from "../../lib/svg.ts";
+import {
+  OPACITY_ATTRS,
+  extractShapes,
+  mapClickToPixbuf,
+  rewriteWithIdColors,
+  shapeIdFromPixel,
+  withHatchDefs,
+  withHighlight,
+  type OpacityAttr,
+  type ShapeInfo,
+} from "../../lib/svg.ts";
 import { readManifestRows } from "../../lib/workbench/manifest-read.ts";
 import {
   buildLibrary,
@@ -62,12 +72,19 @@ import {
 import { tokenizeForeground } from "../../lib/workbench/serialize.ts";
 import { groupInspector } from "./Inspector";
 import { applyToDesktop } from "./apply-gio.ts";
-import { iconPicture } from "./glyph.ts";
+import { iconPicture, rasterizeSvg, textureForSvg } from "./glyph.ts";
 import { createWorkbenchWriter } from "./save-gio.ts";
 import { targetFooterLabel } from "../../lib/workbench/copy.ts";
 import { paletteFingerprint } from "../../lib/palette.ts";
 import { parseVocabularyRoles } from "../../lib/workbench/vocabulary.ts";
 import { isSpinePath, mtimeOf, resolveTargets, vocabularyPathFor } from "../../lib/inputs.ts";
+
+const SHAPE_PREVIEW_SIZE = 270;
+const SHAPE_ID_SIZE = 300;
+const SHAPE_HOVER_COLOR = "#8f9ad0";
+const SHAPE_SELECT_COLOR = "#b9c3ff";
+const SHAPE_HOVER_WIDTH = 16;
+const SHAPE_SELECT_WIDTH = 28;
 
 const PIN_SCOPES: ReadonlyArray<{ value: PinScope; label: string; hint: string }> = [
   { value: "drawing", label: "This drawing", hint: "Only this one drawing (this state + this style)." },
@@ -181,17 +198,20 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let svgPickerEntries: SvgPickerEntry[] = [];
   /** UI-only scope choice for a computed placeholder before its role is picked. */
   const pendingScopes: Record<string, PinScope> = {};
-  /** Inline "add a placeholder" form state for the selected drawing. */
+  /**
+   * Graphical shape editor state for the selected drawing: null = no shape,
+   * "all" = the whole drawing, number = one shape id.
+   */
+  let shapeSelection: "all" | number | null = null;
   let addDrawingKey = "";
-  let addOpen = false;
-  let addTargetId: number | null = null;
   let addToken = "COLOR_HIGHLIGHT";
-  let addFamily: "color" | "opacity" = "color";
+  let addMode: "color" | "opacity" = "color";
   let addRole = "on_surface";
   let addAttr: OpacityAttr = "fill-opacity";
   let addValue = "0.5";
   let addError = "";
-  let addFocusToken = false;
+  /** Offscreen ID-buffer pixbufs keyed by the raw template bytes. */
+  const shapeIdCache = new Map<string, GdkPixbuf.Pixbuf | null>();
   /**
    * 2a — New icon wizard. Single screen; leaving via Cancel or selecting a
    * place/icon resets the draft (nothing is staged until Create icon).
@@ -242,18 +262,42 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   function resetAddDraft(): void {
-    addTargetId = null;
+    shapeSelection = null;
     addToken = "COLOR_HIGHLIGHT";
-    addFamily = "color";
+    addMode = "color";
     addRole = "on_surface";
     addAttr = "fill-opacity";
     addValue = "0.5";
     addError = "";
-    addFocusToken = false;
   }
 
-  function addFamilyFor(token: string): "color" | "opacity" {
-    return token.trim().toUpperCase().startsWith("OPACITY_") ? "opacity" : "color";
+  function idPixbufFor(template: string): GdkPixbuf.Pixbuf | null {
+    const cached = shapeIdCache.get(template);
+    if (cached !== undefined) return cached;
+    try {
+      const pixbuf = rasterizeSvg(rewriteWithIdColors(template), SHAPE_ID_SIZE);
+      if (shapeIdCache.size > 24) shapeIdCache.clear();
+      shapeIdCache.set(template, pixbuf);
+      return pixbuf;
+    } catch {
+      shapeIdCache.set(template, null);
+      return null;
+    }
+  }
+
+  function shapeTokens(shape: ShapeInfo): string[] {
+    const tokens = new Set<string>();
+    if (shape.placeholder !== null) tokens.add(shape.placeholder);
+    for (const match of shape.element.matchAll(/\{\{(\w+)\}\}/g)) tokens.add(match[1]);
+    return [...tokens];
+  }
+
+  function shapePaintSummary(shape: ShapeInfo): { text: string; bare: boolean } {
+    const tokens = shapeTokens(shape);
+    if (tokens.length > 0) {
+      return { text: tokens.map((token) => `{{${token}}}`).join(" · "), bare: false };
+    }
+    return { text: `bare ${shape.literal ?? "none"}`, bare: true };
   }
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"], hexpand: true, vexpand: true });
@@ -1957,6 +2001,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const pill = new Gtk.Button({ label: candidate, css_classes: ["wb-axisbtn", ...(candidate === state ? ["wb-sel"] : [])] });
       pill.connect("clicked", () => {
         selectedState = candidate;
+        resetAddDraft();
         renderAll();
       });
       pills.append(pill);
@@ -1971,10 +2016,596 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const drawingKey = `${groupId}|${state}|${selectedStyle}|${variant}`;
     if (addDrawingKey !== drawingKey) {
       addDrawingKey = drawingKey;
-      addOpen = false;
       resetAddDraft();
     }
+    section.append(
+      label(
+        "Click a shape in the drawing to select it. Hover highlights the shape; the selection outline stays while you choose how it should be painted.",
+        "wb-pe-sub",
+        true,
+      ),
+    );
+
+    // ---- graphical shape editor (REQ-150) ---------------------------------
+    const rawTemplate = engine.artFor(groupId, variant, "wallpaper", selectedStyle);
+    const hasTemplate = rawTemplate.trim().includes("<svg");
+    const shapes = hasTemplate ? extractShapes(rawTemplate) : [];
+    if (typeof shapeSelection === "number" && !shapes.some((shape) => shape.id === shapeSelection)) {
+      shapeSelection = null;
+    }
+    const visibleBase = hasTemplate
+      ? withHatchDefs(engine.renderState(groupId, state, variant, "wallpaper", selectedStyle))
+      : "";
+    const paintedCount = shapes.filter(
+      (shape) => shape.placeholder !== null || shape.literal !== "none",
+    ).length;
+    const editor = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 14,
+      css_classes: ["wb-pe-editor"],
+    });
+    const leftCol = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 10 });
+    leftCol.set_size_request(310, -1);
+    const rightCol = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, hexpand: true });
+    rightCol.set_hexpand(true);
+    editor.append(leftCol);
+    editor.append(rightCol);
+
+    const previewCard = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      css_classes: ["wb-pe-preview-card"],
+    });
+    const stage = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-pe-stage"] });
+    stage.set_size_request(-1, 300);
+    const idPixbuf = hasTemplate ? idPixbufFor(rawTemplate) : null;
+    let previewHover: number | null = null;
+    if (idPixbuf === null || visibleBase.trim() === "") {
+      const fallback = label("Preview unavailable for this drawing.", "wb-pe-fallback", true);
+      fallback.set_halign(Gtk.Align.CENTER);
+      fallback.set_valign(Gtk.Align.CENTER);
+      fallback.set_hexpand(true);
+      stage.append(fallback);
+    } else {
+      const picture = new Gtk.Picture({
+        content_fit: Gtk.ContentFit.CONTAIN,
+        width_request: SHAPE_PREVIEW_SIZE,
+        height_request: SHAPE_PREVIEW_SIZE,
+        can_shrink: true,
+        css_classes: ["wb-pe-picture"],
+      });
+      picture.set_halign(Gtk.Align.CENTER);
+      picture.set_valign(Gtk.Align.CENTER);
+      const refreshPicture = (): void => {
+        let svg = visibleBase;
+        const selectedNow = typeof shapeSelection === "number" ? shapeSelection : null;
+        if (previewHover !== null && previewHover !== selectedNow) {
+          const hoverShape = shapes.find((shape) => shape.id === previewHover);
+          if (hoverShape) svg = withHighlight(svg, hoverShape, SHAPE_HOVER_COLOR, SHAPE_HOVER_WIDTH);
+        }
+        if (selectedNow !== null) {
+          const selectedShape = shapes.find((shape) => shape.id === selectedNow);
+          if (selectedShape) {
+            svg = withHighlight(svg, selectedShape, SHAPE_SELECT_COLOR, SHAPE_SELECT_WIDTH);
+          }
+        }
+        picture.set_paintable(textureForSvg(svg, SHAPE_PREVIEW_SIZE));
+      };
+      refreshPicture();
+      const shapeAt = (x: number, y: number): ShapeInfo | null => {
+        const alloc = picture.get_allocation();
+        const point = mapClickToPixbuf(
+          x,
+          y,
+          alloc.width,
+          alloc.height,
+          idPixbuf.get_width(),
+          idPixbuf.get_height(),
+        );
+        if (point === null) return null;
+        const pixels = idPixbuf.get_pixels();
+        const stride = idPixbuf.get_rowstride();
+        const channels = idPixbuf.get_n_channels();
+        const offset = point.py * stride + point.px * channels;
+        if (offset < 0 || offset + Math.max(0, channels - 1) >= pixels.length) return null;
+        const alpha = channels === 4 ? pixels[offset + 3] : 255;
+        const id = shapeIdFromPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], alpha);
+        if (id === 0) return null;
+        return shapes.find((shape) => shape.id === id) ?? null;
+      };
+      const click = new Gtk.GestureClick();
+      click.connect("pressed", (_gesture: object, _presses: number, x: number, y: number) => {
+        const shape = shapeAt(x, y);
+        const next = shape === null ? null : shape.id;
+        if (shapeSelection === next) return;
+        shapeSelection = next;
+        addError = "";
+        renderAll();
+      });
+      picture.add_controller(click);
+      const motion = new Gtk.EventControllerMotion();
+      motion.connect("motion", (_controller: object, x: number, y: number) => {
+        const shape = shapeAt(x, y);
+        const nextHover = shape === null ? null : shape.id;
+        if (nextHover === previewHover) return;
+        previewHover = nextHover;
+        refreshPicture();
+      });
+      motion.connect("leave", () => {
+        if (previewHover === null) return;
+        previewHover = null;
+        refreshPicture();
+      });
+      picture.add_controller(motion);
+      stage.append(picture);
+    }
+    previewCard.append(stage);
+
+    const hintRow = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 6,
+      css_classes: ["wb-pe-hint"],
+    });
+    const currentShape =
+      typeof shapeSelection === "number"
+        ? shapes.find((shape) => shape.id === shapeSelection)
+        : undefined;
+    const hintMain = label(
+      shapeSelection === "all"
+        ? "Whole drawing selected"
+        : currentShape !== undefined
+          ? `Shape ${currentShape.id} selected · ${currentShape.tag}`
+          : "Click a shape to select it",
+      "wb-pe-hint-main",
+    );
+    hintMain.set_hexpand(true);
+    hintMain.set_ellipsize(Pango.EllipsizeMode.END);
+    hintRow.append(hintMain);
+    hintRow.append(label("Click background to clear", "wb-pe-hint-side"));
+    previewCard.append(hintRow);
+    leftCol.append(previewCard);
+
+    const shapesCard = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      css_classes: ["wb-pe-shapes"],
+    });
+    const shapesHead = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 6,
+      css_classes: ["wb-pe-shapes-head"],
+    });
+    const shapesHeadLabel = label("Shapes in this drawing", "wb-pe-shapes-title");
+    shapesHeadLabel.set_hexpand(true);
+    shapesHead.append(shapesHeadLabel);
+    shapesHead.append(label(String(shapes.length), "wb-pe-shapes-count"));
+    shapesCard.append(shapesHead);
+    const shapeList = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      css_classes: ["wb-pe-shapes-list"],
+    });
+    if (shapes.length === 0) {
+      shapeList.append(label("No shapes in this drawing.", "wb-pe-shapes-empty", true));
+    } else {
+      for (const shape of shapes) {
+        const summary = shapePaintSummary(shape);
+        const row = new Gtk.Button({
+          css_classes: ["wb-pe-shape-row", ...(shapeSelection === shape.id ? ["wb-sel"] : [])],
+        });
+        row.set_halign(Gtk.Align.FILL);
+        row.set_hexpand(true);
+        const line = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+        line.set_hexpand(true);
+        line.append(label(`Shape ${shape.id}`, "wb-pe-shape-sid"));
+        line.append(label(shape.tag, "wb-pe-shape-tag"));
+        const summaryLabel = label(summary.text, summary.bare ? "wb-pe-shape-bare" : "wb-pe-shape-tok");
+        summaryLabel.set_hexpand(true);
+        summaryLabel.set_ellipsize(Pango.EllipsizeMode.END);
+        line.append(summaryLabel);
+        row.set_child(line);
+        row.connect("clicked", () => {
+          if (shapeSelection === shape.id) return;
+          shapeSelection = shape.id;
+          addError = "";
+          renderAll();
+        });
+        shapeList.append(row);
+      }
+    }
+    const shapesScroll = new Gtk.ScrolledWindow({
+      hscrollbar_policy: Gtk.PolicyType.NEVER,
+      vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+      propagate_natural_height: true,
+      max_content_height: 190,
+      css_classes: ["wb-pe-shapes-scroll"],
+    });
+    shapesScroll.set_child(shapeList);
+    shapesCard.append(shapesScroll);
+    leftCol.append(shapesCard);
+
+    const buildEmptyAssign = (): Gtk.Widget => {
+      const empty = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        css_classes: ["wb-pe-assign", "wb-pe-assign-empty"],
+      });
+      empty.append(label("No shape selected", "wb-pe-assign-title"));
+      const note = label(
+        "Click a shape in the drawing on the left, or pick one from the shapes list.",
+        "wb-pe-note",
+        true,
+      );
+      note.set_margin_top(6);
+      note.set_margin_bottom(10);
+      empty.append(note);
+      const wholeButton = button("Select whole drawing (every painted shape)", ["wb-ghost", "wb-pe-ghost"], () => {
+        shapeSelection = "all";
+        addError = "";
+        renderAll();
+      });
+      wholeButton.set_halign(Gtk.Align.START);
+      empty.append(wholeButton);
+      const hintBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-pe-hintbox"] });
+      hintBox.set_margin_top(10);
+      hintBox.append(
+        label(
+          "Whole drawing applies the same placeholder to every painted shape at once — useful for a simple single-color icon.",
+          "wb-pe-note",
+          true,
+        ),
+      );
+      empty.append(hintBox);
+      return empty;
+    };
+
+    const buildAssign = (): Gtk.Widget => {
+      const selection = shapeSelection;
+      if (selection === null) return buildEmptyAssign();
+      const whole = selection === "all";
+      const shape = typeof selection === "number" ? shapes.find((entry) => entry.id === selection) : undefined;
+      if (!whole && shape === undefined) return buildEmptyAssign();
+      const assign = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        css_classes: ["wb-pe-assign"],
+      });
+      const header = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 8,
+        css_classes: ["wb-pe-assign-head"],
+      });
+      if (whole) {
+        header.append(label("Whole drawing", "wb-pe-assign-title"));
+        header.append(label("every painted shape", "wb-pe-badge"));
+        assign.append(header);
+        const line = label(
+          `Applies the placeholder to all ${paintedCount} painted shapes.`,
+          "wb-pe-paint-text",
+          true,
+        );
+        line.set_margin_bottom(10);
+        assign.append(line);
+      } else {
+        if (shape === undefined) return buildEmptyAssign();
+        header.append(label(`Shape ${shape.id} · ${shape.tag}`, "wb-pe-assign-title"));
+        header.append(
+          label(
+            shape.placeholder === null ? "bare shape — no placeholder" : "already templated",
+            shape.placeholder === null
+              ? "wb-pe-badge wb-pe-badge-warn"
+              : "wb-pe-badge",
+          ),
+        );
+        assign.append(header);
+        const paint = new Gtk.Box({
+          orientation: Gtk.Orientation.VERTICAL,
+          spacing: 2,
+          css_classes: ["wb-pe-paint"],
+        });
+        paint.set_margin_bottom(10);
+        const paintRow = new Gtk.Box({
+          orientation: Gtk.Orientation.HORIZONTAL,
+          spacing: 5,
+          css_classes: ["wb-pe-paint-row"],
+        });
+        paintRow.append(label("Paints with", "wb-pe-paint-label"));
+        const tokens = shapeTokens(shape);
+        const opacityTokens = tokens.filter((token) => token.startsWith("OPACITY_"));
+        if (shape.placeholder !== null) {
+          paintRow.append(label(`{{${shape.placeholder}}}`, "wb-pe-paint-code"));
+        } else {
+          paintRow.append(label(shape.literal ?? "none", "wb-pe-paint-code wb-pe-paint-bare"));
+        }
+        if (opacityTokens.length > 0) {
+          paintRow.append(label("· opacity", "wb-pe-paint-label"));
+          for (const token of opacityTokens) {
+            paintRow.append(label(`{{${token}}}`, "wb-pe-paint-code"));
+          }
+        }
+        paint.append(paintRow);
+        let note = "";
+        if (shape.inheritedFromGroup !== undefined) {
+          note =
+            shape.placeholder === null
+              ? "inherited from an ancestor <g>; add the paint attribute on the shape in the source art first"
+              : "inherited from an ancestor <g> — assigning a new color cannot override it; opacity keeps it";
+        } else if (shape.placeholder === null) {
+          note = "fixed color; assigning a color placeholder replaces it";
+        } else {
+          note = "assigning a new color replaces the existing color token; opacity keeps it";
+        }
+        if (note !== "") paint.append(label(note, "wb-pe-paint-note", true));
+        assign.append(paint);
+      }
+
+      const modeTabs = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 2,
+        css_classes: ["wb-pe-mode-tabs"],
+      });
+      modeTabs.set_halign(Gtk.Align.START);
+      for (const mode of ["color", "opacity"] as const) {
+        const tab = new Gtk.Button({
+          label: mode === "color" ? "Color placeholder" : "Opacity placeholder",
+          css_classes: ["wb-pe-mode-tab", ...(addMode === mode ? ["wb-sel"] : [])],
+        });
+        tab.connect("clicked", () => {
+          if (addMode === mode) return;
+          addMode = mode;
+          const upper = addToken.trim().toUpperCase();
+          if (mode === "color") {
+            if (!upper.startsWith("COLOR_")) addToken = "COLOR_HIGHLIGHT";
+          } else if (!upper.startsWith("OPACITY_")) {
+            addToken = "OPACITY_DIM";
+          }
+          addError = "";
+          renderAll();
+        });
+        modeTabs.append(tab);
+      }
+      assign.append(modeTabs);
+      assign.append(
+        label(
+          addMode === "color"
+            ? "Replaces this shape's paint with a palette role chosen by name from the color provider."
+            : "Controls how transparent this shape is with a number from 0 to 1. The shape keeps its current paint color.",
+          "wb-pe-mode-note",
+          true,
+        ),
+      );
+
+      const tokenField = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+      tokenField.add_css_class("wb-pe-form-row");
+      tokenField.append(label("Placeholder token name", "wb-pe-field-label"));
+      const tokenEntry = new Gtk.Entry({
+        text: addToken,
+        hexpand: true,
+        css_classes: ["wb-pe-input"],
+      });
+      tokenEntry.connect("changed", () => {
+        addToken = tokenEntry.get_text();
+        addError = "";
+      });
+      tokenField.append(tokenEntry);
+      const quick = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 4,
+        css_classes: ["wb-pe-quick"],
+      });
+      const quickTokens =
+        addMode === "color"
+          ? ["COLOR_HIGHLIGHT", "COLOR_ACCENT", "COLOR_BACKGROUND"]
+          : [...OPACITY_TOKENS];
+      for (const quickToken of quickTokens) {
+        const chip = new Gtk.Button({
+          label: quickToken,
+          css_classes: [
+            "wb-pe-chip",
+            ...(addToken.trim().toUpperCase() === quickToken ? ["wb-sel"] : []),
+          ],
+        });
+        chip.connect("clicked", () => {
+          addToken = quickToken;
+          addError = "";
+          renderAll();
+        });
+        quick.append(chip);
+      }
+      tokenField.append(quick);
+      assign.append(tokenField);
+
+      let valueEntry: Gtk.Entry | null = null;
+      if (addMode === "color") {
+        const roleOptions = engine.roleOptions().filter((option) => option.role !== "");
+        const usableRoles = roleOptions.filter((option) => option.available);
+        if (!usableRoles.some((option) => option.role === addRole)) {
+          addRole =
+            usableRoles.find((option) => option.role === "on_surface")?.role ??
+            usableRoles[0]?.role ??
+            "on_surface";
+        }
+        const roleSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+        roleSection.add_css_class("wb-pe-form-row");
+        roleSection.append(label("Role from the color provider", "wb-pe-field-label"));
+        if (roleOptions.length === 0) {
+          roleSection.append(label("No palette roles are available in the current skin.", "wb-pe-tiny", true));
+        } else {
+          const roleGrid = new Gtk.Grid({
+            column_spacing: 5,
+            row_spacing: 5,
+            column_homogeneous: true,
+            css_classes: ["wb-pe-role-grid"],
+          });
+          let col = 0;
+          let row = 0;
+          for (const option of roleOptions) {
+            const roleButton = new Gtk.Button({
+              css_classes: [
+                "wb-pe-role",
+                ...(option.role === addRole ? ["wb-sel"] : []),
+                ...(option.available ? [] : ["wb-pe-role-unavailable"]),
+              ],
+            });
+            roleButton.set_sensitive(option.available);
+            roleButton.set_hexpand(true);
+            roleButton.set_halign(Gtk.Align.FILL);
+            const content = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 1 });
+            const nameLine = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+            nameLine.append(roleDot(option.color));
+            const nameLabel = label(option.role, "wb-pe-role-name");
+            nameLabel.set_hexpand(true);
+            nameLabel.set_ellipsize(Pango.EllipsizeMode.END);
+            nameLine.append(nameLabel);
+            content.append(nameLine);
+            if (!option.available) content.append(label("not in palette", "wb-pe-role-hint"));
+            roleButton.set_child(content);
+            roleButton.connect("clicked", () => {
+              if (!option.available) return;
+              addRole = option.role;
+              addError = "";
+              renderAll();
+            });
+            roleGrid.attach(roleButton, col, row, 1, 1);
+            col += 1;
+            if (col === 2) {
+              col = 0;
+              row += 1;
+            }
+          }
+          const roleScroll = new Gtk.ScrolledWindow({
+            hscrollbar_policy: Gtk.PolicyType.NEVER,
+            vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+            propagate_natural_height: true,
+            max_content_height: 160,
+            css_classes: ["wb-pe-role-scroll"],
+          });
+          roleScroll.set_child(roleGrid);
+          roleSection.append(roleScroll);
+        }
+        roleSection.append(
+          label(
+            "The live color of this role is shown by the swatch. The provider supplies the actual color.",
+            "wb-pe-tiny",
+            true,
+          ),
+        );
+        assign.append(roleSection);
+      } else {
+        const attrSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+        attrSection.add_css_class("wb-pe-form-row");
+        attrSection.append(label("Which opacity attribute?", "wb-pe-field-label"));
+        const segmented = new Gtk.Box({
+          orientation: Gtk.Orientation.HORIZONTAL,
+          spacing: 5,
+          css_classes: ["wb-pe-segmented"],
+        });
+        for (const attr of OPACITY_ATTRS) {
+          const seg = new Gtk.Button({
+            label: attr,
+            css_classes: ["wb-pe-seg", ...(attr === addAttr ? ["wb-sel"] : [])],
+          });
+          seg.connect("clicked", () => {
+            addAttr = attr;
+            addError = "";
+            renderAll();
+          });
+          segmented.append(seg);
+        }
+        attrSection.append(segmented);
+        assign.append(attrSection);
+        const valueSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+        valueSection.add_css_class("wb-pe-form-row");
+        valueSection.append(label("Value (0 to 1)", "wb-pe-field-label"));
+        const valueInput = new Gtk.Entry({
+          text: addValue,
+          width_chars: 8,
+          css_classes: ["wb-pe-input", "wb-pe-value"],
+        });
+        valueInput.set_halign(Gtk.Align.START);
+        valueInput.set_size_request(130, -1);
+        valueInput.connect("changed", () => {
+          addValue = valueInput.get_text();
+          addError = "";
+        });
+        valueEntry = valueInput;
+        valueSection.append(valueInput);
+        assign.append(valueSection);
+      }
+
+      const errorLabel = label(addError, "wb-add-error", true);
+      errorLabel.set_visible(addError !== "");
+      const actions = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 8,
+        css_classes: ["wb-pe-actions"],
+      });
+      const applyLabel = whole
+        ? "Add placeholder to every shape"
+        : shape !== undefined
+          ? `Add placeholder to Shape ${shape.id}`
+          : "Add placeholder";
+      actions.append(
+        button(applyLabel, ["wb-pe-primary"], () => {
+          const token = tokenEntry.get_text().trim();
+          addToken = token;
+          const opacity = addMode === "opacity";
+          const tokenUpper = token.toUpperCase();
+          let validation = "";
+          if (token === "") {
+            validation = "type a placeholder token name (COLOR_* or OPACITY_*)";
+          } else if (opacity && !tokenUpper.startsWith("OPACITY_")) {
+            validation = "an opacity placeholder token must start with OPACITY_";
+          } else if (!opacity && !tokenUpper.startsWith("COLOR_")) {
+            validation = "a color placeholder token must start with COLOR_";
+          }
+          if (validation !== "") {
+            addError = validation;
+            errorLabel.set_label(validation);
+            errorLabel.set_visible(true);
+            toast(validation);
+            return;
+          }
+          addToken = tokenUpper;
+          const value = (valueEntry?.get_text() ?? addValue).trim();
+          const targetId: number | null = whole ? null : shape !== undefined ? shape.id : null;
+          const result = engine.addPlaceholder({
+            group: groupId,
+            variant,
+            shapeId: targetId,
+            token,
+            ...(opacity ? { attr: addAttr, value } : { role: addRole }),
+          });
+          if (!result.ok) {
+            const reason = result.reason ?? "add refused";
+            addError = reason;
+            errorLabel.set_label(reason);
+            errorLabel.set_visible(true);
+            toast(reason);
+            return;
+          }
+          const pinNote = opacity ? `${addAttr} ${value}` : addRole;
+          const where = whole
+            ? `all painted shapes (${result.shapeIds?.length ?? 0})`
+            : shape !== undefined
+              ? `Shape ${shape.id}`
+              : "the drawing";
+          toast(`${tokenUpper} added to ${where} → ${pinNote}`);
+          addError = "";
+          renderAll();
+        }),
+      );
+      actions.append(
+        button("Clear selection", ["wb-ghost", "wb-pe-ghost"], () => {
+          shapeSelection = null;
+          addError = "";
+          renderAll();
+        }),
+      );
+      assign.append(actions);
+      assign.append(errorLabel);
+      return assign;
+    };
+    rightCol.append(buildAssign());
+    section.append(editor);
+
     const fields = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
+    section.append(label("Existing placeholders in this drawing", "wb-pe-existing-title"));
     const fieldsGrid = new Gtk.Grid({ column_spacing: 10, row_spacing: 8, css_classes: ["wb-ph-grid"] });
     fieldsGrid.set_hexpand(true);
     let fieldRow = 0;
@@ -2089,245 +2720,21 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       fieldsGrid.attach(origin, 3, fieldRow, 1, 1);
       fieldRow += 1;
     }
-    section.append(fieldsGrid);
-    section.append(
-      label(
-        "Scope picks how far a placeholder change reaches: this drawing, all states in this style, or all variants of the icon.",
-        "wb-note",
-        true,
-      ),
-    );
-
-    // ---- add a placeholder to this drawing ---------------------------------
-    const addArea = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6 });
-    const addToggle = button(addOpen ? "Close add placeholder" : "Add a placeholder", ["wb-axisbtn", "wb-add"], () => {
-      addOpen = !addOpen;
-      addError = "";
-      if (!addOpen) resetAddDraft();
-      renderAll();
-    });
-    addToggle.set_halign(Gtk.Align.START);
-    addArea.append(addToggle);
-    if (addOpen) {
-      const targets = engine.placeholderTargets(groupId, variant);
-      if (addTargetId !== null && !targets.some((target) => target.id === addTargetId)) addTargetId = null;
-      const selectedTarget = addTargetId === null ? undefined : targets.find((target) => target.id === addTargetId);
-      const form = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-addform"] });
-
-      const targetRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-      const targetLabel = label("Target", "wb-add-label", false);
-      targetLabel.set_size_request(96, -1);
-      targetRow.append(targetLabel);
-      const targetButton = new Gtk.Button({ css_classes: ["wb-select"] });
-      const targetText =
-        selectedTarget === undefined
-          ? "Whole art — every painted shape"
-          : `Shape ${selectedTarget.id} · ${selectedTarget.tag} ${selectedTarget.paintAttr}=${selectedTarget.value}`;
-      targetButton.set_child(selectChild(targetText));
-      targetButton.set_size_request(340, -1);
-      targetButton.set_halign(Gtk.Align.START);
-      targetButton.connect("clicked", () => {
-        const items: MenuEntry[] = [
-          {
-            text: "Whole art — every painted shape",
-            selected: addTargetId === null,
-            onPick: () => {
-              addTargetId = null;
-              addError = "";
-              renderAll();
-            },
-          },
-          ...targets.map(
-            (target): MenuEntry => ({
-              text: `Shape ${target.id} · ${target.tag} ${target.paintAttr}=${target.value}`,
-              ...(target.placeholder !== null ? { hint: `already paints {{${target.placeholder}}}` } : {}),
-              selected: addTargetId === target.id,
-              onPick: () => {
-                addTargetId = target.id;
-                addError = "";
-                renderAll();
-              },
-            }),
-          ),
-        ];
-        openDropdown(targetButton, items, 360, "Shape to add the placeholder to");
-      });
-      targetRow.append(targetButton);
-      form.append(targetRow);
-
-      const tokenRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-      const tokenLabel = label("Token name", "wb-add-label", false);
-      tokenLabel.set_size_request(96, -1);
-      tokenRow.append(tokenLabel);
-      const tokenEntry = new Gtk.Entry({ text: addToken, width_chars: 24, css_classes: ["wb-input"] });
-      tokenEntry.set_hexpand(false);
-      tokenEntry.connect("changed", () => {
-        addToken = tokenEntry.get_text();
-        const nextFamily = addFamilyFor(addToken);
-        if (nextFamily !== addFamily) {
-          addFamily = nextFamily;
-          addFocusToken = true;
-          renderAll();
-        }
-      });
-      if (addFocusToken) {
-        addFocusToken = false;
-        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-          tokenEntry.grab_focus();
-          return false;
-        });
-      }
-      tokenRow.append(tokenEntry);
-      form.append(tokenRow);
-
-      const quickRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 4 });
-      const quickLabel = label("Common", "wb-add-label", false);
-      quickLabel.set_size_request(96, -1);
-      quickRow.append(quickLabel);
-      for (const quick of ["COLOR_HIGHLIGHT", "COLOR_ACCENT", ...OPACITY_TOKENS]) {
-        const chip = new Gtk.Button({
-          label: quick,
-          css_classes: ["wb-axisbtn", ...(addToken.trim().toUpperCase() === quick ? ["wb-sel"] : [])],
-        });
-        chip.connect("clicked", () => {
-          addToken = quick;
-          addFamily = addFamilyFor(quick);
-          addError = "";
-          addFocusToken = false;
-          renderAll();
-        });
-        quickRow.append(chip);
-      }
-      form.append(quickRow);
-      form.append(
+    if (fields.length === 0) {
+      section.append(
+        label("No placeholders in this drawing yet. Select a shape above to add one.", "wb-pe-note", true),
+      );
+    } else {
+      section.append(fieldsGrid);
+      section.append(
         label(
-          `Type any COLOR_* or OPACITY_* token and press Insert. Try COLOR_HIGHLIGHT or an opacity token (${OPACITY_TOKENS.join(", ")}).`,
-          "wb-hint",
+          "Scope picks how far a placeholder change reaches: this drawing, all states in this style, or all variants of the icon.",
+          "wb-note",
           true,
         ),
       );
-
-      let valueEntry: Gtk.Entry | null = null;
-      if (addFamily === "color") {
-        const roleOptions = engine.roleOptions().filter((option) => option.role !== "");
-        if (!roleOptions.some((option) => option.role === addRole)) {
-          addRole = roleOptions[0]?.role ?? "on_surface";
-        }
-        const roleRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-        const roleLabel = label("Color role", "wb-add-label", false);
-        roleLabel.set_size_request(96, -1);
-        roleRow.append(roleLabel);
-        const roleButton = new Gtk.Button({ css_classes: ["wb-select", "wb-rolebtn"] });
-        roleButton.set_child(selectChild(addRole));
-        roleButton.set_size_request(220, -1);
-        roleButton.set_halign(Gtk.Align.START);
-        roleButton.connect("clicked", () => {
-          openDropdown(
-            roleButton,
-            roleOptions.map((option) => ({
-              text: option.role,
-              ...(option.available ? {} : { hint: "not in the skin palette" }),
-              selected: option.role === addRole,
-              swatch: option.color ?? null,
-              onPick: () => {
-                addRole = option.role;
-                addError = "";
-                renderAll();
-              },
-            })),
-            300,
-            "Palette role for the new color token",
-          );
-        });
-        roleRow.append(roleButton);
-        roleRow.append(roleDot(roleColorFor(addRole)));
-        form.append(roleRow);
-      } else {
-        const attrRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-        const attrLabel = label("Opacity attribute", "wb-add-label", false);
-        attrLabel.set_size_request(96, -1);
-        attrRow.append(attrLabel);
-        const attrButton = new Gtk.Button({ css_classes: ["wb-select"] });
-        attrButton.set_child(selectChild(addAttr));
-        attrButton.set_size_request(220, -1);
-        attrButton.set_halign(Gtk.Align.START);
-        attrButton.connect("clicked", () => {
-          openDropdown(
-            attrButton,
-            OPACITY_ATTRS.map((attr) => ({
-              text: attr,
-              selected: attr === addAttr,
-              onPick: () => {
-                addAttr = attr;
-                addError = "";
-                renderAll();
-              },
-            })),
-            220,
-            "Opacity attribute",
-          );
-        });
-        attrRow.append(attrButton);
-        form.append(attrRow);
-
-        const valueRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-        const valueLabel = label("Opacity value (0 to 1)", "wb-add-label", false);
-        valueLabel.set_size_request(96, -1);
-        valueRow.append(valueLabel);
-        const entry = new Gtk.Entry({ text: addValue, width_chars: 8, css_classes: ["wb-input"] });
-        entry.connect("changed", () => {
-          addValue = entry.get_text();
-        });
-        valueEntry = entry;
-        valueRow.append(entry);
-        form.append(valueRow);
-      }
-
-      const errorLabel = label(addError, "wb-add-error", true);
-      errorLabel.set_visible(addError !== "");
-      const actions = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-      actions.append(
-        button("Insert + pin", ["wb-fbtn"], () => {
-          const token = (tokenEntry.get_text().trim() !== "" ? tokenEntry.get_text() : addToken).trim();
-          addToken = token;
-          const opacity = addFamilyFor(token) === "opacity";
-          const value = (valueEntry?.get_text() ?? addValue).trim();
-          const result = engine.addPlaceholder({
-            group: groupId,
-            variant,
-            shapeId: addTargetId,
-            token,
-            ...(opacity ? { attr: addAttr, value } : { role: addRole }),
-          });
-          if (!result.ok) {
-            const reason = result.reason ?? "add refused";
-            addError = reason;
-            errorLabel.set_label(reason);
-            errorLabel.set_visible(true);
-            toast(reason);
-            return;
-          }
-          const pinNote = opacity ? `${addAttr} ${value}` : addRole;
-          addOpen = false;
-          addFocusToken = false;
-          resetAddDraft();
-          toast(`${token.toUpperCase()} inserted and pinned to ${pinNote}`);
-          renderAll();
-        }),
-      );
-      actions.append(
-        button("Cancel", ["wb-axisbtn"], () => {
-          addOpen = false;
-          resetAddDraft();
-          renderAll();
-        }),
-      );
-      form.append(actions);
-      form.append(errorLabel);
-      addArea.append(form);
-      form.append(label(ADD_PLACEHOLDER_NOTE, "wb-note", true));
     }
-    section.append(addArea);
+
     return section;
   }
 

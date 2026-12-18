@@ -6,6 +6,7 @@ import { Gdk, Gtk } from "ags/gtk4";
 import GdkPixbuf from "gi://GdkPixbuf?version=2.0";
 
 const cache = new Map<string, Gdk.Texture>();
+const rasterCache = new Map<string, GdkPixbuf.Pixbuf>();
 let blank: Gdk.Texture | null = null;
 
 /** 1x1 transparent texture for a slot with no art (never ask Rsvg to parse ""). */
@@ -58,6 +59,43 @@ export function textureForSvg(svg: string, size?: number): Gdk.Texture {
     return texture;
   } catch {
     return blankTexture();
+  }
+}
+
+/**
+ * Rasterise an SVG directly to a pixbuf at a target size (aspect preserved).
+ * The shape editor's offscreen ID-buffer pass reads its pixels, so it needs the
+ * Pixbuf itself rather than a Gdk.Texture. Unparseable bytes return null.
+ */
+export function rasterizeSvg(svg: string, size?: number): GdkPixbuf.Pixbuf | null {
+  const text = String(svg ?? "");
+  if (!text.includes("<svg")) return null;
+  const key = size === undefined ? text : `${size}:${text}`;
+  const cached = rasterCache.get(key);
+  if (cached) return cached;
+  try {
+    const loader = new GdkPixbuf.PixbufLoader();
+    if (size !== undefined && size > 0) {
+      loader.connect("size-prepared", (target: GdkPixbuf.PixbufLoader, width: number, height: number) => {
+        const sourceW = Number(width);
+        const sourceH = Number(height);
+        if (!(sourceW > 0) || !(sourceH > 0)) return;
+        const scale = size / Math.max(sourceW, sourceH);
+        target.set_size(
+          Math.max(1, Math.round(sourceW * scale)),
+          Math.max(1, Math.round(sourceH * scale)),
+        );
+      });
+    }
+    loader.write(new TextEncoder().encode(text));
+    loader.close();
+    const pixbuf = loader.get_pixbuf();
+    if (pixbuf === null) return null;
+    if (rasterCache.size > 96) rasterCache.clear();
+    rasterCache.set(key, pixbuf);
+    return pixbuf;
+  } catch {
+    return null;
   }
 }
 
