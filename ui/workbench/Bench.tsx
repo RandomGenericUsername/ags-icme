@@ -1747,7 +1747,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       box.append(label("The places are the bar's rows and every row inside a panel.", "wb-note", true));
       return box;
     }
-    const isBarStrip = selectedSlot.panel.endsWith(":slots");
+    const isBarStrip = slot.panel.endsWith(":slots");
     box.append(label(isBarStrip ? "Bar" : `${selectedConsumerLabel} · ${selectedPanelLabel}`, "wb-ins-meta"));
     const group = engine.groups[slot.group];
     const liveKey = engine.slot(slot.id)?.stateKey;
