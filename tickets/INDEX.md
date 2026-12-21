@@ -36,7 +36,7 @@
 - [REQ-026-state-scope-pins/ticket.md](./REQ-026-state-scope-pins/ticket.md) — Select a state in the drawing manager and pin a placeholder at drawing, style or group scope | `done` | tag: v0.18.6 | links: worktree .worktrees/REQ-026/, branch ticket/REQ-026-state-scope-pins
 - [REQ-027-workbench-scroll-fill/ticket.md](./REQ-027-workbench-scroll-fill/ticket.md) — Make the workbench fill the window and scroll the right pane and drawer | `done` | tag: v0.18.7 | links: worktree .worktrees/REQ-027/, branch ticket/REQ-027-workbench-scroll-fill
 - [REQ-028-persistent-edit-target/ticket.md](./REQ-028-persistent-edit-target/ticket.md) — Persist the edit target so the bench edits the repo checkout, not the spine | `done` | tag: v0.18.10 | links: worktree .worktrees/REQ-028/, branch ticket/REQ-028-persistent-edit-target
-- [REQ-029-style-level-colors/ticket.md](./REQ-029-style-level-colors/ticket.md) — Persist style-level color mappings and apply colors across a style | `in-progress` | links: worktree .worktrees/REQ-029/, branch ticket/REQ-029-style-level-colors
+- [REQ-029-style-level-colors/ticket.md](./REQ-029-style-level-colors/ticket.md) — Persist style-level color mappings and apply colors across a style | `done` | tag: v0.63.0 | links: worktree .worktrees/REQ-029/, branch ticket/REQ-029-style-level-colors
 
 ## Bugs
 
