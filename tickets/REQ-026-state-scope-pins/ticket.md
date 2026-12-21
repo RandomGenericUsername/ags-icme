@@ -114,6 +114,16 @@ Baseline: `main` at `45b3b39` (clean, `v0.18.5`), worktree
 (the Makefile defaults resolve under `.worktrees/`); this is the documented
 local override, not a code change.
 
+## Pivot — 2026-12-21 (owner-directed)
+
+The owner overturned the "no per-style pin level" decision recorded below and
+in `CHANGELOG.md` (v0.18.6). A real persisted `style_mappings[<style>]` layer
+now sits between group and variant mappings (schema_major 3, dotfiles-assets
+v2.1.0; itr v0.7.5 `mapping set/unset --style`; dotfiles-runtime v2.0.3). The
+REQ-026 single-swap staging invariant (one token has one pending scope) stays:
+"All states in this style" becomes one persisted style pin, not a bulk of
+variant pins. See `tickets/REQ-029-style-level-colors/ticket.md`.
+
 ## Deferred
 
 - The composition pin `icme: v0.18.6` belongs to `dotfiles-v3`

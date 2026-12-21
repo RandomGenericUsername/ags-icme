@@ -1,3 +1,13 @@
+## v0.63.0 - 2026-12-21
+
+- **Style-level color rules (`style_mappings`) — REQ-029.** Owner-directed
+  overturn of the v0.18.6 "no per-style pin level" decision (recorded in
+  `tickets/REQ-026-state-scope-pins/ticket.md`): a group may persist
+  `style_mappings: {<style>: {TOKEN: value}}` between group and variant
+  mappings. Applying a color or opacity to a style is one persisted rule plus
+  label normalization, not a bulk of variant pins. Details follow in the
+  implementation commit.
+
 # Changelog
 
 ## v0.18.12 - 2026-12-06
