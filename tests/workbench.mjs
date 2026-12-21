@@ -5,7 +5,15 @@
 
 import fs from "node:fs";
 
-import { Workbench, buildCorpus, isResolved, rowMappings, tokenList } from "../lib/workbench/engine.ts";
+import {
+  Workbench,
+  buildCorpus,
+  colorTokenForRole,
+  isResolved,
+  opacityTokenForAttr,
+  rowMappings,
+  tokenList,
+} from "../lib/workbench/engine.ts";
 import { FALLBACK_PALETTE } from "../lib/workbench/art.ts";
 import { CHROME, deriveSlots } from "../lib/workbench/layout.ts";
 import { panelInventory, panelSlotSites } from "../lib/workbench/descriptor.ts";
@@ -887,6 +895,191 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
     false,
   );
   check("discard restores the bytes", workbench.render("volume", "lowest", "wallpaper"), before);
+}
+
+// ---- color-centric internal token resolver (REQ-150) --------------------
+{
+  const fields = [
+    { token: "COLOR_FOREGROUND", family: "color", value: "" },
+    { token: "COLOR_ACCENT", family: "color", value: "primary" },
+    { token: "OPACITY_ARC_1", family: "opacity", value: "0.5" },
+  ];
+  check(
+    "automatic color resolves to the reserved foreground without a pin",
+    colorTokenForRole({ role: "", fields }),
+    { token: "COLOR_FOREGROUND", pin: false },
+  );
+  check(
+    "a drawing token already mapped to the role is reused without a pin",
+    colorTokenForRole({ role: "primary", fields }),
+    { token: "COLOR_ACCENT", pin: false },
+  );
+  check(
+    "a reserved token is never reused as a role mapping",
+    colorTokenForRole({
+      role: "on_backdrop",
+      fields: [{ token: "COLOR_FOREGROUND", family: "color", value: "on_backdrop" }],
+    }),
+    { token: "COLOR_ON_BACKDROP", pin: true },
+  );
+  check(
+    "an existing group/variant mapping is reused without a pin",
+    colorTokenForRole({
+      role: "error",
+      fields: [{ token: "COLOR_FOREGROUND", family: "color", value: "" }],
+      mappings: [{ token: "COLOR_CAUTION", value: "error" }],
+    }),
+    { token: "COLOR_CAUTION", pin: false },
+  );
+  check(
+    "a new role generates COLOR_<ROLE> with its pin",
+    colorTokenForRole({ role: "error", fields, mappings: [] }),
+    { token: "COLOR_ERROR", pin: true },
+  );
+  check(
+    "a colliding role token gets a numeric suffix",
+    colorTokenForRole({
+      role: "primary",
+      fields: [
+        { token: "COLOR_PRIMARY", family: "color", value: "error" },
+        { token: "COLOR_PRIMARY_2", family: "color", value: "error" },
+      ],
+    }),
+    { token: "COLOR_PRIMARY_3", pin: true },
+  );
+  check(
+    "a group/variant mapping collision also counts",
+    colorTokenForRole({
+      role: "tertiary",
+      fields: [],
+      mappings: [{ token: "COLOR_TERTIARY", value: "primary" }],
+    }),
+    { token: "COLOR_TERTIARY_2", pin: true },
+  );
+}
+{
+  check(
+    "hidden opacity token names its attribute and shape",
+    opacityTokenForAttr({ attr: "fill-opacity", shapeId: 2 }),
+    "OPACITY_FILL_OPACITY_2",
+  );
+  check(
+    "whole-drawing hidden opacity token uses ALL",
+    opacityTokenForAttr({ attr: "stroke-opacity", shapeId: null }),
+    "OPACITY_STROKE_OPACITY_ALL",
+  );
+  check(
+    "hidden opacity token avoids token collisions",
+    opacityTokenForAttr({
+      attr: "opacity",
+      shapeId: 1,
+      used: ["OPACITY_OPACITY_1", "OPACITY_OPACITY_1_2"],
+    }),
+    "OPACITY_OPACITY_1_3",
+  );
+}
+
+// ---- engine reserved-ink guard + color token lookup ----------------------
+{
+  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });
+  const mappedReserved = workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: "COLOR_FOREGROUND",
+    role: "error",
+    pin: false,
+  });
+  check(
+    "reserved ink refuses mapping to a role",
+    [mappedReserved.ok, /cannot be mapped/.test(mappedReserved.reason ?? "")],
+    [false, true],
+  );
+  const pinnedReserved = workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: "COLOR_FOREGROUND",
+    pin: true,
+  });
+  check(
+    "reserved ink refuses a role pin",
+    [pinnedReserved.ok, /without a role pin/.test(pinnedReserved.reason ?? "")],
+    [false, true],
+  );
+  const defaultPinReserved = workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: "COLOR_JOIN",
+  });
+  check(
+    "reserved ink defaults to pinning and is refused",
+    [defaultPinReserved.ok, /without a role pin/.test(defaultPinReserved.reason ?? "")],
+    [false, true],
+  );
+  const automatic = workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: "COLOR_FOREGROUND",
+    pin: false,
+  });
+  check("reserved ink inserts as automatic template ink", [automatic.ok, automatic.shapeIds], [true, [1]]);
+  check(
+    "automatic ink insertion stages a template write with no pin",
+    workbench.writeInstructions().map((write) => write.kind),
+    ["placeholder"],
+  );
+  check(
+    "automatic ink renders the surface role",
+    workbench.render("volume", "lowest", "wallpaper").includes(FALLBACK_PALETTE.on_backdrop),
+    true,
+  );
+}
+{
+  const workbench = new Workbench({ corpus: structuredClone(CORPUS), palette: FALLBACK_PALETTE, layout: SLOTS });
+  const choice = workbench.colorTokenChoice("volume", "lowest", "wallpaper", undefined, "error");
+  check("engine resolves a new role to a fresh internal token", choice, {
+    token: "COLOR_ERROR",
+    pin: true,
+  });
+  const inserted = workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: choice.token,
+    role: "error",
+  });
+  check("the fresh role token inserts and pins", inserted.ok, true);
+  check(
+    "the fresh role token plan is one template write then the pin",
+    workbench.writeInstructions().map((write) => write.kind),
+    ["placeholder", "pin"],
+  );
+  check(
+    "the inserted token renders the chosen role",
+    workbench.render("volume", "lowest", "wallpaper").includes(FALLBACK_PALETTE.error),
+    true,
+  );
+  const reuse = workbench.colorTokenChoice("volume", "lowest", "wallpaper", undefined, "error");
+  check("the same role in the drawing reuses the token without a pin", reuse, {
+    token: "COLOR_ERROR",
+    pin: false,
+  });
+  const updated = workbench.addPlaceholder({
+    group: "volume",
+    variant: "lowest",
+    shapeId: 1,
+    token: reuse.token,
+    pin: reuse.pin,
+  });
+  check("reusing an existing mapping inserts template-only", updated.ok, true);
+  check(
+    "reuse keeps the original pin unchanged",
+    workbench.writeInstructions().filter((write) => write.kind === "pin"),
+    [{ kind: "pin", group: "volume", variant: "lowest", token: "COLOR_ERROR", value: "error" }],
+  );
 }
 
 // ---- state selection + placeholder pin scopes (REQ-026) ------------------

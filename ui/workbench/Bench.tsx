@@ -26,11 +26,10 @@ import {
   saveRouting,
 } from "./Workbench";
 import {
-  OPACITY_TOKENS,
   Workbench,
   artFromShow,
   buildCorpus,
-  type PinScope,
+  opacityTokenForAttr,
 } from "../../lib/workbench/engine.ts";
 import { substitute } from "../../lib/substitute.ts";
 import { TOKEN_ROLES } from "../../lib/workbench/art.ts";
@@ -85,16 +84,6 @@ const SHAPE_HOVER_COLOR = "#8f9ad0";
 const SHAPE_SELECT_COLOR = "#b9c3ff";
 const SHAPE_HOVER_WIDTH = 16;
 const SHAPE_SELECT_WIDTH = 28;
-
-const PIN_SCOPES: ReadonlyArray<{ value: PinScope; label: string; hint: string }> = [
-  { value: "drawing", label: "This drawing", hint: "Only this one drawing (this state + this style)." },
-  { value: "style", label: "All states in this style", hint: "Every state that uses this style; other styles stay unchanged." },
-  { value: "group", label: "All variants", hint: "Every drawing of this icon, across all states and styles." },
-];
-
-function pinScopeLabel(scope: PinScope): string {
-  return PIN_SCOPES.find((entry) => entry.value === scope)?.label ?? scope;
-}
 
 function button(text: string, css: string | string[], onClick: () => void): Gtk.Button {
   const control = new Gtk.Button({ label: text, css_classes: Array.isArray(css) ? css : [css] });
@@ -160,6 +149,199 @@ function readSvgDirectory(dir: string): { ok: true; entries: SvgPickerEntry[] } 
   return { ok: true, entries: [...folders, ...files] };
 }
 
+type TokenFieldLike = { token: string; family?: string; value: string };
+
+type ShapeColorState =
+  | { kind: "automatic" }
+  | { kind: "role"; role: string }
+  | { kind: "computed" }
+  | { kind: "fixed"; literal: string };
+
+interface ShapeOpacityEntry {
+  attr: OpacityAttr;
+  token: string;
+  value: string;
+}
+
+function isAutomaticInkToken(token: string | null): boolean {
+  return token === "COLOR_FOREGROUND" || token === "COLOR_JOIN";
+}
+
+function shapeAttrValue(element: string, attr: string): string | null {
+  const match = new RegExp(`\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(element);
+  return match ? (match[1] ?? match[2] ?? null) : null;
+}
+
+function opacityPlaceholderToken(raw: string | null): string | null {
+  if (raw === null) return null;
+  const match = /\{\{(\w+)\}\}/.exec(raw);
+  return match ? match[1] : null;
+}
+
+function shapeOpacityOn(shape: ShapeInfo, fields: ReadonlyArray<TokenFieldLike>): ShapeOpacityEntry[] {
+  const entries: ShapeOpacityEntry[] = [];
+  for (const attr of OPACITY_ATTRS) {
+    const token = opacityPlaceholderToken(shapeAttrValue(shape.element, attr));
+    if (token === null) continue;
+    const field = fields.find(
+      (entry) => entry.token === token && (entry.family === undefined || entry.family === "opacity"),
+    );
+    entries.push({ attr, token, value: field?.value ?? "1" });
+  }
+  return entries;
+}
+
+function shapeInitialOpacity(
+  shape: ShapeInfo,
+  fields: ReadonlyArray<TokenFieldLike>,
+): { attr: OpacityAttr; value: string } | null {
+  const placeholders = shapeOpacityOn(shape, fields);
+  if (placeholders.length > 0) return { attr: placeholders[0].attr, value: placeholders[0].value };
+  for (const attr of OPACITY_ATTRS) {
+    const raw = shapeAttrValue(shape.element, attr);
+    if (raw === null || opacityPlaceholderToken(raw) !== null) continue;
+    const trimmed = raw.trim();
+    if (trimmed === "") continue;
+    const number = Number(trimmed);
+    if (Number.isFinite(number) && number >= 0 && number <= 1) return { attr, value: trimmed };
+  }
+  return null;
+}
+
+function shapeOpacityValueOn(
+  shape: ShapeInfo,
+  attr: OpacityAttr,
+  fields: ReadonlyArray<TokenFieldLike>,
+): string | null {
+  const raw = shapeAttrValue(shape.element, attr);
+  if (raw === null) return null;
+  const token = opacityPlaceholderToken(raw);
+  if (token !== null) {
+    const field = fields.find((entry) => entry.token === token);
+    return field?.value ?? "1";
+  }
+  const trimmed = raw.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+function shapeColorState(shape: ShapeInfo, fields: ReadonlyArray<TokenFieldLike>): ShapeColorState {
+  if (shape.placeholder === null) return { kind: "fixed", literal: shape.literal ?? "none" };
+  if (isAutomaticInkToken(shape.placeholder)) return { kind: "automatic" };
+  const field = fields.find(
+    (entry) =>
+      entry.token === shape.placeholder && (entry.family === undefined || entry.family === "color"),
+  );
+  if (field !== undefined && field.value !== "") return { kind: "role", role: field.value };
+  return { kind: "computed" };
+}
+
+function fixedLiteralLabel(literal: string): string {
+  return literal === "" || literal === "none" ? "no color" : literal;
+}
+
+function colorStateLabel(state: ShapeColorState): string {
+  switch (state.kind) {
+    case "automatic":
+      return "automatic surface ink";
+    case "role":
+      return state.role;
+    case "computed":
+      return "computed";
+    case "fixed":
+      return fixedLiteralLabel(state.literal);
+  }
+}
+
+function colorStateBadge(state: ShapeColorState): string {
+  switch (state.kind) {
+    case "automatic":
+      return "automatic surface ink";
+    case "role":
+      return `color: ${state.role}`;
+    case "computed":
+      return "computed";
+    case "fixed":
+      return `fixed color — ${fixedLiteralLabel(state.literal)}`;
+  }
+}
+
+function shapeColorSummary(
+  shape: ShapeInfo,
+  fields: ReadonlyArray<TokenFieldLike>,
+): { text: string; muted: boolean } {
+  const state = shapeColorState(shape, fields);
+  let text: string;
+  switch (state.kind) {
+    case "automatic":
+      text = "automatic surface ink";
+      break;
+    case "role":
+      text = `color: ${state.role}`;
+      break;
+    case "computed":
+      text = "computed";
+      break;
+    case "fixed":
+      text = `fixed ${fixedLiteralLabel(state.literal)}`;
+      break;
+  }
+  for (const opacity of shapeOpacityOn(shape, fields)) {
+    text += ` · opacity ${opacity.value}`;
+  }
+  return { text, muted: state.kind === "fixed" || state.kind === "computed" };
+}
+
+function pendingColorMatches(state: ShapeColorState, pending: string | null): boolean {
+  if (pending === null) return false;
+  if (pending === "") return state.kind === "automatic";
+  return state.kind === "role" && state.role === pending;
+}
+
+function colorAfterLine(args: {
+  whole: boolean;
+  shapeId?: number;
+  state?: ShapeColorState;
+  pending: string | null;
+  already: boolean;
+}): string {
+  const { whole, shapeId, state, pending, already } = args;
+  if (pending === null) {
+    return whole
+      ? "Pick a color above to apply it to every painted shape."
+      : `Pick a color above to apply it to Shape ${shapeId ?? ""}.`;
+  }
+  if (already) {
+    if (whole) {
+      return pending === ""
+        ? "Every painted shape already uses automatic surface ink."
+        : `Every painted shape already paints ${pending}.`;
+    }
+    return pending === ""
+      ? `Shape ${shapeId} already uses automatic surface ink.`
+      : `Shape ${shapeId} already paints ${pending}.`;
+  }
+  if (whole) {
+    return pending === ""
+      ? "After applying: every painted shape will use automatic surface ink."
+      : `After applying: every painted shape will paint ${pending}.`;
+  }
+  if (state === undefined || shapeId === undefined) {
+    return pending === "" ? "After applying: automatic surface ink." : `After applying: ${pending}.`;
+  }
+  if (pending === "") {
+    return state.kind === "role"
+      ? `After applying: Shape ${shapeId} changes from ${state.role} to automatic surface ink.`
+      : `After applying: Shape ${shapeId} will use automatic surface ink.`;
+  }
+  if (state.kind === "role") {
+    return `After applying: Shape ${shapeId} changes from ${state.role} to ${pending}.`;
+  }
+  if (state.kind === "automatic") {
+    return `After applying: Shape ${shapeId} changes from automatic surface ink to ${pending}.`;
+  }
+  return `After applying: Shape ${shapeId} will paint ${pending}.`;
+}
+
 export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let descriptor = readWorkbenchDescriptor();
   let manifestLoad = loadConsumerManifests(readManifestFiles().files);
@@ -196,26 +378,25 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let svgPickerInput = "";
   let svgPickerError = "";
   let svgPickerEntries: SvgPickerEntry[] = [];
-  /** UI-only scope choice for a computed placeholder before its role is picked. */
-  const pendingScopes: Record<string, PinScope> = {};
   /**
    * Graphical shape editor state for the selected drawing: null = no shape,
    * "all" = the whole drawing, number = one shape id.
    */
   let shapeSelection: "all" | number | null = null;
   let addDrawingKey = "";
-  let addToken = "COLOR_HIGHLIGHT";
+  /** Color/opacity editor tab. */
   let addMode: "color" | "opacity" = "color";
-  let addRole = "on_surface";
+  /**
+   * Pending color choice for the selected target: null = none picked yet,
+   * "" = automatic surface ink, else a palette role. Preserved across Apply
+   * so the chosen color stays highlighted.
+   */
+  let pendingColor: string | null = null;
   let addAttr: OpacityAttr = "fill-opacity";
   let addValue = "0.5";
   let addError = "";
-  /** Standard placeholder names and their default roles, read from defaults.yaml. */
-  let placeholderDefaults: Record<string, string> = {
-    COLOR_BACKGROUND: "surface",
-    COLOR_SECONDARY: "secondary",
-    COLOR_ACCENT: "primary",
-  };
+  /** Selection identity the pending choices were initialized for. */
+  let editorSelectionKey = "";
   /** Offscreen ID-buffer pixbufs keyed by the raw template bytes. */
   const shapeIdCache = new Map<string, GdkPixbuf.Pixbuf | null>();
   /**
@@ -269,12 +450,12 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
 
   function resetAddDraft(): void {
     shapeSelection = null;
-    addToken = "COLOR_HIGHLIGHT";
     addMode = "color";
-    addRole = "on_surface";
+    pendingColor = null;
     addAttr = "fill-opacity";
     addValue = "0.5";
     addError = "";
+    editorSelectionKey = "";
   }
 
   function idPixbufFor(template: string): GdkPixbuf.Pixbuf | null {
@@ -289,21 +470,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       shapeIdCache.set(template, null);
       return null;
     }
-  }
-
-  function shapeTokens(shape: ShapeInfo): string[] {
-    const tokens = new Set<string>();
-    if (shape.placeholder !== null) tokens.add(shape.placeholder);
-    for (const match of shape.element.matchAll(/\{\{(\w+)\}\}/g)) tokens.add(match[1]);
-    return [...tokens];
-  }
-
-  function shapePaintSummary(shape: ShapeInfo): { text: string; bare: boolean } {
-    const tokens = shapeTokens(shape);
-    if (tokens.length > 0) {
-      return { text: tokens.map((token) => `{{${token}}}`).join(" · "), bare: false };
-    }
-    return { text: `bare ${shape.literal ?? "none"}`, bare: true };
   }
 
   const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ["wb-root"], hexpand: true, vexpand: true });
@@ -614,23 +780,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const art = loaded ? artFromShow(loaded) : {};
       const vocabulary = manifestText(vocabularyPathFor(current.iconsYaml));
       engine.setRoleVocabulary(vocabulary === null ? [] : parseVocabularyRoles(vocabulary) ?? []);
-      const defaultsText = manifestText(
-        `${GLib.path_get_dirname(current.iconsYaml)}/defaults.yaml`,
-      );
-      if (defaultsText !== null) {
-        const parsedDefaults: Record<string, string> = {};
-        for (const rawLine of defaultsText.split("\n")) {
-          const match = /^\s{2}(COLOR_[A-Z0-9_]+):\s*([a-z][a-z0-9_]*)\s*$/.exec(rawLine);
-          if (match !== null) parsedDefaults[match[1]] = match[2];
-        }
-        if (Object.keys(parsedDefaults).length > 0) placeholderDefaults = parsedDefaults;
-      } else {
-        placeholderDefaults = {
-          COLOR_BACKGROUND: "surface",
-          COLOR_SECONDARY: "secondary",
-          COLOR_ACCENT: "primary",
-        };
-      }
       engine.setCorpus(buildCorpus(rows, art));
       engine.captureSnapshot(current.iconsYaml, current.templateRoot);
     } catch (error) {
@@ -2007,33 +2156,10 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   /**
-   * The placeholders of ONE drawing (REQ-150): the tokens its template paints
-   * with, each pointing at a palette role (raw names), an opacity value, or
-   * the computed surface ink. Edits stage through the engine's scoped pins.
+   * The color-centric shape editor of ONE drawing (REQ-150): pick a shape,
+   * see the color it currently paints with, and apply a palette color or an
+   * opacity value. Token names and role overrides stay internal.
    */
-  /** Standard + icon-used color placeholder names paired with their default roles. */
-  function colorPlaceholderSuggestions(groupId: string): Array<{ token: string; role: string }> {
-    const merged = new Map<string, string>();
-    for (const [token, role] of Object.entries(placeholderDefaults)) merged.set(token, role);
-    const group = engine.groups[groupId];
-    for (const [token, role] of Object.entries(group?.groupPins ?? {})) {
-      if (/^COLOR_[A-Z0-9_]+$/.test(token) && token !== "COLOR_FOREGROUND" && token !== "COLOR_JOIN") {
-        merged.set(token, role);
-      }
-    }
-    for (const row of Object.values(group?.variants ?? {})) {
-      for (const [token, role] of Object.entries(row.pins)) {
-        if (/^COLOR_[A-Z0-9_]+$/.test(token) && token !== "COLOR_FOREGROUND" && token !== "COLOR_JOIN") {
-          merged.set(token, role);
-        }
-      }
-    }
-    merged.delete("COLOR_FOREGROUND");
-    merged.delete("COLOR_JOIN");
-    const ordered = [...merged.entries()].sort(([a], [b]) => a.localeCompare(b));
-    return ordered.slice(0, 8).map(([token, role]) => ({ token, role }));
-  }
-
   function placeholdersSection(groupId: string): Gtk.Widget {
     const section = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ["wb-ins-section"] });
     const states = engine.stateKeys(groupId);
@@ -2042,7 +2168,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     selectedState = state;
     const cell = engine.tilesForStyle(groupId, selectedStyle).find((entry) => entry.state === state);
     const variant = cell !== undefined && cell.hasRow ? cell.variant : "";
-    section.append(label(`Placeholders — ${friendlyName(groupId)} · ${state} · ${selectedStyle}`, "wb-ins-title"));
+    section.append(label(`Colors — ${friendlyName(groupId)} · ${state} · ${selectedStyle}`, "wb-ins-title"));
     const pills = new Gtk.Box({ spacing: 4, css_classes: ["wb-axis"] });
     for (const candidate of states) {
       const pill = new Gtk.Button({ label: candidate, css_classes: ["wb-axisbtn", ...(candidate === state ? ["wb-sel"] : [])] });
@@ -2056,7 +2182,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     section.append(pills);
     if (variant === "" || engine.groups[groupId]?.variants[variant] === undefined) {
       section.append(
-        label("This drawing is not drawn yet — it has no placeholders to select.", "wb-note", true),
+        label("This drawing is not drawn yet — it has no colors to select.", "wb-note", true),
       );
       return section;
     }
@@ -2068,7 +2194,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const fields = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
     section.append(
       label(
-        "Click a shape in the drawing to select it. Hover highlights the shape; the selection outline stays while you choose how it should be painted.",
+        "Click a shape in the drawing to select it. Pick the color it should paint with.",
         "wb-pe-sub",
         true,
       ),
@@ -2080,6 +2206,36 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const shapes = hasTemplate ? extractShapes(rawTemplate) : [];
     if (typeof shapeSelection === "number" && !shapes.some((shape) => shape.id === shapeSelection)) {
       shapeSelection = null;
+    }
+    const selectionKey = `${drawingKey}|${
+      shapeSelection === null ? "none" : shapeSelection === "all" ? "all" : `shape:${shapeSelection}`
+    }`;
+    if (editorSelectionKey !== selectionKey) {
+      editorSelectionKey = selectionKey;
+      addError = "";
+      if (typeof shapeSelection === "number") {
+        const selectedNow = shapes.find((shape) => shape.id === shapeSelection);
+        if (selectedNow !== undefined) {
+          const colorStateNow = shapeColorState(selectedNow, fields);
+          pendingColor =
+            colorStateNow.kind === "automatic"
+              ? ""
+              : colorStateNow.kind === "role"
+                ? colorStateNow.role
+                : null;
+          const opacityNow = shapeInitialOpacity(selectedNow, fields);
+          addAttr = opacityNow?.attr ?? "fill-opacity";
+          addValue = opacityNow?.value ?? "0.5";
+        } else {
+          pendingColor = null;
+          addAttr = "fill-opacity";
+          addValue = "0.5";
+        }
+      } else {
+        pendingColor = null;
+        addAttr = "fill-opacity";
+        addValue = "0.5";
+      }
     }
     const visibleBase = hasTemplate
       ? withHatchDefs(engine.renderState(groupId, state, variant, "wallpaper", selectedStyle))
@@ -2234,7 +2390,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       shapeList.append(label("No shapes in this drawing.", "wb-pe-shapes-empty", true));
     } else {
       for (const shape of shapes) {
-        const summary = shapePaintSummary(shape);
+        const summary = shapeColorSummary(shape, fields);
         const row = new Gtk.Button({
           css_classes: ["wb-pe-shape-row", ...(shapeSelection === shape.id ? ["wb-sel"] : [])],
         });
@@ -2244,7 +2400,10 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         line.set_hexpand(true);
         line.append(label(`Shape ${shape.id}`, "wb-pe-shape-sid"));
         line.append(label(shape.tag, "wb-pe-shape-tag"));
-        const summaryLabel = label(summary.text, summary.bare ? "wb-pe-shape-bare" : "wb-pe-shape-tok");
+        const summaryLabel = label(
+          summary.text,
+          summary.muted ? "wb-pe-shape-bare" : "wb-pe-shape-tok",
+        );
         summaryLabel.set_hexpand(true);
         summaryLabel.set_ellipsize(Pango.EllipsizeMode.END);
         line.append(summaryLabel);
@@ -2293,7 +2452,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       hintBox.set_margin_top(10);
       hintBox.append(
         label(
-          "Whole drawing applies the same placeholder to every painted shape at once — useful for a simple single-color icon.",
+          "Whole drawing applies the same color or opacity to every painted shape at once — useful for a simple single-color icon.",
           "wb-pe-note",
           true,
         ),
@@ -2308,6 +2467,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       const whole = selection === "all";
       const shape = typeof selection === "number" ? shapes.find((entry) => entry.id === selection) : undefined;
       if (!whole && shape === undefined) return buildEmptyAssign();
+      const colorState = shape !== undefined ? shapeColorState(shape, fields) : undefined;
+      const shapeOpacities = shape !== undefined ? shapeOpacityOn(shape, fields) : [];
       const assign = new Gtk.Box({
         orientation: Gtk.Orientation.VERTICAL,
         css_classes: ["wb-pe-assign"],
@@ -2322,26 +2483,19 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         header.append(label("every painted shape", "wb-pe-badge"));
         assign.append(header);
         const line = label(
-          `Applies the placeholder to all ${paintedCount} painted shapes.`,
+          `Applies the chosen color or opacity to all ${paintedCount} painted shapes.`,
           "wb-pe-paint-text",
           true,
         );
         line.set_margin_bottom(10);
         assign.append(line);
       } else {
-        if (shape === undefined) return buildEmptyAssign();
-        const reservedInk = shape.placeholder === "COLOR_FOREGROUND" || shape.placeholder === "COLOR_JOIN";
+        if (shape === undefined || colorState === undefined) return buildEmptyAssign();
         header.append(label(`Shape ${shape.id} · ${shape.tag}`, "wb-pe-assign-title"));
         header.append(
           label(
-            shape.placeholder === null
-              ? "bare shape — no placeholder"
-              : reservedInk
-                ? "automatic surface ink"
-                : `has {{${shape.placeholder}}}`,
-            shape.placeholder === null
-              ? "wb-pe-badge wb-pe-badge-warn"
-              : "wb-pe-badge",
+            colorStateBadge(colorState),
+            colorState.kind === "fixed" ? "wb-pe-badge wb-pe-badge-warn" : "wb-pe-badge",
           ),
         );
         assign.append(header);
@@ -2357,34 +2511,40 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           css_classes: ["wb-pe-paint-row"],
         });
         paintRow.append(label("Paints with", "wb-pe-paint-label"));
-        const tokens = shapeTokens(shape);
-        const opacityTokens = tokens.filter((token) => token.startsWith("OPACITY_"));
-        if (shape.placeholder !== null) {
-          paintRow.append(label(`{{${shape.placeholder}}}`, "wb-pe-paint-code"));
+        if (colorState.kind === "role") {
+          paintRow.append(roleDot(roleColorFor(colorState.role)));
+          paintRow.append(label(colorState.role, "wb-pe-paint-code"));
+        } else if (colorState.kind === "automatic") {
+          paintRow.append(roleDot(roleColorFor("")));
+          paintRow.append(label("automatic surface ink", "wb-pe-paint-code"));
+        } else if (colorState.kind === "computed") {
+          paintRow.append(label("computed", "wb-pe-paint-code"));
         } else {
-          paintRow.append(label(shape.literal ?? "none", "wb-pe-paint-code wb-pe-paint-bare"));
-        }
-        if (opacityTokens.length > 0) {
-          paintRow.append(label("· opacity", "wb-pe-paint-label"));
-          for (const token of opacityTokens) {
-            paintRow.append(label(`{{${token}}}`, "wb-pe-paint-code"));
+          if (/^#[0-9a-fA-F]{6}$/.test(colorState.literal)) {
+            paintRow.append(roleDot(roleColorFor(colorState.literal)));
           }
+          paintRow.append(label(`fixed ${fixedLiteralLabel(colorState.literal)}`, "wb-pe-paint-code wb-pe-paint-bare"));
+        }
+        for (const opacity of shapeOpacities) {
+          paintRow.append(label(`· opacity ${opacity.value}`, "wb-pe-paint-label"));
         }
         paint.append(paintRow);
-        let note = "";
+        let note: string;
         if (shape.inheritedFromGroup !== undefined) {
           note =
             shape.placeholder === null
-              ? "inherited from an ancestor <g>; add the paint attribute on the shape in the source art first"
-              : "inherited from an ancestor <g> — assigning a new color cannot override it; opacity keeps it";
-        } else if (shape.placeholder === null) {
-          note = "This shape paints with a fixed color. Adding a color placeholder below replaces that color on this shape.";
-        } else if (reservedInk) {
-          note = `This shape is painted with {{${shape.placeholder}}} — automatic surface ink supplied by the surface, not a palette role. Adding a color placeholder below replaces it on this shape with the role you pick.`;
+              ? "Paint is inherited from an ancestor group; add the paint attribute in the source art first."
+              : "Paint is inherited from an ancestor group — assigning a new color cannot override it; opacity keeps it.";
+        } else if (colorState.kind === "automatic") {
+          note = "This shape uses the automatic surface ink. Pick a color below to give this shape its own color.";
+        } else if (colorState.kind === "fixed") {
+          note = "This shape paints with a fixed color. Pick a color below to replace it.";
+        } else if (colorState.kind === "role") {
+          note = `This shape paints with ${colorState.role}. Pick another color below to change it.`;
         } else {
-          note = `This shape is painted with {{${shape.placeholder}}}. Adding a color placeholder below replaces that token on this shape; any opacity tokens stay.`;
+          note = "This shape's color is computed. Pick a color below to change it.";
         }
-        if (note !== "") paint.append(label(note, "wb-pe-paint-note", true));
+        paint.append(label(note, "wb-pe-paint-note", true));
         assign.append(paint);
       }
 
@@ -2396,18 +2556,12 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       modeTabs.set_halign(Gtk.Align.START);
       for (const mode of ["color", "opacity"] as const) {
         const tab = new Gtk.Button({
-          label: mode === "color" ? "Color placeholder" : "Opacity placeholder",
+          label: mode === "color" ? "Color" : "Opacity",
           css_classes: ["wb-pe-mode-tab", ...(addMode === mode ? ["wb-sel"] : [])],
         });
         tab.connect("clicked", () => {
           if (addMode === mode) return;
           addMode = mode;
-          const upper = addToken.trim().toUpperCase();
-          if (mode === "color") {
-            if (!upper.startsWith("COLOR_")) addToken = "COLOR_HIGHLIGHT";
-          } else if (!upper.startsWith("OPACITY_")) {
-            addToken = "OPACITY_DIM";
-          }
           addError = "";
           renderAll();
         });
@@ -2417,106 +2571,40 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       assign.append(
         label(
           addMode === "color"
-            ? "Replaces this shape's paint with a palette role chosen by name from the color provider."
+            ? "Paints the shape with a palette color, or the automatic surface ink supplied by the surface."
             : "Controls how transparent this shape is with a number from 0 to 1. The shape keeps its current paint color.",
           "wb-pe-mode-note",
           true,
         ),
       );
 
-      const tokenField = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
-      tokenField.add_css_class("wb-pe-form-row");
-      tokenField.append(label("Placeholder token name", "wb-pe-field-label"));
-      const tokenEntry = new Gtk.Entry({
-        text: addToken,
-        hexpand: true,
-        css_classes: ["wb-pe-input"],
-      });
-      tokenEntry.connect("changed", () => {
-        addToken = tokenEntry.get_text();
-        addError = "";
-      });
-      tokenEntry.connect("activate", () => {
-        addToken = tokenEntry.get_text();
-        addError = "";
-        renderAll();
-      });
-      tokenField.append(tokenEntry);
-      const quick = new Gtk.Box({
-        orientation: Gtk.Orientation.HORIZONTAL,
-        spacing: 4,
-        css_classes: ["wb-pe-quick"],
-      });
-      const quickSuggestions =
-        addMode === "color"
-          ? colorPlaceholderSuggestions(groupId)
-          : OPACITY_TOKENS.map((token) => ({ token, role: "" }));
-      for (const suggestion of quickSuggestions) {
-        const chip = new Gtk.Button({
-          label: suggestion.token,
+      let valueEntry: Gtk.Entry | null = null;
+      if (addMode === "color") {
+        const colorSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
+        colorSection.add_css_class("wb-pe-form-row");
+        colorSection.append(label("Color", "wb-pe-field-label"));
+        const autoButton = new Gtk.Button({
           css_classes: [
-            "wb-pe-chip",
-            ...(addToken.trim().toUpperCase() === suggestion.token ? ["wb-sel"] : []),
+            "wb-pe-role",
+            "wb-pe-auto-option",
+            ...(pendingColor === "" ? ["wb-sel"] : []),
           ],
         });
-        chip.connect("clicked", () => {
-          addToken = suggestion.token;
-          if (addMode === "color" && suggestion.role !== "") {
-            const usable = engine.roleOptions().some(
-              (option) => option.role === suggestion.role && option.available,
-            );
-            if (usable) addRole = suggestion.role;
-          }
+        autoButton.set_hexpand(true);
+        autoButton.set_halign(Gtk.Align.FILL);
+        const autoContent = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+        autoContent.append(roleDot(roleColorFor("")));
+        autoContent.append(label("Automatic surface ink", "wb-pe-role-name"));
+        autoButton.set_child(autoContent);
+        autoButton.connect("clicked", () => {
+          pendingColor = "";
           addError = "";
           renderAll();
         });
-        quick.append(chip);
-      }
-      tokenField.append(quick);
-      assign.append(tokenField);
-
-      const existingColorField =
-        addMode === "color"
-          ? fields.find((entry) => entry.family === "color" && entry.token === addToken.trim().toUpperCase())
-          : undefined;
-      const existingOpacityField =
-        addMode === "opacity"
-          ? fields.find((entry) => entry.family === "opacity" && entry.token === addToken.trim().toUpperCase())
-          : undefined;
-      let valueEntry: Gtk.Entry | null = null;
-      if (addMode === "color" && existingColorField !== undefined) {
-        const existingSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 5 });
-        existingSection.add_css_class("wb-pe-form-row");
-        existingSection.append(label("Placeholder already in this drawing", "wb-pe-field-label"));
-        const mappingRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 7 });
-        const roleColor = roleColorFor(existingColorField.value);
-        mappingRow.append(roleDot(roleColor));
-        mappingRow.append(label(`{{${existingColorField.token}}}`, "wb-pe-paint-code"));
-        mappingRow.append(label("maps to", "wb-pe-paint-label"));
-        mappingRow.append(label(existingColorField.value === "" ? "computed" : existingColorField.value, "wb-pe-paint-code"));
-        existingSection.append(mappingRow);
-        existingSection.append(
-          label(
-            "This placeholder is already listed below. Adding it to a shape reuses that mapping and leaves its color and scope unchanged. To change its color or scope, edit it in Existing placeholders below.",
-            "wb-pe-tiny",
-            true,
-          ),
-        );
-        assign.append(existingSection);
-      } else if (addMode === "color") {
-        const roleOptions = engine.roleOptions().filter((option) => option.role !== "");
-        const usableRoles = roleOptions.filter((option) => option.available);
-        if (!usableRoles.some((option) => option.role === addRole)) {
-          addRole =
-            usableRoles.find((option) => option.role === "on_surface")?.role ??
-            usableRoles[0]?.role ??
-            "on_surface";
-        }
-        const roleSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
-        roleSection.add_css_class("wb-pe-form-row");
-        roleSection.append(label("Role from the color provider", "wb-pe-field-label"));
+        colorSection.append(autoButton);
+        const roleOptions = engine.roleOptions(pendingColor ?? "").filter((option) => option.role !== "");
         if (roleOptions.length === 0) {
-          roleSection.append(label("No palette roles are available in the current skin.", "wb-pe-tiny", true));
+          colorSection.append(label("No palette roles are available in the current skin.", "wb-pe-tiny", true));
         } else {
           const roleGrid = new Gtk.Grid({
             column_spacing: 5,
@@ -2530,7 +2618,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             const roleButton = new Gtk.Button({
               css_classes: [
                 "wb-pe-role",
-                ...(option.role === addRole ? ["wb-sel"] : []),
+                ...(pendingColor === option.role ? ["wb-sel"] : []),
                 ...(option.available ? [] : ["wb-pe-role-unavailable"]),
               ],
             });
@@ -2549,7 +2637,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             roleButton.set_child(content);
             roleButton.connect("clicked", () => {
               if (!option.available) return;
-              addRole = option.role;
+              pendingColor = option.role;
               addError = "";
               renderAll();
             });
@@ -2567,16 +2655,16 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           });
           roleScroll.set_size_request(-1, 280);
           roleScroll.set_child(roleGrid);
-          roleSection.append(roleScroll);
+          colorSection.append(roleScroll);
         }
-        roleSection.append(
+        colorSection.append(
           label(
             "The live color of this role is shown by the swatch. The provider supplies the actual color.",
             "wb-pe-tiny",
             true,
           ),
         );
-        assign.append(roleSection);
+        assign.append(colorSection);
       } else {
         const attrSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
         attrSection.add_css_class("wb-pe-form-row");
@@ -2602,86 +2690,99 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         assign.append(attrSection);
         const valueSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
         valueSection.add_css_class("wb-pe-form-row");
-        if (existingOpacityField !== undefined) {
-          valueSection.append(label("Placeholder already in this drawing", "wb-pe-field-label"));
-          const existingRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 5 });
-          existingRow.append(label(`{{${existingOpacityField.token}}}`, "wb-pe-paint-code"));
-          existingRow.append(label("=", "wb-pe-paint-label"));
-          existingRow.append(label(existingOpacityField.value === "" ? "computed" : existingOpacityField.value, "wb-pe-paint-code"));
-          valueSection.append(existingRow);
-          valueSection.append(
-            label(
-              "Adding this placeholder to a shape keeps its value and scope unchanged. To change the value or scope, edit it in Existing placeholders below.",
-              "wb-pe-tiny",
-              true,
-            ),
-          );
-        } else {
-          valueSection.append(label("Value (0 to 1)", "wb-pe-field-label"));
-          const valueInput = new Gtk.Entry({
-            text: addValue,
-            width_chars: 8,
-            css_classes: ["wb-pe-input", "wb-pe-value"],
-          });
-          valueInput.set_halign(Gtk.Align.START);
-          valueInput.set_size_request(130, -1);
-          valueInput.connect("changed", () => {
-            addValue = valueInput.get_text();
-            addError = "";
-          });
-          valueEntry = valueInput;
-          valueSection.append(valueInput);
-        }
+        valueSection.append(label("Value (0 to 1)", "wb-pe-field-label"));
+        const valueInput = new Gtk.Entry({
+          text: addValue,
+          width_chars: 8,
+          css_classes: ["wb-pe-input", "wb-pe-value"],
+        });
+        valueInput.set_halign(Gtk.Align.START);
+        valueInput.set_size_request(130, -1);
+        valueInput.connect("changed", () => {
+          addValue = valueInput.get_text();
+          addError = "";
+        });
+        valueEntry = valueInput;
+        valueSection.append(valueInput);
         assign.append(valueSection);
       }
 
-      const tokenPreview = addToken.trim().toUpperCase() || (addMode === "color" ? "COLOR_*" : "OPACITY_*");
-      const liveExistingColorField =
-        addMode === "color"
-          ? fields.find((entry) => entry.family === "color" && entry.token === tokenPreview)
-          : undefined;
-      const liveExistingOpacityField =
-        addMode === "opacity"
-          ? fields.find((entry) => entry.family === "opacity" && entry.token === tokenPreview)
-          : undefined;
+      const liveOpacity = (valueEntry?.get_text() ?? addValue).trim();
+      const opacityNumber = Number(liveOpacity);
+      const opacityValid =
+        liveOpacity !== "" && Number.isFinite(opacityNumber) && opacityNumber >= 0 && opacityNumber <= 1;
       let afterText = "";
+      let applyLabel = "";
+      let applyEnabled = true;
       if (addMode === "color") {
-        const existingNote =
-          liveExistingColorField !== undefined
-            ? `using this drawing's existing mapping${liveExistingColorField.value === "" ? "" : ` (${liveExistingColorField.value})`} — its color and scope stay unchanged (edit below)`
-            : `mapping to ${addRole}`;
         if (whole) {
-          const anyTemplated = shapes.some((entry) => entry.placeholder !== null);
-          afterText = `After applying: every painted shape will paint with {{${tokenPreview}}} ${existingNote} instead of its current color${anyTemplated ? " token" : ""}.`;
-        } else if (shape !== undefined) {
-          if (shape.placeholder !== null) {
-            const oldLabel =
-              shape.placeholder === "COLOR_FOREGROUND" || shape.placeholder === "COLOR_JOIN"
-                ? `automatic surface ink ({{${shape.placeholder}}})`
-                : `{{${shape.placeholder}}}`;
-            afterText = `After applying: Shape ${shape.id} will paint with {{${tokenPreview}}} ${existingNote}, replacing ${oldLabel}.`;
-          } else {
-            afterText = `After applying: Shape ${shape.id} will paint with {{${tokenPreview}}} ${existingNote}, replacing its fixed color ${shape.literal ?? "none"}.`;
-          }
+          const targets = shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null);
+          const already =
+            pendingColor !== null &&
+            targets.length > 0 &&
+            targets.every((entry) => pendingColorMatches(shapeColorState(entry, fields), pendingColor));
+          afterText = colorAfterLine({ whole: true, pending: pendingColor, already });
+        } else if (shape !== undefined && colorState !== undefined) {
+          const already = pendingColor !== null && pendingColorMatches(colorState, pendingColor);
+          afterText = colorAfterLine({
+            whole: false,
+            shapeId: shape.id,
+            state: colorState,
+            pending: pendingColor,
+            already,
+          });
+        }
+        const colorText = pendingColor === "" ? "automatic surface ink" : pendingColor ?? "a color";
+        if (pendingColor === null) {
+          applyLabel = whole ? "Pick a color for every shape" : `Pick a color for Shape ${shape?.id ?? ""}`;
+          applyEnabled = false;
+        } else {
+          applyLabel = whole
+            ? `Apply ${colorText} to every shape`
+            : `Apply ${colorText} to Shape ${shape?.id ?? ""}`;
         }
       } else {
-        const opacityNow =
-          liveExistingOpacityField !== undefined
-            ? liveExistingOpacityField.value
-            : (valueEntry?.get_text() ?? addValue).trim() || addValue;
-        const existingNote =
-          liveExistingOpacityField !== undefined
-            ? " — its value and scope stay unchanged (edit below)"
-            : "";
-        if (shape !== undefined) {
-          const colorDesc =
-            shape.placeholder !== null
-              ? `Its color {{${shape.placeholder}}} stays.`
-              : "Its fixed color stays.";
-          afterText = `After applying: Shape ${shape.id} gets {{${tokenPreview}}} = ${opacityNow} on ${addAttr}${existingNote}. ${colorDesc}`;
-        } else {
-          afterText = `After applying: every painted shape gets {{${tokenPreview}}} = ${opacityNow} on ${addAttr}${existingNote}; colors stay.`;
+        const opacityText = liveOpacity === "" ? "…" : liveOpacity;
+        if (whole) {
+          const targets = shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null);
+          const already =
+            opacityValid &&
+            targets.length > 0 &&
+            targets.every((entry) => {
+              const current = shapeOpacityValueOn(entry, addAttr, fields);
+              return (
+                current !== null &&
+                Number.isFinite(Number(current)) &&
+                Number(current) === opacityNumber
+              );
+            });
+          afterText = !opacityValid
+            ? "Enter an opacity value from 0 to 1."
+            : already
+              ? `Every painted shape already has opacity ${liveOpacity} on ${addAttr}.`
+              : `After applying: every painted shape gets opacity ${liveOpacity} on ${addAttr}. Colors stay.`;
+        } else if (shape !== undefined && colorState !== undefined) {
+          const current = shapeOpacityValueOn(shape, addAttr, fields);
+          const already =
+            opacityValid &&
+            current !== null &&
+            Number.isFinite(Number(current)) &&
+            Number(current) === opacityNumber;
+          const colorClause =
+            colorState.kind === "fixed"
+              ? "Its fixed color stays."
+              : colorState.kind === "computed"
+                ? "Its computed color stays."
+                : `Its color stays ${colorStateLabel(colorState)}.`;
+          afterText = !opacityValid
+            ? "Enter an opacity value from 0 to 1."
+            : already
+              ? `Shape ${shape.id} already has opacity ${liveOpacity} on ${addAttr}. ${colorClause}`
+              : `After applying: Shape ${shape.id} gets opacity ${liveOpacity} on ${addAttr}. ${colorClause}`;
         }
+        applyLabel = whole
+          ? `Apply opacity ${opacityText} to every shape`
+          : `Apply opacity ${opacityText} to Shape ${shape?.id ?? ""}`;
       }
       const afterLine = label(afterText, "wb-pe-note", true);
       afterLine.set_margin_top(8);
@@ -2693,105 +2794,179 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         spacing: 8,
         css_classes: ["wb-pe-actions"],
       });
-      const applyLabel = whole
-        ? addMode === "color"
-          ? existingColorField !== undefined
-            ? `Apply existing {{${tokenPreview}}} to every shape`
-            : shapes.some((entry) => entry.placeholder !== null)
-              ? "Replace colors on every shape"
-              : "Add color placeholder to every shape"
-          : existingOpacityField !== undefined
-            ? `Apply existing {{${tokenPreview}}} to every shape`
-            : "Add opacity placeholder to every shape"
-        : shape !== undefined
-          ? addMode === "color"
-            ? existingColorField !== undefined
-              ? `Apply existing {{${tokenPreview}}} to Shape ${shape.id}`
-              : shape.placeholder !== null
-                ? `Replace color on Shape ${shape.id}`
-                : `Add color placeholder to Shape ${shape.id}`
-            : existingOpacityField !== undefined
-              ? `Apply existing {{${tokenPreview}}} to Shape ${shape.id}`
-              : `Add opacity placeholder to Shape ${shape.id}`
-          : "Add placeholder";
-      actions.append(
-        button(applyLabel, ["wb-pe-primary"], () => {
-          const token = tokenEntry.get_text().trim();
-          addToken = token;
-          const opacity = addMode === "opacity";
-          const tokenUpper = token.toUpperCase();
-          let validation = "";
-          if (token === "") {
-            validation = "type a placeholder token name (COLOR_* or OPACITY_*)";
-          } else if (opacity && !tokenUpper.startsWith("OPACITY_")) {
-            validation = "an opacity placeholder token must start with OPACITY_";
-          } else if (!opacity && !tokenUpper.startsWith("COLOR_")) {
-            validation = "a color placeholder token must start with COLOR_";
-          } else if (
-            !opacity &&
-            (tokenUpper === "COLOR_FOREGROUND" || tokenUpper === "COLOR_JOIN")
-          ) {
-            validation = `${tokenUpper} is automatic surface ink and cannot be mapped to a role — choose another placeholder name.`;
-          }
-          if (validation !== "") {
-            addError = validation;
-            errorLabel.set_label(validation);
-            errorLabel.set_visible(true);
-            toast(validation);
+      const applyButton = button(applyLabel, ["wb-pe-primary"], () => {
+        if (addMode === "color") {
+          if (pendingColor === null) return;
+          const targetId = whole ? null : shape?.id ?? null;
+          const targets = whole
+            ? shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
+            : shape !== undefined
+              ? [shape]
+              : [];
+          const already =
+            targets.length > 0 &&
+            (whole
+              ? targets.every((entry) => pendingColorMatches(shapeColorState(entry, fields), pendingColor))
+              : shape !== undefined &&
+                pendingColorMatches(shapeColorState(shape, fields), pendingColor));
+          if (already) {
+            addError = "";
+            toast(`already ${pendingColor === "" ? "automatic surface ink" : pendingColor}`);
+            renderAll();
             return;
           }
-          addToken = tokenUpper;
-          const liveExistingColor = !opacity
-            ? fields.find((entry) => entry.family === "color" && entry.token === tokenUpper)
-            : undefined;
-          const liveExistingOpacity = opacity
-            ? fields.find((entry) => entry.family === "opacity" && entry.token === tokenUpper)
-            : undefined;
-          const value =
-            liveExistingOpacity !== undefined
-              ? liveExistingOpacity.value
-              : (valueEntry?.get_text() ?? addValue).trim();
-          const targetId: number | null = whole ? null : shape !== undefined ? shape.id : null;
-          const reusingExisting = liveExistingColor !== undefined || liveExistingOpacity !== undefined;
+          const choice = engine.colorTokenChoice(groupId, variant, "wallpaper", selectedStyle, pendingColor);
           const result = engine.addPlaceholder({
             group: groupId,
             variant,
             shapeId: targetId,
-            token,
-            pin: !reusingExisting,
-            ...(opacity ? { attr: addAttr, value } : { role: reusingExisting ? "" : addRole }),
+            token: choice.token,
+            ...(pendingColor === "" || !choice.pin ? {} : { role: pendingColor }),
+            pin: choice.pin,
           });
           if (!result.ok) {
-            const reason = result.reason ?? "add refused";
+            const reason = result.reason ?? "could not apply the color";
             addError = reason;
             errorLabel.set_label(reason);
             errorLabel.set_visible(true);
             toast(reason);
             return;
           }
-          const liveExistingColorForToast = !opacity
-            ? fields.find((entry) => entry.family === "color" && entry.token === tokenUpper)
-            : undefined;
-          const liveExistingOpacityForToast = opacity
-            ? fields.find((entry) => entry.family === "opacity" && entry.token === tokenUpper)
-            : undefined;
-          const pinNote = opacity
-            ? liveExistingOpacityForToast !== undefined
-              ? `existing mapping (${liveExistingOpacityForToast.value})`
-              : `${addAttr} ${value}`
-            : liveExistingColorForToast !== undefined
-              ? `existing mapping${liveExistingColorForToast.value === "" ? "" : ` (${liveExistingColorForToast.value})`}`
-              : addRole;
-          const where = whole
-            ? `all painted shapes (${result.shapeIds?.length ?? 0})`
-            : shape !== undefined
-              ? `Shape ${shape.id}`
-              : "the drawing";
-          toast(`${tokenUpper} added to ${where} → ${pinNote}`);
           addError = "";
+          const where = whole ? "every painted shape" : `Shape ${shape?.id ?? ""}`;
+          toast(
+            pendingColor === ""
+              ? `${where} now uses automatic surface ink`
+              : `${where} now paints ${pendingColor}`,
+          );
           renderAll();
-        }),
-      );
+          return;
+        }
+        const raw = (valueEntry?.get_text() ?? addValue).trim();
+        addValue = raw;
+        const number = Number(raw);
+        if (raw === "" || !Number.isFinite(number) || number < 0 || number > 1) {
+          const message = "Enter an opacity value from 0 to 1.";
+          addError = message;
+          errorLabel.set_label(message);
+          errorLabel.set_visible(true);
+          toast(message);
+          return;
+        }
+        const used = new Set<string>();
+        for (const field of fields) used.add(field.token);
+        for (const mapping of engine.colorMappings(groupId, variant)) used.add(mapping.token);
+        if (whole) {
+          const targets = shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null);
+          const already =
+            targets.length > 0 &&
+            targets.every((entry) => {
+              const current = shapeOpacityValueOn(entry, addAttr, fields);
+              return (
+                current !== null &&
+                Number.isFinite(Number(current)) &&
+                Number(current) === number
+              );
+            });
+          if (already) {
+            addError = "";
+            toast(`already opacity ${raw} on ${addAttr}`);
+            renderAll();
+            return;
+          }
+          const tokens = targets.map((entry) =>
+            opacityPlaceholderToken(shapeAttrValue(entry.element, addAttr)),
+          );
+          const shared =
+            tokens.length > 0 && tokens[0] !== null && tokens.every((token) => token === tokens[0])
+              ? tokens[0]
+              : null;
+          if (shared !== null) {
+            if (
+              !engine.stageScopedTokens(groupId, variant, selectedStyle, {
+                [shared]: { value: raw, scope: "drawing" },
+              })
+            ) {
+              const reason = "could not change opacity for the drawing";
+              addError = reason;
+              errorLabel.set_label(reason);
+              errorLabel.set_visible(true);
+              toast(reason);
+              return;
+            }
+          } else {
+            const token = opacityTokenForAttr({ attr: addAttr, shapeId: null, used });
+            const result = engine.addPlaceholder({
+              group: groupId,
+              variant,
+              shapeId: null,
+              token,
+              attr: addAttr,
+              value: raw,
+            });
+            if (!result.ok) {
+              const reason = result.reason ?? "could not apply opacity";
+              addError = reason;
+              errorLabel.set_label(reason);
+              errorLabel.set_visible(true);
+              toast(reason);
+              return;
+            }
+          }
+          addError = "";
+          toast(`every painted shape now has opacity ${raw} on ${addAttr}`);
+          renderAll();
+          return;
+        }
+        if (shape === undefined) return;
+        const current = shapeOpacityValueOn(shape, addAttr, fields);
+        const already =
+          current !== null && Number.isFinite(Number(current)) && Number(current) === number;
+        if (already) {
+          addError = "";
+          toast(`already opacity ${raw} on ${addAttr}`);
+          renderAll();
+          return;
+        }
+        const existingToken = opacityPlaceholderToken(shapeAttrValue(shape.element, addAttr));
+        if (existingToken !== null) {
+          if (
+            !engine.stageScopedTokens(groupId, variant, selectedStyle, {
+              [existingToken]: { value: raw, scope: "drawing" },
+            })
+          ) {
+            const reason = "could not change opacity for this shape";
+            addError = reason;
+            errorLabel.set_label(reason);
+            errorLabel.set_visible(true);
+            toast(reason);
+            return;
+          }
+        } else {
+          const token = opacityTokenForAttr({ attr: addAttr, shapeId: shape.id, used });
+          const result = engine.addPlaceholder({
+            group: groupId,
+            variant,
+            shapeId: shape.id,
+            token,
+            attr: addAttr,
+            value: raw,
+          });
+          if (!result.ok) {
+            const reason = result.reason ?? "could not apply opacity";
+            addError = reason;
+            errorLabel.set_label(reason);
+            errorLabel.set_visible(true);
+            toast(reason);
+            return;
+          }
+        }
+        addError = "";
+        toast(`Shape ${shape.id} now has opacity ${raw} on ${addAttr}`);
+        renderAll();
+      });
+      applyButton.set_sensitive(applyEnabled);
+      actions.append(applyButton);
       actions.append(
         button("Clear selection", ["wb-ghost", "wb-pe-ghost"], () => {
           shapeSelection = null;
@@ -2805,137 +2980,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     };
     rightCol.append(buildAssign());
     section.append(editor);
-
-    section.append(label("Existing placeholders in this drawing", "wb-pe-existing-title"));
-    const fieldsGrid = new Gtk.Grid({ column_spacing: 10, row_spacing: 8, css_classes: ["wb-ph-grid"] });
-    fieldsGrid.set_hexpand(true);
-    let fieldRow = 0;
-    for (const field of fields) {
-      const tokenLabel = label(field.token, "wb-token-name");
-      tokenLabel.set_xalign(0);
-      tokenLabel.set_hexpand(true);
-      tokenLabel.set_valign(Gtk.Align.CENTER);
-      fieldsGrid.attach(tokenLabel, 0, fieldRow, 1, 1);
-      const origin = label(field.origin ?? "", "wb-place-family");
-      origin.set_size_request(130, -1);
-      origin.set_xalign(0);
-      origin.set_valign(Gtk.Align.CENTER);
-      if (field.surfaceOwned === true) {
-        const auto = label("automatic (surface ink)", "wb-place-family");
-        auto.set_xalign(0);
-        auto.set_valign(Gtk.Align.CENTER);
-        fieldsGrid.attach(auto, 1, fieldRow, 1, 1);
-      } else {
-        const scopeKey = `${groupId}|${variant}|${field.token}`;
-        const activeScope: PinScope = field.scope ?? pendingScopes[scopeKey] ?? "drawing";
-        const valueBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-        valueBox.set_size_request(240, -1);
-        valueBox.set_halign(Gtk.Align.START);
-        valueBox.set_valign(Gtk.Align.CENTER);
-        const scopeButton = new Gtk.Button({ css_classes: ["wb-select", "wb-scope-btn"] });
-        scopeButton.set_child(selectChild(pinScopeLabel(activeScope), true));
-        scopeButton.set_size_request(190, -1);
-        scopeButton.set_halign(Gtk.Align.START);
-        scopeButton.connect("clicked", () => {
-          openDropdown(
-            scopeButton,
-            PIN_SCOPES.map((entry) => ({
-              text: entry.label,
-              hint: entry.hint,
-              selected: entry.value === activeScope,
-              onPick: () => {
-                pendingScopes[scopeKey] = entry.value;
-                // A staged/existing value follows the new scope immediately;
-                // a computed color just remembers the scope for the next pick.
-                if (field.family === "opacity" || field.value !== "") {
-                  engine.stageScopedTokens(groupId, variant, selectedStyle, {
-                    [field.token]: { value: field.value, scope: entry.value },
-                  });
-                  toast(`${field.token} applies to ${entry.label.toLowerCase()}`);
-                }
-                renderAll();
-              },
-            })),
-            360,
-          );
-        });
-        if (field.family === "color") {
-          const options = field.roleOptions ?? [];
-          const currentLabel = field.value === "" ? "computed" : field.value;
-          const choose = new Gtk.Button({ css_classes: ["wb-select", "wb-rolebtn"] });
-          choose.set_child(selectChild(currentLabel));
-          choose.set_size_request(200, -1);
-          choose.set_halign(Gtk.Align.START);
-          const pickRole = (role: string): void => {
-            const scope = activeScope;
-            pendingScopes[scopeKey] = scope;
-            if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: role, scope } })) {
-              toast(`${field.token} could not be staged`);
-              return;
-            }
-            toast(`${field.token} → ${role === "" ? "computed" : role} (${pinScopeLabel(scope).toLowerCase()})`);
-            renderAll();
-          };
-          choose.connect("clicked", () => {
-            openDropdown(
-              choose,
-              [
-                {
-                  text: "computed",
-                  hint: "surface ink (no pin)",
-                  selected: field.value === "",
-                  onPick: () => pickRole(""),
-                },
-                ...options
-                  .filter((option) => option.role !== "")
-                  .map((option) => ({
-                    text: option.role,
-                    selected: option.role === field.value,
-                    swatch: option.color ?? null,
-                    onPick: () => pickRole(option.role),
-                  })),
-              ],
-              280,
-            );
-          });
-          valueBox.append(choose);
-          valueBox.append(roleDot(roleColorFor(field.value)));
-        } else {
-          const entry = new Gtk.Entry({ text: field.value, width_chars: 6 });
-          entry.set_size_request(200, -1);
-          entry.connect("activate", () => {
-            const scope = activeScope;
-            pendingScopes[scopeKey] = scope;
-            if (!engine.stageScopedTokens(groupId, variant, selectedStyle, { [field.token]: { value: entry.get_text().trim(), scope } })) {
-              toast(`${field.token} must be a number in 0..1`);
-              return;
-            }
-            toast(`${field.token} → ${entry.get_text().trim()} (${pinScopeLabel(scope).toLowerCase()})`);
-            renderAll();
-          });
-          valueBox.append(entry);
-        }
-        fieldsGrid.attach(valueBox, 1, fieldRow, 1, 1);
-        fieldsGrid.attach(scopeButton, 2, fieldRow, 1, 1);
-      }
-      fieldsGrid.attach(origin, 3, fieldRow, 1, 1);
-      fieldRow += 1;
-    }
-    if (fields.length === 0) {
-      section.append(
-        label("No placeholders in this drawing yet. Select a shape above to add one.", "wb-pe-note", true),
-      );
-    } else {
-      section.append(fieldsGrid);
-      section.append(
-        label(
-          "Scope picks how far a placeholder change reaches: this drawing, all states in this style, or all variants of the icon.",
-          "wb-note",
-          true,
-        ),
-      );
-    }
-
     return section;
   }
 

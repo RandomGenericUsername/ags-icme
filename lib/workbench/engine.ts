@@ -531,6 +531,105 @@ export const OPACITY_TOKENS: readonly string[] = [
   "OPACITY_STRONG",
   "OPACITY_FULL",
 ];
+/** Surface-owned automatic-ink tokens; never mapped to a palette role. */
+export const SURFACE_INK_TOKENS: readonly string[] = ["COLOR_FOREGROUND", "COLOR_JOIN"];
+
+export interface ColorTokenMapping {
+  token: string;
+  value: string;
+}
+
+export interface ColorTokenChoice {
+  token: string;
+  /** True only for a newly generated token whose role pin must be written. */
+  pin: boolean;
+}
+
+export interface ColorTokenResolverInput {
+  /** Palette role, or "" for the automatic surface ink. */
+  role: string;
+  /** Tokens present in this drawing (with their effective pinned values). */
+  fields: ReadonlyArray<Pick<TokenField, "token" | "family" | "value">>;
+  /** Existing group/variant color mappings (including staged ones). */
+  mappings?: ReadonlyArray<ColorTokenMapping>;
+  /** Surface-owned tokens that are never role-mapped (defaults to the ink tokens). */
+  reserved?: readonly string[];
+}
+
+/**
+ * Pick the internal token a color choice writes into a shape, without ever
+ * remapping an existing token:
+ *   1. reuse a non-reserved token already in this drawing mapped to the role;
+ *   2. reuse a non-reserved token already mapped to the role in the corpus/staging;
+ *   3. otherwise generate a fresh `COLOR_<ROLE>` (with a numeric suffix on collision)
+ *      whose role pin is written once.
+ * "" is the automatic surface ink: the reserved `COLOR_FOREGROUND` template
+ * token with no mapping write.
+ */
+export function colorTokenForRole(input: ColorTokenResolverInput): ColorTokenChoice {
+  const reserved = input.reserved ?? SURFACE_INK_TOKENS;
+  const role = String(input.role ?? "").trim();
+  if (role === "") return { token: "COLOR_FOREGROUND", pin: false };
+  const existingField = input.fields.find(
+    (field) =>
+      field.family === "color" &&
+      field.token !== "" &&
+      !reserved.includes(field.token) &&
+      field.value === role,
+  );
+  if (existingField !== undefined) return { token: existingField.token, pin: false };
+  const existingMapping = (input.mappings ?? []).find(
+    (mapping) =>
+      mapping.token.startsWith("COLOR_") &&
+      !reserved.includes(mapping.token) &&
+      mapping.value === role,
+  );
+  if (existingMapping !== undefined) return { token: existingMapping.token, pin: false };
+  const used = new Set<string>(reserved);
+  for (const field of input.fields) used.add(field.token);
+  for (const mapping of input.mappings ?? []) used.add(mapping.token);
+  const rolePart =
+    role
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "ROLE";
+  const base = `COLOR_${rolePart}`;
+  let token = base;
+  let suffix = 2;
+  while (used.has(token)) {
+    token = `${base}_${suffix}`;
+    suffix += 1;
+  }
+  return { token, pin: true };
+}
+
+export interface OpacityTokenInput {
+  attr: string;
+  /** The targeted shape id, or null for the whole drawing. */
+  shapeId: number | null;
+  /** Template/mapping token names already in use (collision guard). */
+  used?: Iterable<string>;
+}
+
+/** Generate a unique hidden `OPACITY_<ATTR>_<SHAPEID|ALL>` token name. */
+export function opacityTokenForAttr(input: OpacityTokenInput): string {
+  const attrPart =
+    String(input.attr ?? "")
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "ATTR";
+  const suffix = input.shapeId === null ? "ALL" : String(input.shapeId);
+  const base = `OPACITY_${attrPart}_${suffix}`;
+  const used = new Set<string>(input.used ?? []);
+  let token = base;
+  let suffixNumber = 2;
+  while (used.has(token)) {
+    token = `${base}_${suffixNumber}`;
+    suffixNumber += 1;
+  }
+  return token;
+}
 const STYLE_NAME = NAME_RE;
 const GROUP_NAME = NAME_RE;
 
@@ -1332,6 +1431,61 @@ export class Workbench {
     });
   }
 
+  /**
+   * Every effective color mapping (group pins, variant pins/params and staged
+   * pins, with unsets applied) for token-reuse lookups. Order is precedence
+   * order; later entries overwrite earlier ones.
+   */
+  colorMappings(groupName: string, variant: string): ColorTokenMapping[] {
+    const group = this.groups[groupName];
+    const row = group?.variants[variant];
+    if (!group || !row) return [];
+    const groupMap = new Map<string, string>();
+    for (const [token, value] of Object.entries(group.groupPins)) {
+      if (String(value) !== "") groupMap.set(token, String(value));
+    }
+    for (const [token, value] of Object.entries(this.stagedGroupTokens[groupName] ?? {})) {
+      if (String(value) !== "") groupMap.set(token, String(value));
+    }
+    for (const token of Object.keys(this.stagedGroupTokenUnsets[groupName] ?? {})) {
+      groupMap.delete(token);
+    }
+    const merged = new Map(groupMap);
+    for (const [token, value] of Object.entries(row.params)) {
+      if (String(value) !== "") merged.set(token, String(value));
+    }
+    for (const [token, value] of Object.entries(row.pins)) {
+      if (String(value) !== "") merged.set(token, String(value));
+    }
+    for (const [token, value] of Object.entries(this.savedTokens[groupName]?.[variant] ?? {})) {
+      if (String(value) !== "") merged.set(token, String(value));
+    }
+    for (const [token, value] of Object.entries(this.stagedTokens[groupName]?.[variant] ?? {})) {
+      if (String(value) !== "") merged.set(token, String(value));
+    }
+    for (const token of Object.keys(this.stagedTokenUnsets[groupName]?.[variant] ?? {})) {
+      const groupValue = groupMap.get(token);
+      if (groupValue !== undefined) merged.set(token, groupValue);
+      else merged.delete(token);
+    }
+    return [...merged.entries()].map(([token, value]) => ({ token, value }));
+  }
+
+  /** Resolve the internal token for a color choice in one drawing (pure lookup). */
+  colorTokenChoice(
+    groupName: string,
+    variant: string,
+    surface: Surface,
+    style: string | undefined,
+    role: string,
+  ): ColorTokenChoice {
+    return colorTokenForRole({
+      role,
+      fields: this.tokenFields(groupName, variant, surface, style),
+      mappings: this.colorMappings(groupName, variant),
+    });
+  }
+
   /** Live preview for the token editor: field values applied without staging. */
   previewTokens(
     groupName: string,
@@ -2024,13 +2178,21 @@ export class Workbench {
     if (!opacity && args.attr !== undefined) {
       return { ok: false, reason: "a COLOR_* token is written to fill/stroke, not an opacity attribute" };
     }
-    if (!opacity && (token === "COLOR_FOREGROUND" || token === "COLOR_JOIN")) {
-      return {
-        ok: false,
-        reason: `${token} is automatic surface ink and cannot be mapped to a palette role`,
-      };
-    }
     const role = String(args.role ?? "").trim();
+    if (!opacity && SURFACE_INK_TOKENS.includes(token)) {
+      if (role !== "") {
+        return {
+          ok: false,
+          reason: `${token} is automatic surface ink and cannot be mapped to a palette role`,
+        };
+      }
+      if (args.pin !== false) {
+        return {
+          ok: false,
+          reason: `${token} is automatic surface ink; insert it without a role pin`,
+        };
+      }
+    }
     if (!opacity && role !== "" && !/^[a-z][a-z0-9_]*$/.test(role)) {
       return { ok: false, reason: `'${role}' is not a palette role name` };
     }
