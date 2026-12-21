@@ -56,8 +56,11 @@ export function fixtureShow(rows, root = FIXTURE_ROOT) {
       let svg = "";
       const file = path.join(root, "templates", variant.template);
       if (fs.existsSync(file)) svg = fs.readFileSync(file, "utf8");
+      const styleName = variant.style ?? row.styles?.[0] ?? "default";
+      const stylePins = Object.entries(row.styleMappings?.[styleName] ?? {});
       const mappings = [
         ...groupPins.map(([placeholder, token]) => ({ placeholder, token, origin: "group" })),
+        ...stylePins.map(([placeholder, token]) => ({ placeholder, token, origin: "style" })),
         ...Object.entries(variant.mappings).map(([placeholder, token]) => ({
           placeholder,
           token,

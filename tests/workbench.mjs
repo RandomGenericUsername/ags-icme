@@ -47,6 +47,8 @@ import {
   BAR_LAYOUT_PANELS,
   CORPUS,
   LIBRARY_CORPUS,
+  LIBRARY_FIXTURES,
+  LIBRARY_ROWS,
   ROWS,
   SLOTS,
   SLOTS_PANELS,
@@ -1144,20 +1146,28 @@ check("the v1.2.0 fixture is a byte copy", fs.statSync(V12_MANIFEST).size > 1000
 
   const rows = workbench.tilesForStyle(group, style).filter((tile) => tile.hasRow);
   check(
-    "style scope stages one variant pin per state row",
+    "style scope stages one persisted style pin",
     workbench.stageScopedTokens(group, variant, style, { [token]: { value: "0.25", scope: "style" } }),
     true,
   );
-  check("style scope has N ops", workbench.ops().filter((op) => op.kind === "tokens").length, rows.length);
+  check("style scope is one style op", workbench.ops().map((op) => [op.kind, op.style, op.token, op.value]), [
+    ["stylePin", style, token, "0.25"],
+  ]);
   const styleWrites = workbench.writeInstructions();
-  check("style scope has N variant writes", styleWrites.length, rows.length);
+  check("style scope is one style write", styleWrites, [
+    { kind: "stylePin", group, style, token, value: "0.25" },
+  ]);
   check(
-    "style scope writes every state row's variant",
-    styleWrites.every((write) => write.kind === "pin" && rows.some((row) => row.variant === write.variant)),
-    true,
+    "the style argv carries --style",
+    mappingSetArgv({ iconsYaml: "/tmp/i.yaml", group, style, placeholder: token, token: "0.25" }),
+    ["mapping", "set", "/tmp/i.yaml", "--placeholder", token, "--token", "0.25", "--icon", group, "--style", style],
   );
   field = workbench.tokenFields(group, variant, "wallpaper", style).find((entry) => entry.token === token);
-  check("the value survives the scope switch", [field?.value, field?.scope], ["0.25", "style"]);
+  check("the value survives the scope switch", [field?.value, field?.scope, field?.origin], [
+    "0.25",
+    "style",
+    "style pin (staged)",
+  ]);
   workbench.open("bar-network");
   const styleTiles = workbench.manager().tiles ?? [];
   check(
@@ -1366,27 +1376,535 @@ function unpinBench({ groupPin = false, variantPin = true } = {}) {
   ]);
 }
 {
-  const workbench = bench();
+  const rows = structuredClone(ROWS);
+  rows.network.styleMappings = { default: { OPACITY_ARC_4: "0.75" } };
+  const corpus = buildCorpus(rows, artFromShow(fixtureShow(rows)));
+  const workbench = new Workbench({ corpus, layout: SLOTS });
   const group = "network";
   const variant = "wifi-low-default";
   const style = "default";
-  const token = "OPACITY_ARC_1";
-  const rows = workbench.tilesForStyle(group, style).filter(
-    (tile) => tile.hasRow && CORPUS.network.variants[tile.variant]?.params[token] !== undefined,
-  );
+  const token = "OPACITY_ARC_4";
+  let field = workbench.tokenFields(group, variant, "wallpaper", style).find((entry) => entry.token === token);
+  check("a disk style pin is the field value at style scope", [field?.value, field?.origin, field?.scope], [
+    "0.75",
+    "style pin",
+    "style",
+  ]);
   workbench.stageScopedTokens(group, variant, style, { [token]: { value: "", scope: "style" } });
+  check("computed at style scope stages one style unset", workbench.writeInstructions(), [
+    { kind: "stylePinUnset", group, style, token },
+  ]);
   check(
-    "all states in this style stages one unset per pinned row",
-    workbench.writeInstructions(),
-    rows.map((row) => ({ kind: "pinUnset", group, variant: row.variant, token })),
+    "the style unset argv carries --style",
+    mappingUnsetArgv({ iconsYaml: "/tmp/i.yaml", group, style, placeholder: token }),
+    ["mapping", "unset", "/tmp/i.yaml", "--icon", group, "--style", style, "--placeholder", token],
   );
-  const field = workbench.tokenFields(group, variant, "wallpaper", style).find((entry) => entry.token === token);
-  check("the bulk unset falls back to the group pin", [field?.value, field?.origin], ["1", "group default"]);
+  field = workbench.tokenFields(group, variant, "wallpaper", style).find((entry) => entry.token === token);
+  check("the style unset falls back to the group pin", [field?.value, field?.origin], ["1", "group default"]);
   check(
-    "the bulk computed preview is Save's bytes",
+    "the style computed preview is Save's bytes",
     workbench.previewTokens(group, variant, "wallpaper", style, { [token]: "" }, { [token]: "style" }),
     workbench.render(group, variant, "wallpaper"),
   );
+}
+
+// ---- style-level color mappings (REQ-029) -------------------------------
+{
+  const parsed = readManifestRows(
+    "foo:\n" +
+      "  surface: wallpaper\n" +
+      "  styles:\n" +
+      "    - default\n" +
+      "    - badge\n" +
+      "  style_mappings:\n" +
+      "    badge:\n" +
+      "      COLOR_BACKGROUND: surface_container_high\n" +
+      '      OPACITY_ARC_1: "0.5"\n' +
+      "  variants:\n" +
+      "    - name: one\n" +
+      "      state: one\n" +
+      "      style: badge\n" +
+      "      template: foo/one/badge/icon.svg\n" +
+      "      output: one.svg\n",
+  );
+  check("manifest reader parses style_mappings", parsed.foo.styleMappings, {
+    badge: { COLOR_BACKGROUND: "surface_container_high", OPACITY_ARC_1: "0.5" },
+  });
+  let badStyle = null;
+  try {
+    readManifestRows(
+      "foo:\n" +
+        "  surface: wallpaper\n" +
+        "  styles:\n" +
+        "    - default\n" +
+        "  style_mappings:\n" +
+        "    badge:\n" +
+        "      COLOR_BACKGROUND: primary\n" +
+        "  variants:\n" +
+        "    - name: one\n" +
+        "      template: foo/one/default/icon.svg\n" +
+        "      output: one.svg\n",
+    );
+  } catch (error) {
+    badStyle = error;
+  }
+  check(
+    "manifest reader refuses an undeclared style_mappings key",
+    badStyle instanceof ManifestReadError && badStyle.message.includes("undeclared style"),
+    true,
+  );
+  const rows = structuredClone(ROWS);
+  rows.network.styleMappings = { default: { OPACITY_ARC_4: "0.75" } };
+  const art = artFromShow(fixtureShow(rows));
+  check("artFromShow carries the style origin", art.network["wifi-low-default"].stylePins, {
+    OPACITY_ARC_4: "0.75",
+  });
+  check(
+    "buildCorpus exposes the style mappings",
+    buildCorpus(rows, art).network.styleMappings,
+    { default: { OPACITY_ARC_4: "0.75" } },
+  );
+}
+{
+  const rows = structuredClone(ROWS);
+  rows.network.styleMappings = {
+    default: { OPACITY_ARC_4: "0.75", COLOR_CROSS: "primary", OPACITY_ARC_1: "0.9" },
+    bold: { OPACITY_ARC_4: "0.25" },
+  };
+  const corpus = buildCorpus(rows, artFromShow(fixtureShow(rows)));
+  const workbench = new Workbench({ corpus, layout: SLOTS, palette: FALLBACK_PALETTE });
+  check(
+    "the group layer stays below the style layer",
+    workbench.envFor("network", "wallpaper").COLOR_CROSS,
+    "error",
+  );
+  check(
+    "the style layer overrides the group layer",
+    workbench.envFor("network", "wallpaper", "default").COLOR_CROSS,
+    "primary",
+  );
+  check(
+    "envFull merges the row's style layer",
+    workbench.envFull("network", "wifi-low-default", "wallpaper").OPACITY_ARC_4,
+    "0.75",
+  );
+  check(
+    "a variant pin still wins over the style layer",
+    workbench.envFull("network", "wifi-low-default", "wallpaper").OPACITY_ARC_1,
+    "0.5",
+  );
+  check(
+    "another style uses its own layer",
+    workbench.envFull("network", "wifi-low-bold", "wallpaper").OPACITY_ARC_4,
+    "0.25",
+  );
+  check(
+    "a style without a token falls back to the group",
+    workbench.envFull("network", "wifi-low-bold", "wallpaper").COLOR_CROSS,
+    "error",
+  );
+  check(
+    "colorMappings includes the style layer",
+    workbench.colorMappings("network", "wifi-low-default").find((entry) => entry.token === "COLOR_CROSS")?.value,
+    "primary",
+  );
+  check(
+    "render applies the style role",
+    workbench.render("network", "wifi-no-internet-default", "wallpaper").includes(FALLBACK_PALETTE.primary),
+    true,
+  );
+  check(
+    "render applies the style opacity",
+    workbench.render("network", "wifi-low-default", "wallpaper").includes('fill-opacity="0.75"'),
+    true,
+  );
+  workbench.stageScopedTokens("network", "wifi-low-default", "default", {
+    OPACITY_ARC_4: { value: "0.35", scope: "style" },
+  });
+  check(
+    "a staged style pin wins the env",
+    workbench.envFull("network", "wifi-low-default", "wallpaper").OPACITY_ARC_4,
+    "0.35",
+  );
+  check(
+    "the staged style preview is Save's bytes",
+    workbench.previewTokens(
+      "network",
+      "wifi-low-default",
+      "wallpaper",
+      "default",
+      { OPACITY_ARC_4: "0.35" },
+      { OPACITY_ARC_4: "style" },
+    ),
+    workbench.render("network", "wifi-low-default", "wallpaper"),
+  );
+  workbench.stageScopedTokens("network", "wifi-low-default", "default", {
+    OPACITY_ARC_4: { value: "", scope: "style" },
+  });
+  check("a staged style computed unsets the disk style pin", workbench.writeInstructions(), [
+    { kind: "stylePinUnset", group: "network", style: "default", token: "OPACITY_ARC_4" },
+  ]);
+  check(
+    "the style unset reveals the group value",
+    workbench.envFull("network", "wifi-low-default", "wallpaper").OPACITY_ARC_4,
+    "1",
+  );
+}
+{
+  // The real wifi badge drift: 3 drifted drawings carry COLOR_INVERSE_PRIMARY
+  // with variant pins, low-badge still uses the shared COLOR_BACKGROUND.
+  const rows = structuredClone(LIBRARY_ROWS);
+  const art = artFromShow(fixtureShow(rows, LIBRARY_FIXTURES));
+  for (const name of ["full-badge", "high-badge", "medium-badge"]) {
+    const row = rows.wifi.variants.find((entry) => entry.name === name);
+    row.mappings = { ...(row.mappings ?? {}), COLOR_INVERSE_PRIMARY: "inverse_primary" };
+    art.wifi[name].svg = art.wifi[name].svg.replaceAll(
+      "{{COLOR_BACKGROUND}}",
+      "{{COLOR_INVERSE_PRIMARY}}",
+    );
+  }
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, art),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  check(
+    "the drifted drawings render the wrong role before the fix",
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.inverse_primary),
+    true,
+  );
+  const choice = workbench.colorTokenChoice(
+    "wifi",
+    "low-badge",
+    "dark-glass",
+    "badge",
+    "surface_container_high",
+    { scope: "style", shapeId: 1 },
+  );
+  check("style apply keeps the shared token and drops the dead pin", choice, {
+    token: "COLOR_BACKGROUND",
+    pin: false,
+  });
+  const driftedChoice = workbench.colorTokenChoice(
+    "wifi",
+    "full-badge",
+    "dark-glass",
+    "badge",
+    "surface_container_high",
+    { scope: "style", shapeId: 1 },
+  );
+  check("viewing a drifted drawing still canonicalizes to the shared token", driftedChoice, {
+    token: "COLOR_BACKGROUND",
+    pin: false,
+  });
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 1,
+    token: choice.token,
+    role: "surface_container_high",
+    pin: choice.pin,
+    scope: "style",
+    style: "badge",
+  });
+  check("style apply normalizes the divergent drawings", [result.ok, result.drawings, result.svgWrites], [
+    true,
+    4,
+    3,
+  ]);
+  const writes = workbench.writeInstructions();
+  check(
+    "only the drifted drawings get a template write",
+    writes.filter((write) => write.kind === "placeholder").map((write) => write.variant).sort(),
+    ["full-badge", "high-badge", "medium-badge"],
+  );
+  check(
+    "the old drifted variant pins are removed",
+    writes.filter((write) => write.kind === "pinUnset").map((write) => [write.variant, write.token]).sort(),
+    [
+      ["full-badge", "COLOR_INVERSE_PRIMARY"],
+      ["high-badge", "COLOR_INVERSE_PRIMARY"],
+      ["medium-badge", "COLOR_INVERSE_PRIMARY"],
+    ],
+  );
+  check(
+    "the dead style pin is not written",
+    writes.filter((write) => write.kind === "stylePin"),
+    [],
+  );
+  check(
+    "all four badge drawings render the role after the fix",
+    ["full-badge", "high-badge", "medium-badge", "low-badge"].every((name) =>
+      workbench.render("wifi", name, "dark-glass").includes(FALLBACK_PALETTE.surface_container_high),
+    ),
+    true,
+  );
+  check(
+    "all four drawings share the normalized token",
+    ["full-badge", "high-badge", "medium-badge", "low-badge"].every((name) => {
+      const tokens = tokenList(workbench.artFor("wifi", name, "dark-glass"));
+      return tokens.includes("COLOR_BACKGROUND") && !tokens.includes("COLOR_INVERSE_PRIMARY");
+    }),
+    true,
+  );
+}
+{
+  const rows = structuredClone(LIBRARY_ROWS);
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows, LIBRARY_FIXTURES))),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const choice = workbench.colorTokenChoice(
+    "wifi",
+    "low-badge",
+    "dark-glass",
+    "badge",
+    "primary",
+    { scope: "style", shapeId: 1 },
+  );
+  check("a new style role canonicalizes to a hidden token", choice, {
+    token: "COLOR_PRIMARY",
+    pin: true,
+  });
+  let result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 1,
+    token: choice.token,
+    role: "primary",
+    pin: choice.pin,
+    scope: "style",
+    style: "badge",
+  });
+  check("style color normalizes all four drawings", [result.ok, result.drawings, result.svgWrites], [
+    true,
+    4,
+    4,
+  ]);
+  let writes = workbench.writeInstructions();
+  check("the first style color writes one style rule", writes.filter((write) => write.kind === "stylePin"), [
+    { kind: "stylePin", group: "wifi", style: "badge", token: "COLOR_PRIMARY", value: "primary" },
+  ]);
+  check(
+    "all four badge drawings render the new role",
+    ["full-badge", "high-badge", "medium-badge", "low-badge"].every((name) =>
+      workbench.render("wifi", name, "dark-glass").includes(FALLBACK_PALETTE.primary),
+    ),
+    true,
+  );
+  const saved = await workbench.save({ async apply() {} });
+  check("the style color save commits", saved.ok, true);
+  const reChoice = workbench.colorTokenChoice(
+    "wifi",
+    "low-badge",
+    "dark-glass",
+    "badge",
+    "error",
+    { scope: "style", shapeId: 1 },
+  );
+  check("re-coloring reuses the style-pinned token", reChoice, {
+    token: "COLOR_PRIMARY",
+    pin: true,
+  });
+  result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 1,
+    token: reChoice.token,
+    role: "error",
+    pin: reChoice.pin,
+    scope: "style",
+    style: "badge",
+  });
+  writes = workbench.writeInstructions();
+  check("re-applying a color rewrites zero templates", [result.ok, result.svgWrites, writes], [
+    true,
+    0,
+    [{ kind: "stylePin", group: "wifi", style: "badge", token: "COLOR_PRIMARY", value: "error" }],
+  ]);
+  check(
+    "the rule edit renders the new role",
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+    true,
+  );
+}
+{
+  const rows = structuredClone(ROWS);
+  rows.network.styleMappings = { default: { OPACITY_ARC_4: "0.75" } };
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows))),
+    layout: SLOTS,
+  });
+  check(
+    "removeStylePin stages the style unset",
+    [workbench.removeStylePin("network", "default", "OPACITY_ARC_4"), workbench.writeInstructions()],
+    [true, [{ kind: "stylePinUnset", group: "network", style: "default", token: "OPACITY_ARC_4" }]],
+  );
+  const field = workbench
+    .tokenFields("network", "wifi-low-default", "wallpaper", "default")
+    .find((entry) => entry.token === "OPACITY_ARC_4");
+  check("removing a style pin reveals the group value", [field?.value, field?.origin], ["1", "group default"]);
+  check("removeStylePin refuses an undeclared style", workbench.removeStylePin("network", "ghost", "OPACITY_ARC_4"), false);
+}
+{
+  const rows = structuredClone(LIBRARY_ROWS);
+  rows.wifi.styleMappings = { badge: { COLOR_BACKGROUND: "primary" } };
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows, LIBRARY_FIXTURES))),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  check(
+    "a style pin overrides the group value",
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+    true,
+  );
+  const choice = workbench.colorTokenChoice(
+    "wifi",
+    "low-badge",
+    "dark-glass",
+    "badge",
+    "surface_container_high",
+    { scope: "style", shapeId: 1 },
+  );
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 1,
+    token: choice.token,
+    role: "surface_container_high",
+    pin: choice.pin,
+    scope: "style",
+    style: "badge",
+  });
+  check("reverting to the inherited value drops the dead style pin", [result.ok, result.svgWrites, workbench.writeInstructions()], [
+    true,
+    0,
+    [{ kind: "stylePinUnset", group: "wifi", style: "badge", token: "COLOR_BACKGROUND" }],
+  ]);
+  await workbench.save({ async apply() {} });
+  check("an emptied style map is removed", workbench.group("wifi")?.styleMappings?.badge, undefined);
+  check(
+    "the group value renders again",
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.surface_container_high),
+    true,
+  );
+}
+{
+  const rows = structuredClone(LIBRARY_ROWS);
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows, LIBRARY_FIXTURES))),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const choice = workbench.opacityTokenChoice(
+    "wifi",
+    "full-badge",
+    "dark-glass",
+    "badge",
+    2,
+    "fill-opacity",
+    "0.75",
+    { scope: "style" },
+  );
+  check("opacity style apply reuses the arc token", choice, { token: "OPACITY_ARC_1", pin: true });
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 2,
+    token: choice.token,
+    attr: "fill-opacity",
+    value: "0.75",
+    pin: choice.pin,
+    scope: "style",
+    style: "badge",
+  });
+  check("opacity style apply writes one rule and no template", [result.ok, result.svgWrites, workbench.writeInstructions()], [
+    true,
+    0,
+    [{ kind: "stylePin", group: "wifi", style: "badge", token: "OPACITY_ARC_1", value: "0.75" }],
+  ]);
+  check(
+    "the style opacity reaches the full drawing",
+    workbench.render("wifi", "full-badge", "dark-glass").includes('fill-opacity="0.75"'),
+    true,
+  );
+  check(
+    "the variant opacity exception still wins",
+    workbench.render("wifi", "high-badge", "dark-glass").includes('fill-opacity="0.5"'),
+    true,
+  );
+}
+{
+  const workbench = new Workbench({
+    corpus: LIBRARY_CORPUS,
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const reserved = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token: "COLOR_FOREGROUND",
+    role: "primary",
+    pin: true,
+    scope: "style",
+    style: "badge",
+  });
+  check("reserved ink refuses a style role pin", [reserved.ok, /automatic surface ink/.test(reserved.reason ?? "")], [
+    false,
+    true,
+  ]);
+  check(
+    "style staging refuses reserved ink",
+    workbench.stageScopedTokens("wifi", "full-badge", "badge", {
+      COLOR_FOREGROUND: { value: "primary", scope: "style" },
+    }),
+    false,
+  );
+}
+{
+  const rows = structuredClone(LIBRARY_ROWS);
+  const art = artFromShow(fixtureShow(rows, LIBRARY_FIXTURES));
+  art.wifi["high-badge"].svg = art.wifi["high-badge"].svg.replace(/<circle[^>]*\/>\s*/, "");
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, art),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const failed = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 1,
+    token: "COLOR_PRIMARY",
+    role: "primary",
+    pin: true,
+    scope: "style",
+    style: "badge",
+  });
+  check("an un-normalizable drawing fails loudly", [failed.ok, /cannot normalize/.test(failed.reason ?? "")], [
+    false,
+    true,
+  ]);
+  check("a failed style apply stages nothing", [workbench.stagedCount(), workbench.writeInstructions()], [
+    0,
+    [],
+  ]);
+  let both = null;
+  try {
+    mappingSetArgv({
+      iconsYaml: "/tmp/i.yaml",
+      group: "wifi",
+      variant: "full",
+      style: "badge",
+      placeholder: "COLOR_PRIMARY",
+      token: "primary",
+    });
+  } catch (error) {
+    both = error;
+  }
+  check("mapping argv refuses both --variant and --style", both instanceof Error, true);
 }
 
 // ---- the one-stop spot inspector (REQ-024) -------------------------------

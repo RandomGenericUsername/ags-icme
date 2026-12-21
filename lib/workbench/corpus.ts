@@ -28,6 +28,8 @@ export interface CorpusArtRow {
   groupPins?: Record<string, string>;
   /** Entries whose origin is the variant's `color_mappings`. */
   variantPins?: Record<string, string>;
+  /** Entries whose origin is the group's `style_mappings[<row style>]`. */
+  stylePins?: Record<string, string>;
 }
 
 /** group -> variant name -> art. */
@@ -71,6 +73,8 @@ export interface GroupDef {
   variants: Record<string, CorpusVariantDef>;
   /** The group's own `color_mappings`. */
   groupPins: Record<string, string>;
+  /** schema_major 3: persistent style-level token layer (`style_mappings`). */
+  styleMappings: Record<string, Record<string, string>>;
   /** A staged new category has no corpus rows yet. */
   shell?: boolean;
 }
@@ -113,11 +117,22 @@ function groupDef(row: ManifestGroupRow, art: Record<string, CorpusArtRow> | und
   const styles = [...row.styles];
   const variants: Record<string, CorpusVariantDef> = {};
   const cells: Record<string, Record<string, string>> = {};
+  const styleMappings: Record<string, Record<string, string>> = {};
+  for (const [style, pins] of Object.entries(row.styleMappings ?? {})) {
+    styleMappings[style] = { ...pins };
+  }
   for (const variant of row.variants) {
     const resolved = variantDef(variant, art?.[variant.name], styles);
     variants[resolved.name] = resolved;
     cells[resolved.state] ??= {};
     cells[resolved.state][resolved.style] = resolved.name;
+    const stylePins = art?.[resolved.name]?.stylePins;
+    if (stylePins !== undefined && Object.keys(stylePins).length > 0) {
+      styleMappings[resolved.style] = {
+        ...(styleMappings[resolved.style] ?? {}),
+        ...stylePins,
+      };
+    }
   }
   const states: Record<string, string> = {};
   for (const [state, name] of Object.entries(row.states)) {
@@ -144,6 +159,7 @@ function groupDef(row: ManifestGroupRow, art: Record<string, CorpusArtRow> | und
     cells,
     variants,
     groupPins,
+    styleMappings,
   };
 }
 
@@ -182,14 +198,17 @@ export function artFromShow(show: ShowLike): ArtTable {
     const groupPins: Record<string, string> = {};
     for (const view of group.variants) {
       const variantPins: Record<string, string> = {};
+      const stylePins: Record<string, string> = {};
       for (const entry of view.mappings) {
         if (entry.origin === "group") groupPins[entry.placeholder] = entry.token;
+        else if (entry.origin === "style") stylePins[entry.placeholder] = entry.token;
         else if (entry.origin === "variant") variantPins[entry.placeholder] = entry.token;
       }
       table[view.variant] = {
         svg: view.svg_body,
         groupPins: { ...groupPins },
         variantPins,
+        ...(Object.keys(stylePins).length === 0 ? {} : { stylePins }),
       };
     }
     table["*"] = { svg: "", groupPins };

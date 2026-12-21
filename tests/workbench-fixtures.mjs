@@ -819,7 +819,6 @@ await fixture("state-scope", async () => {
   );
 
   const token = "OPACITY_ARC_4";
-  const rows = workbench.tilesForStyle("network", "default").filter((tile) => tile.hasRow);
   workbench.stageScopedTokens("network", "wifi-low-default", "default", {
     [token]: { value: "0.25", scope: "drawing" },
   });
@@ -827,9 +826,14 @@ await fixture("state-scope", async () => {
   workbench.stageScopedTokens("network", "wifi-low-default", "default", {
     [token]: { value: "0.25", scope: "style" },
   });
+  const stylePlan = workbench.writeInstructions();
   assert(
-    workbench.writeInstructions().length === rows.length,
-    `style scope wrote ${workbench.writeInstructions().length} of ${rows.length} variant pins`,
+    stylePlan.length === 1 &&
+      stylePlan[0].kind === "stylePin" &&
+      stylePlan[0].style === "default" &&
+      stylePlan[0].token === token &&
+      stylePlan[0].value === "0.25",
+    `style scope plan wrong: ${JSON.stringify(stylePlan)}`,
   );
   workbench.stageScopedTokens("network", "wifi-low-default", "default", {
     [token]: { value: "0.25", scope: "group" },
@@ -865,7 +869,7 @@ await fixture("state-scope", async () => {
     workbench.render("network", "wifi-low-default", "wallpaper").includes('fill-opacity="0.25"'),
     "the reloaded group pin did not reach the bytes",
   );
-  return `full -> high -> medium keeps network/default/wallpaper; ${rows.length} style pins; group pin survives reload; state map fixed`;
+  return `full -> high -> medium keeps network/default/wallpaper; style scope is one style pin; group pin survives reload; state map fixed`;
 });
 
 

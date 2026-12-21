@@ -271,6 +271,21 @@ consumers and the prepared manifest edit beside it. The retired
   `opacity` (itr v0.6.0). `COLOR_FOREGROUND` (and `COLOR_JOIN`) is surface-owned
   and read-only - its ink is baked per surface by the skin, so it is never
   offered as a role pin. Import/staging/save are the existing engine paths.
+- **Style colors (REQ-029)** - the live color editor applies both **Color**
+  and **Opacity** at an in-window **Apply to** scope: **This drawing**
+  (default) or **All drawings in the `<style>` style (N)**. Style apply
+  canonicalizes one hidden token across the style (preferring the corresponding
+  shape's shared token), normalizes drawings that disagree through the existing
+  placeholder rewrite path (no SVG write for drawings already on the token),
+  removes dead variant pins, and writes one `style_mappings[<style>]` rule (or
+  drops it when it repeats the inherited group/default value). A drawing that
+  cannot be normalized fails loudly with nothing staged. Re-applying a color to
+  a style-mapped part edits only the rule (zero SVG writes); variant pins still
+  win as per-state exceptions. A **Defined for the `<style>` style** section
+  lists the rules as human summaries (`Background · surface_container_high`,
+  `opacity 0.5`) with Change/Remove actions; no `{{TOKEN}}` names appear in the
+  UI or toasts. Precedence is
+  `defaults < group color_mappings < style_mappings[style] < variant`.
 - **Corpus** - the groups, styles, state tables and art are the authoring
   checkout's real `icons.yaml`, not a mockup subset. Structure (`surface`,
   `serves`, `styles`, `surface_styles`, `bar_mappings.states`, each row's
@@ -293,15 +308,15 @@ consumers and the prepared manifest edit beside it. The retired
   from **Edit this icon**); it never re-points a state, and the fixed read-only
   state map stays put. The per-variant placeholder editor has a scope selector
   per token: **This drawing** stages the existing variant pin, **All states in
-  this style** stages one variant pin per state row, and **Whole group** stages
-  a group-scope `itr mapping set` (no `--variant`) so every style and state
-  inherits it. Switching scope keeps the typed value; the preview is the
-  save-truth bytes (a whole-group pin sits under a row's own pin, exactly as it
-  does on disk) and the origin reads **group pin (staged)**. Choosing
-  **(computed - no pin)** is the unpin: at the chosen scope Save runs
-  `itr mapping unset` (one variant, every pinned state in the style, or the
-  group map), a pin that only existed in staging is cancelled without a write,
-  and the preview immediately renders the computed ink. `COLOR_*` pins a
+  this style** stages one persisted `style_mappings[<style>]` pin (REQ-029),
+  and **Whole group** stages a group-scope `itr mapping set` (no `--variant`)
+  so every style and state inherits it. Switching scope keeps the typed value;
+  the preview is the save-truth bytes (a whole-group pin sits under a style/row
+  pin, exactly as it does on disk) and the origin reads **group pin (staged)**
+  or **style pin (staged)**. Choosing **(computed - no pin)** is the unpin: at
+  the chosen scope Save runs `itr mapping unset` (one variant, the style rule,
+  or the group map), a pin that only existed in staging is cancelled without a
+  write, and the preview immediately renders the computed ink. `COLOR_*` pins a
   palette role, `OPACITY_*` takes 0..1, and the **add placeholder** action
   inserts a `COLOR_*` token at one shape or the whole art and pins it, or writes
   an `OPACITY_*` token to the chosen opacity attribute with a 0..1 value; the
@@ -329,8 +344,8 @@ consumers and the prepared manifest edit beside it. The retired
   the body and scroll independently; a long inspector never clips at the top
   of the pane.
 - **Save verbs** (D5: Python owns YAML, itr v0.4.0; surface styles itr v0.5.0;
-  opacity placeholders itr v0.6.0; computed unpin itr v0.6.1) - every staged row
-  is one pinned CLI verb:
+  opacity placeholders itr v0.6.0; computed unpin itr v0.6.1; style mappings
+  itr v0.7.5) - every staged row is one pinned CLI verb:
   a new style or a newly selected style axis entry -> `itr manifest add-style`;
   a surface style pick -> `itr manifest set-surface-style` (`--style`, or
   `--unset` for the default); a style-art or imported row -> the template file
@@ -338,7 +353,8 @@ consumers and the prepared manifest edit beside it. The retired
   category -> `itr manifest add-group` followed by `add-variant` per loaded
   state; a delete -> `itr manifest delete-variant`; a placeholder pin stays
   `itr mapping set`, and the computed choice (BUG-007) -> `itr mapping unset`
-  (with `--variant` for one drawing, without it for the group map); inserting a
+  (with `--variant` for one drawing, `--style` for the style rule, without
+  either for the group map); inserting a
   placeholder into existing art -> `itr template set-placeholder` per chosen
   shape, before the pin. A `COLOR_*`
   insertion keeps the inferred `fill`/`stroke` write; an `OPACITY_*` insertion

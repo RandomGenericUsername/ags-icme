@@ -31,7 +31,7 @@ import {
   buildCorpus,
   opacityTokenForAttr,
 } from "../../lib/workbench/engine.ts";
-import { substitute } from "../../lib/substitute.ts";
+import { substitute, tokenFamily } from "../../lib/substitute.ts";
 import { TOKEN_ROLES } from "../../lib/workbench/art.ts";
 import {
   OPACITY_ATTRS,
@@ -342,6 +342,21 @@ function colorAfterLine(args: {
   return `After applying: Shape ${shapeId} will paint ${pending}.`;
 }
 
+/** Human label for a hidden token part (never show `{{TOKEN}}` in the UI). */
+function humanTokenPart(token: string): string {
+  const rest = token.replace(/^(COLOR|OPACITY)_/, "");
+  const words = rest.toLowerCase().split("_").filter(Boolean);
+  if (words.length === 0) return "Color";
+  const first = words[0];
+  return [first[0].toUpperCase() + first.slice(1), ...words.slice(1)].join(" ");
+}
+
+/** Human summary for a style rule, e.g. "Background · surface_container_high". */
+function styleMappingSummary(token: string, value: string): string {
+  if (tokenFamily(token) === "opacity") return `opacity ${value}`;
+  return `${humanTokenPart(token)} · ${value}`;
+}
+
 export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let descriptor = readWorkbenchDescriptor();
   let manifestLoad = loadConsumerManifests(readManifestFiles().files);
@@ -386,6 +401,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let addDrawingKey = "";
   /** Color/opacity editor tab. */
   let addMode: "color" | "opacity" = "color";
+  /** Apply scope in the color/opacity editor (REQ-029): drawing or style. */
+  let applyScope: "drawing" | "style" = "drawing";
   /**
    * Pending color choice for the selected target: null = none picked yet,
    * "" = automatic surface ink, else a palette role. Preserved across Apply
@@ -451,6 +468,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   function resetAddDraft(): void {
     shapeSelection = null;
     addMode = "color";
+    applyScope = "drawing";
     pendingColor = null;
     addAttr = "fill-opacity";
     addValue = "0.5";
@@ -2578,6 +2596,47 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         ),
       );
 
+      const styleCount = engine.styleDrawingCount(groupId, selectedStyle);
+      const styleScopeOk = engine.styleScopeAvailable(groupId, selectedStyle);
+      if (!styleScopeOk && applyScope === "style") applyScope = "drawing";
+      if (styleScopeOk) {
+        const scopeRow = new Gtk.Box({
+          orientation: Gtk.Orientation.HORIZONTAL,
+          spacing: 8,
+          css_classes: ["wb-pe-scope"],
+        });
+        scopeRow.append(label("Apply to:", "wb-pe-field-label"));
+        const scopeSeg = new Gtk.Box({
+          orientation: Gtk.Orientation.HORIZONTAL,
+          spacing: 5,
+          css_classes: ["wb-pe-segmented"],
+        });
+        const drawingScope = new Gtk.Button({
+          label: "This drawing",
+          css_classes: ["wb-pe-seg", ...(applyScope === "drawing" ? ["wb-sel"] : [])],
+        });
+        drawingScope.connect("clicked", () => {
+          if (applyScope === "drawing") return;
+          applyScope = "drawing";
+          addError = "";
+          renderAll();
+        });
+        const styleScope = new Gtk.Button({
+          label: `All drawings in the ${selectedStyle} style (${styleCount})`,
+          css_classes: ["wb-pe-seg", ...(applyScope === "style" ? ["wb-sel"] : [])],
+        });
+        styleScope.connect("clicked", () => {
+          if (applyScope === "style") return;
+          applyScope = "style";
+          addError = "";
+          renderAll();
+        });
+        scopeSeg.append(drawingScope);
+        scopeSeg.append(styleScope);
+        scopeRow.append(scopeSeg);
+        assign.append(scopeRow);
+      }
+
       let valueEntry: Gtk.Entry | null = null;
       if (addMode === "color") {
         const colorSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
@@ -2715,7 +2774,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       let applyLabel = "";
       let applyEnabled = true;
       if (addMode === "color") {
-        if (whole) {
+        const colorText = pendingColor === "" ? "automatic surface ink" : pendingColor ?? "a color";
+        if (applyScope === "style") {
+          afterText =
+            pendingColor === null
+              ? `Pick a color above to apply it to all ${styleCount} drawings in the ${selectedStyle} style.`
+              : `After applying: the selected shape of all ${styleCount} drawings in the ${selectedStyle} style becomes ${colorText} · new drawings in this style follow automatically.`;
+        } else if (whole) {
           const targets = shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null);
           const already =
             pendingColor !== null &&
@@ -2732,10 +2797,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             already,
           });
         }
-        const colorText = pendingColor === "" ? "automatic surface ink" : pendingColor ?? "a color";
         if (pendingColor === null) {
           applyLabel = whole ? "Pick a color for every shape" : `Pick a color for Shape ${shape?.id ?? ""}`;
           applyEnabled = false;
+        } else if (applyScope === "style") {
+          applyLabel = whole
+            ? `Apply ${colorText} to all ${styleCount} drawings`
+            : `Apply ${colorText} to this shape in all ${styleCount} drawings`;
         } else {
           applyLabel = whole
             ? `Apply ${colorText} to every shape`
@@ -2743,7 +2811,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         }
       } else {
         const opacityText = liveOpacity === "" ? "…" : liveOpacity;
-        if (whole) {
+        if (applyScope === "style") {
+          afterText = !opacityValid
+            ? "Enter an opacity value from 0 to 1."
+            : `After applying: all ${styleCount} drawings in the ${selectedStyle} style get opacity ${liveOpacity} on ${addAttr} · new drawings in this style follow automatically.`;
+        } else if (whole) {
           const targets = shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null);
           const already =
             opacityValid &&
@@ -2780,9 +2852,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
               ? `Shape ${shape.id} already has opacity ${liveOpacity} on ${addAttr}. ${colorClause}`
               : `After applying: Shape ${shape.id} gets opacity ${liveOpacity} on ${addAttr}. ${colorClause}`;
         }
-        applyLabel = whole
-          ? `Apply opacity ${opacityText} to every shape`
-          : `Apply opacity ${opacityText} to Shape ${shape?.id ?? ""}`;
+        if (applyScope === "style") {
+          applyLabel = `Apply opacity ${opacityText} to all ${styleCount} drawings`;
+        } else {
+          applyLabel = whole
+            ? `Apply opacity ${opacityText} to every shape`
+            : `Apply opacity ${opacityText} to Shape ${shape?.id ?? ""}`;
+        }
       }
       const afterLine = label(afterText, "wb-pe-note", true);
       afterLine.set_margin_top(8);
@@ -2798,6 +2874,42 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         if (addMode === "color") {
           if (pendingColor === null) return;
           const targetId = whole ? null : shape?.id ?? null;
+          if (applyScope === "style") {
+            const choice = engine.colorTokenChoice(
+              groupId,
+              variant,
+              "wallpaper",
+              selectedStyle,
+              pendingColor,
+              { scope: "style", shapeId: targetId },
+            );
+            const result = engine.addPlaceholder({
+              group: groupId,
+              variant,
+              shapeId: targetId,
+              token: choice.token,
+              ...(pendingColor === "" ? {} : { role: pendingColor }),
+              pin: pendingColor === "" ? false : choice.pin,
+              scope: "style",
+              style: selectedStyle,
+            });
+            if (!result.ok) {
+              const reason = result.reason ?? "could not apply the color to the style";
+              addError = reason;
+              errorLabel.set_label(reason);
+              errorLabel.set_visible(true);
+              toast(reason);
+              return;
+            }
+            addError = "";
+            toast(
+              pendingColor === ""
+                ? `all ${styleCount} drawings in the ${selectedStyle} style now use automatic surface ink`
+                : `all ${styleCount} drawings in the ${selectedStyle} style now paint ${pendingColor}`,
+            );
+            renderAll();
+            return;
+          }
           const targets = whole
             ? shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
             : shape !== undefined
@@ -2851,6 +2963,42 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           errorLabel.set_label(message);
           errorLabel.set_visible(true);
           toast(message);
+          return;
+        }
+        if (applyScope === "style") {
+          const targetId = whole ? null : shape?.id ?? null;
+          const choice = engine.opacityTokenChoice(
+            groupId,
+            variant,
+            "wallpaper",
+            selectedStyle,
+            targetId,
+            addAttr,
+            raw,
+            { scope: "style" },
+          );
+          const result = engine.addPlaceholder({
+            group: groupId,
+            variant,
+            shapeId: targetId,
+            token: choice.token,
+            attr: addAttr,
+            value: raw,
+            pin: choice.pin,
+            scope: "style",
+            style: selectedStyle,
+          });
+          if (!result.ok) {
+            const reason = result.reason ?? "could not apply opacity to the style";
+            addError = reason;
+            errorLabel.set_label(reason);
+            errorLabel.set_visible(true);
+            toast(reason);
+            return;
+          }
+          addError = "";
+          toast(`all ${styleCount} drawings in the ${selectedStyle} style now have opacity ${raw} on ${addAttr}`);
+          renderAll();
           return;
         }
         const used = new Set<string>();
@@ -2980,6 +3128,69 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     };
     rightCol.append(buildAssign());
     section.append(editor);
+
+    const stylePins = engine.styleMappingsOf(groupId, selectedStyle);
+    const defined = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      spacing: 6,
+      css_classes: ["wb-pe-style-defined"],
+    });
+    defined.append(label(`Defined for the ${selectedStyle} style`, "wb-pe-field-label"));
+    if (stylePins.length === 0) {
+      defined.append(label("No colors are defined for this style yet.", "wb-pe-note", true));
+    } else {
+      for (const pin of stylePins) {
+        const row = new Gtk.Box({
+          orientation: Gtk.Orientation.HORIZONTAL,
+          spacing: 6,
+          css_classes: ["wb-pe-style-row"],
+        });
+        if (pin.family === "color") row.append(roleDot(roleColorFor(pin.value)));
+        const summary = styleMappingSummary(pin.token, pin.value);
+        const summaryLabel = label(summary, "wb-pe-style-summary");
+        summaryLabel.set_hexpand(true);
+        summaryLabel.set_ellipsize(Pango.EllipsizeMode.END);
+        row.append(summaryLabel);
+        row.append(
+          button("Change", ["wb-ghost", "wb-pe-ghost"], () => {
+            applyScope = "style";
+            addError = "";
+            if (pin.family === "color") {
+              addMode = "color";
+              pendingColor = pin.value;
+              const match = shapes.find((entry) => entry.placeholder === pin.token);
+              if (match !== undefined) shapeSelection = match.id;
+            } else {
+              addMode = "opacity";
+              addValue = pin.value;
+              const match = shapes.find((entry) =>
+                OPACITY_ATTRS.some(
+                  (attr) => opacityPlaceholderToken(shapeAttrValue(entry.element, attr)) === pin.token,
+                ),
+              );
+              if (match !== undefined) {
+                shapeSelection = match.id;
+                const found = OPACITY_ATTRS.find(
+                  (attr) => opacityPlaceholderToken(shapeAttrValue(match.element, attr)) === pin.token,
+                );
+                if (found !== undefined) addAttr = found;
+              }
+            }
+            renderAll();
+          }),
+        );
+        row.append(
+          button("Remove", ["wb-ghost", "wb-pe-ghost"], () => {
+            if (engine.removeStylePin(groupId, selectedStyle, pin.token)) {
+              toast(`removed ${summary} from the ${selectedStyle} style`);
+            }
+            renderAll();
+          }),
+        );
+        defined.append(row);
+      }
+    }
+    section.append(defined);
     return section;
   }
 

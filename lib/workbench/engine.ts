@@ -80,8 +80,10 @@ export type OpKind =
   | "styleArt"
   | "tokens"
   | "groupPin"
+  | "stylePin"
   | "pinUnset"
   | "groupPinUnset"
+  | "stylePinUnset"
   | "placeholder"
   | "style"
   | "surfaceStyle"
@@ -93,7 +95,10 @@ export type OpKind =
   | "substitutionUnset"
   | "delete";
 
-/** How far one placeholder edit reaches (REQ-026). */
+/**
+ * How far one placeholder edit reaches (REQ-026, REQ-029). `style` is a real
+ * persisted `style_mappings[<style>]` layer (not a bulk of variant pins).
+ */
 export type PinScope = "drawing" | "style" | "group";
 
 /** One token edit from the placeholder editor: the value and its chosen scope. */
@@ -171,10 +176,14 @@ export type WriteInstruction =
     }
   | { kind: "pin"; group: string; variant: string; token: string; value: string }
   | { kind: "groupPin"; group: string; token: string; value: string }
-  /** Remove a variant override; the group pin (or computed ink) wins again. */
+  /** Persist one `style_mappings[style][token]` rule (itr v0.7.5 `--style`). */
+  | { kind: "stylePin"; group: string; style: string; token: string; value: string }
+  /** Remove a variant override; the style/group pin (or computed ink) wins again. */
   | { kind: "pinUnset"; group: string; variant: string; token: string }
   /** Remove the group `color_mappings` entry (every style and state). */
   | { kind: "groupPinUnset"; group: string; token: string }
+  /** Remove one `style_mappings[style][token]` rule (falls back down the chain). */
+  | { kind: "stylePinUnset"; group: string; style: string; token: string }
   | {
       kind: "placeholder";
       group: string;
@@ -249,12 +258,19 @@ export interface AddPlaceholderArgs {
   value?: string;
   /** False = insert/replace the template token without touching its pin. */
   pin?: boolean;
+  /** `style` normalizes every drawing in the style and writes one style rule. */
+  scope?: "drawing" | "style";
+  /** The style for a style-scope edit (default: the target row's style). */
+  style?: string;
 }
 
 export interface AddPlaceholderResult {
   ok: boolean;
   /** Present when the token was inserted: the shapes it touched. */
   shapeIds?: number[];
+  /** Style scope: how many drawings were rewritten and how many SVG writes. */
+  drawings?: number;
+  svgWrites?: number;
   reason?: string;
   /** True when the refusal is an itr-verb gap (not this repo's bug). */
   blocked?: boolean;
@@ -390,7 +406,14 @@ export interface TokenField {
   /** Import-only token targets (a token name, not a palette role). */
   options?: readonly string[];
   /** Where the effective value comes from (the inspector's origin column). */
-  origin?: "group default" | "variant pin" | "group pin (staged)" | "staged" | "computed";
+  origin?:
+    | "group default"
+    | "style pin"
+    | "variant pin"
+    | "group pin (staged)"
+    | "style pin (staged)"
+    | "staged"
+    | "computed";
   /** The last chosen scope for this token (unsaved scope selection is UI state). */
   scope?: PinScope;
   /** COLOR_FOREGROUND/COLOR_JOIN are surface-owned: no pin control. */
@@ -630,6 +653,49 @@ export function opacityTokenForAttr(input: OpacityTokenInput): string {
   }
   return token;
 }
+function elementAttrValue(element: string, name: string): string | null {
+  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(element);
+  return match ? (match[1] ?? match[2] ?? null) : null;
+}
+
+function placeholderInValue(raw: string | null): string | null {
+  if (raw === null) return null;
+  const match = /\{\{(\w+)\}\}/.exec(raw);
+  return match ? match[1] : null;
+}
+
+function geometrySignature(element: string): string {
+  return element
+    .replace(/\s+(?:fill|stroke|fill-opacity|stroke-opacity|opacity)\s*=\s*(?:"[^"]*"|'[^']*')/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function sameMappingValue(token: string, left: string, right: string): boolean {
+  if (tokenFamily(token) === "opacity") {
+    const a = Number(left);
+    const b = Number(right);
+    return Number.isFinite(a) && Number.isFinite(b) && a === b;
+  }
+  return String(left) === String(right);
+}
+
+function generateColorToken(role: string, used: Set<string>): string {
+  const rolePart =
+    role
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "ROLE";
+  const base = `COLOR_${rolePart}`;
+  let token = base;
+  let suffix = 2;
+  while (used.has(token)) {
+    token = `${base}_${suffix}`;
+    suffix += 1;
+  }
+  return token;
+}
+
 const STYLE_NAME = NAME_RE;
 const GROUP_NAME = NAME_RE;
 
@@ -651,6 +717,8 @@ export class Workbench {
   private savedTokens: PinStore = {};
   /** Pending group-scope `color_mappings` (no `--variant`, REQ-026). */
   private stagedGroupTokens: Record<string, Record<string, string>> = {};
+  /** Pending style-scope `style_mappings[style][token]` (REQ-029). */
+  private stagedStyleTokens: Record<string, Record<string, Record<string, string>>> = {};
   /**
    * Pending variant-scope removals (`itr mapping unset --variant`, BUG-007).
    * A token is present only when the CORPUS has a pin to remove; a pin that
@@ -659,6 +727,8 @@ export class Workbench {
   private stagedTokenUnsets: Record<string, Record<string, Record<string, true>>> = {};
   /** Pending group-scope removals (`itr mapping unset --icon`, BUG-007). */
   private stagedGroupTokenUnsets: Record<string, Record<string, true>> = {};
+  /** Pending style-scope removals (`itr mapping unset --style`, REQ-029). */
+  private stagedStyleTokenUnsets: Record<string, Record<string, Record<string, true>>> = {};
   /** The last scope chosen for a token (drives the reloaded selector). */
   private stagedPinScopes: Record<string, Record<string, PinScope>> = {};
   /** Pending `surface_styles[surface]` selections; null = `--unset`. */
@@ -930,7 +1000,12 @@ export class Workbench {
     };
   }
 
-  envFor(groupName: string, surface: Surface): Record<string, string> {
+  /**
+   * Mapping table for a surface: surface ink + group pins, optionally with a
+   * style layer (`style_mappings[style]`, REQ-029). Staged pins/unsets at each
+   * layer participate in precedence order.
+   */
+  envFor(groupName: string, surface: Surface, style?: string): Record<string, string> {
     const base = this.baseEnv(surface);
     const env: Record<string, string> = { ...base };
     const group = this.groups[groupName];
@@ -941,7 +1016,7 @@ export class Workbench {
       env[token] = value;
     }
     // A staged whole-group pin is save truth for every variant it reaches
-    // (variant-level params/pins still win, exactly as they do on disk).
+    // (style/variant-level params/pins still win, exactly as they do on disk).
     for (const [token, value] of Object.entries(this.stagedGroupTokens[groupName] ?? {})) {
       if (value !== "") env[token] = String(value);
     }
@@ -951,15 +1026,28 @@ export class Workbench {
       if (Object.prototype.hasOwnProperty.call(base, token)) env[token] = base[token];
       else delete env[token];
     }
+    if (style === undefined) return env;
+    const groupEnv = { ...env };
+    for (const [token, value] of Object.entries(group.styleMappings?.[style] ?? {})) {
+      if (String(value) !== "") env[token] = String(value);
+    }
+    for (const [token, value] of Object.entries(this.stagedStyleTokens[groupName]?.[style] ?? {})) {
+      if (value !== "") env[token] = String(value);
+    }
+    for (const token of Object.keys(this.stagedStyleTokenUnsets[groupName]?.[style] ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(groupEnv, token)) env[token] = groupEnv[token];
+      else delete env[token];
+    }
     return env;
   }
 
-  /** Full mapping table: surface ink -> group pins -> row params/pins -> staging. */
+  /** Full mapping table: surface ink -> group -> style -> row -> staging. */
   envFull(groupName: string, variant: string, surface: Surface): Record<string, string> {
-    const groupEnv = this.envFor(groupName, surface);
-    const env: Record<string, string> = { ...groupEnv };
     const group = this.groups[groupName];
     const row = group?.variants[variant];
+    const style = row?.style ?? IMPLICIT_STYLE;
+    const styleEnv = this.envFor(groupName, surface, style);
+    const env: Record<string, string> = { ...styleEnv };
     if (row) {
       for (const [token, value] of Object.entries(row.params)) env[token] = String(value);
       for (const [token, value] of Object.entries(row.pins)) env[token] = String(value);
@@ -978,9 +1066,9 @@ export class Workbench {
         env[token] = String(value);
       }
     }
-    // A staged variant unset reveals the group pin (or the computed ink).
+    // A staged variant unset reveals the style layer (or the group pin / ink).
     for (const token of Object.keys(this.stagedTokenUnsets[groupName]?.[variant] ?? {})) {
-      if (Object.prototype.hasOwnProperty.call(groupEnv, token)) env[token] = groupEnv[token];
+      if (Object.prototype.hasOwnProperty.call(styleEnv, token)) env[token] = styleEnv[token];
       else delete env[token];
     }
     return env;
@@ -1215,7 +1303,9 @@ export class Workbench {
           staged: Boolean(
             this.imported[slot.group]?.[variant] ??
               this.stagedTokens[slot.group]?.[variant] ??
-              this.stagedStyleArt[slot.group]?.[style]?.[state],
+              this.stagedStyleArt[slot.group]?.[style]?.[state] ??
+              this.stagedStyleTokens[slot.group]?.[style] ??
+              this.stagedStyleTokenUnsets[slot.group]?.[style],
           ),
           hasRow: row !== undefined,
           inert: true,
@@ -1368,6 +1458,24 @@ export class Workbench {
     return null;
   }
 
+  /** The effective style-scope pin (staged set/unset or the corpus map). */
+  private stylePinState(
+    groupName: string,
+    style: string,
+    token: string,
+  ): { value: string; origin: "staged" | "style" } | null {
+    const staged = this.stagedStyleTokens[groupName]?.[style]?.[token];
+    if (staged !== undefined && String(staged) !== "") {
+      return { value: String(staged), origin: "staged" };
+    }
+    if (this.stagedStyleTokenUnsets[groupName]?.[style]?.[token] === true) return null;
+    const stylePin = this.groups[groupName]?.styleMappings?.[style]?.[token];
+    if (stylePin !== undefined && String(stylePin) !== "") {
+      return { value: String(stylePin), origin: "style" };
+    }
+    return null;
+  }
+
   /** The effective group-scope pin (staged set or the corpus map). */
   private groupPinState(
     groupName: string,
@@ -1404,11 +1512,13 @@ export class Workbench {
     const template = this.artFor(groupName, variant, surface, style);
     const scopes = this.stagedPinScopes[groupName] ?? {};
     const row = this.groups[groupName]?.variants[variant];
+    const rowStyle = row?.style ?? style ?? IMPLICIT_STYLE;
     return tokenList(template).map((token) => {
       const variantPin = this.variantPinState(groupName, variant, token);
+      const stylePin = this.stylePinState(groupName, rowStyle, token);
       const groupPin = this.groupPinState(groupName, token);
-      const pinned = variantPin?.value ?? groupPin?.value ?? "";
-      const fallback = groupPin?.value ?? "1";
+      const pinned = variantPin?.value ?? stylePin?.value ?? groupPin?.value ?? "";
+      const fallback = stylePin?.value ?? groupPin?.value ?? "1";
       const base =
         tokenFamily(token) === "opacity"
           ? this.fieldFor(token, pinned, fallback)
@@ -1417,16 +1527,26 @@ export class Workbench {
       const origin: TokenField["origin"] =
         variantPin?.origin === "staged"
           ? "staged"
-          : groupPin?.origin === "staged"
-            ? "group pin (staged)"
-            : variantPin !== null
-              ? "variant pin"
-              : groupPin !== null
-                ? "group default"
-                : "computed";
+          : stylePin?.origin === "staged"
+            ? "style pin (staged)"
+            : groupPin?.origin === "staged"
+              ? "group pin (staged)"
+              : variantPin !== null
+                ? "variant pin"
+                : stylePin !== null
+                  ? "style pin"
+                  : groupPin !== null
+                    ? "group default"
+                    : "computed";
       const scope =
         scopes[token] ??
-        (variantPin !== null ? "drawing" : groupPin !== null ? "group" : undefined);
+        (variantPin !== null
+          ? "drawing"
+          : stylePin !== null
+            ? "style"
+            : groupPin !== null
+              ? "group"
+              : undefined);
       return { ...base, origin, ...(scope === undefined ? {} : { scope }) };
     });
   }
@@ -1450,7 +1570,20 @@ export class Workbench {
     for (const token of Object.keys(this.stagedGroupTokenUnsets[groupName] ?? {})) {
       groupMap.delete(token);
     }
-    const merged = new Map(groupMap);
+    const style = row.style ?? IMPLICIT_STYLE;
+    const styleMap = new Map<string, string>();
+    for (const [token, value] of Object.entries(group.styleMappings?.[style] ?? {})) {
+      if (String(value) !== "") styleMap.set(token, String(value));
+    }
+    for (const [token, value] of Object.entries(this.stagedStyleTokens[groupName]?.[style] ?? {})) {
+      if (String(value) !== "") styleMap.set(token, String(value));
+    }
+    for (const token of Object.keys(this.stagedStyleTokenUnsets[groupName]?.[style] ?? {})) {
+      styleMap.delete(token);
+    }
+    const inherited = new Map(groupMap);
+    for (const [token, value] of styleMap) inherited.set(token, value);
+    const merged = new Map(inherited);
     for (const [token, value] of Object.entries(row.params)) {
       if (String(value) !== "") merged.set(token, String(value));
     }
@@ -1464,26 +1597,511 @@ export class Workbench {
       if (String(value) !== "") merged.set(token, String(value));
     }
     for (const token of Object.keys(this.stagedTokenUnsets[groupName]?.[variant] ?? {})) {
-      const groupValue = groupMap.get(token);
-      if (groupValue !== undefined) merged.set(token, groupValue);
+      const inheritedValue = inherited.get(token);
+      if (inheritedValue !== undefined) merged.set(token, inheritedValue);
       else merged.delete(token);
     }
     return [...merged.entries()].map(([token, value]) => ({ token, value }));
   }
 
-  /** Resolve the internal token for a color choice in one drawing (pure lookup). */
+  // -- style-level color layer (REQ-029) -----------------------------------
+
+  /** True when the style is declared (corpus or staged) and style scope is legal. */
+  styleScopeAvailable(groupName: string, style: string): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    if (group.styles.includes(style)) return true;
+    return this.stagedStyles[groupName]?.[style] === true;
+  }
+
+  /** How many drawings a style owns (the style-scope preview count). */
+  styleDrawingCount(groupName: string, style: string): number {
+    return this.rowsInStyle(groupName, style).length;
+  }
+
+  /** Effective persisted/staged style pins for one style (unsets applied). */
+  private stylePinsFor(groupName: string, style: string): Map<string, string> {
+    const pins = new Map<string, string>();
+    const group = this.groups[groupName];
+    for (const [token, value] of Object.entries(group?.styleMappings?.[style] ?? {})) {
+      if (String(value) !== "") pins.set(token, String(value));
+    }
+    for (const [token, value] of Object.entries(this.stagedStyleTokens[groupName]?.[style] ?? {})) {
+      if (String(value) !== "") pins.set(token, String(value));
+    }
+    for (const token of Object.keys(this.stagedStyleTokenUnsets[groupName]?.[style] ?? {})) {
+      pins.delete(token);
+    }
+    return pins;
+  }
+
+  /** The style-defined rules as the UI's human-summary list (no token UI). */
+  styleMappingsOf(
+    groupName: string,
+    style: string,
+  ): Array<{ token: string; value: string; family: "color" | "opacity" }> {
+    return [...this.stylePinsFor(groupName, style).entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([token, value]) => ({
+        token,
+        value,
+        family: tokenFamily(token) === "opacity" ? "opacity" : "color",
+      }));
+  }
+
+  private rowsInStyle(groupName: string, style: string): Array<GroupDef["variants"][string]> {
+    const group = this.groups[groupName];
+    if (!group) return [];
+    return Object.values(group.variants).filter(
+      (row) => (row.style ?? IMPLICIT_STYLE) === style,
+    );
+  }
+
+  private rowTemplateFor(groupName: string, variant: string, style: string): string {
+    const group = this.groups[groupName];
+    const row = group?.variants[variant];
+    if (!group || !row) return "";
+    return this.templateForState(groupName, row.state, variant, group.surface, style);
+  }
+
+  private styleUsedTokens(groupName: string, style: string): Set<string> {
+    const used = new Set<string>(SURFACE_INK_TOKENS);
+    const group = this.groups[groupName];
+    if (!group) return used;
+    for (const row of this.rowsInStyle(groupName, style)) {
+      for (const token of tokenList(this.rowTemplateFor(groupName, row.name, style))) used.add(token);
+      for (const mapping of this.colorMappings(groupName, row.name)) used.add(mapping.token);
+    }
+    for (const token of Object.keys(group.groupPins)) used.add(token);
+    for (const token of Object.keys(group.styleMappings?.[style] ?? {})) used.add(token);
+    for (const token of Object.keys(this.stagedGroupTokens[groupName] ?? {})) used.add(token);
+    for (const token of Object.keys(this.stagedStyleTokens[groupName]?.[style] ?? {})) used.add(token);
+    return used;
+  }
+
+  /** The value a token inherits below the style layer (group pin, else default). */
+  private inheritedTokenValue(groupName: string, token: string, surface: Surface): string | undefined {
+    const groupPin = this.groupPinState(groupName, token);
+    if (groupPin !== null) return groupPin.value;
+    const base = this.baseEnv(surface);
+    return Object.prototype.hasOwnProperty.call(base, token) ? base[token] : undefined;
+  }
+
+  /**
+   * What a style-pin write should do for `value`: drop it when it repeats the
+   * inherited group/default value (no dead pin), otherwise set it unless the
+   * corpus already carries the same value.
+   */
+  private stylePinAction(
+    groupName: string,
+    style: string,
+    token: string,
+    value: string,
+    surface: Surface,
+  ): "set" | "unset" | "none" {
+    if (value === "") return "none";
+    if (tokenFamily(token) === "color" && SURFACE_INK_TOKENS.includes(token)) return "none";
+    const corpusPin = this.groups[groupName]?.styleMappings?.[style]?.[token];
+    const inherited = this.inheritedTokenValue(groupName, token, surface);
+    if (inherited !== undefined && sameMappingValue(token, value, inherited)) {
+      return corpusPin !== undefined && String(corpusPin) !== "" ? "unset" : "none";
+    }
+    if (corpusPin !== undefined && sameMappingValue(token, String(corpusPin), value)) return "none";
+    return "set";
+  }
+
+  private stylePinNeedsWrite(
+    groupName: string,
+    style: string,
+    token: string,
+    value: string,
+    surface: Surface,
+  ): boolean {
+    return this.stylePinAction(groupName, style, token, value, surface) !== "none";
+  }
+
+  private effectiveRowValue(groupName: string, variant: string, token: string): string | undefined {
+    const surface = this.groups[groupName]?.surface ?? "wallpaper";
+    const env = this.envFull(groupName, variant, surface);
+    return Object.prototype.hasOwnProperty.call(env, token) ? env[token] : undefined;
+  }
+
+  private colorTokenCompatible(
+    groupName: string,
+    variant: string,
+    style: string,
+    token: string,
+    role: string,
+  ): boolean {
+    if (token === "" || tokenFamily(token) !== "color" || SURFACE_INK_TOKENS.includes(token)) {
+      return false;
+    }
+    if (this.stylePinState(groupName, style, token) !== null) return true;
+    const effective = this.effectiveRowValue(groupName, variant, token);
+    if (effective === undefined || effective === "") return true;
+    return effective === role;
+  }
+
+  private opacityTokenCompatible(
+    _groupName: string,
+    _variant: string,
+    _style: string,
+    token: string,
+    _value: string,
+  ): boolean {
+    // An existing opacity placeholder is a permanent label too; a style pin
+    // overrides the group default while variant pins stay per-state exceptions.
+    return token !== "" && tokenFamily(token) === "opacity";
+  }
+
+  private correspondingShape(
+    shapes: ReadonlyArray<ReturnType<typeof extractShapes>[number]>,
+    target: ReturnType<typeof extractShapes>[number],
+  ): ReturnType<typeof extractShapes>[number] | null {
+    const signature = geometrySignature(target.element);
+    const exactSameId = shapes.find(
+      (shape) =>
+        shape.id === target.id &&
+        shape.tag === target.tag &&
+        geometrySignature(shape.element) === signature,
+    );
+    if (exactSameId !== undefined) return exactSameId;
+    const matches = shapes.filter(
+      (shape) => shape.tag === target.tag && geometrySignature(shape.element) === signature,
+    );
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      return matches.find((shape) => shape.id === target.id) ?? matches[0];
+    }
+    return shapes.find((shape) => shape.id === target.id && shape.tag === target.tag) ?? null;
+  }
+
+  private colorPlaceholder(shape: ReturnType<typeof extractShapes>[number]): string | null {
+    const token = shape.placeholder;
+    if (token === null || tokenFamily(token) !== "color" || SURFACE_INK_TOKENS.includes(token)) {
+      return null;
+    }
+    return token;
+  }
+
+  private styleColorTokenChoice(
+    groupName: string,
+    variant: string,
+    surface: Surface,
+    style: string,
+    role: string,
+    shapeId: number | null,
+  ): ColorTokenChoice {
+    const trimmed = String(role ?? "").trim();
+    if (trimmed === "") return { token: "COLOR_FOREGROUND", pin: false };
+    const template = this.rowTemplateFor(groupName, variant, style);
+    const shapes = extractShapes(template);
+    const painted = shapes.filter((shape) => shape.literal !== "none" || shape.placeholder !== null);
+    const targets =
+      shapeId === null ? painted : shapes.filter((shape) => shape.id === shapeId);
+    const target = targets[0];
+    if (target !== undefined) {
+      const candidate = this.colorPlaceholder(target);
+      if (
+        candidate !== null &&
+        this.colorTokenCompatible(groupName, variant, style, candidate, trimmed)
+      ) {
+        return {
+          token: candidate,
+          pin: this.stylePinNeedsWrite(groupName, style, candidate, trimmed, surface),
+        };
+      }
+    }
+    // Canonical token across the style: prefer the token the corresponding
+    // shape uses in other style drawings (mapped to this role first), then an
+    // existing style pin for the role, a group pin matching the role and
+    // template usage, else a deterministic hidden COLOR_<ROLE>.
+    if (target !== undefined) {
+      const pickCorresponding = (exactOnly: boolean): string | null => {
+        const counts = new Map<string, number>();
+        for (const row of this.rowsInStyle(groupName, style)) {
+          if (row.name === variant) continue;
+          const shapesHere = extractShapes(this.rowTemplateFor(groupName, row.name, style));
+          const corresponding = this.correspondingShape(shapesHere, target);
+          if (corresponding === null) continue;
+          const token = this.colorPlaceholder(corresponding);
+          if (token === null) continue;
+          if (!this.colorTokenCompatible(groupName, row.name, style, token, trimmed)) continue;
+          const effective = this.effectiveRowValue(groupName, row.name, token);
+          if (exactOnly && effective !== trimmed) continue;
+          counts.set(token, (counts.get(token) ?? 0) + 1);
+        }
+        let best: string | null = null;
+        let bestCount = 0;
+        for (const [token, count] of counts) {
+          if (count > bestCount) {
+            best = token;
+            bestCount = count;
+          }
+        }
+        return best;
+      };
+      const shared = pickCorresponding(true) ?? pickCorresponding(false);
+      if (shared !== null) {
+        return {
+          token: shared,
+          pin: this.stylePinNeedsWrite(groupName, style, shared, trimmed, surface),
+        };
+      }
+    }
+    const stylePins = this.stylePinsFor(groupName, style);
+    for (const token of [...stylePins.keys()].sort()) {
+      if (stylePins.get(token) !== trimmed) continue;
+      if (tokenFamily(token) !== "color" || SURFACE_INK_TOKENS.includes(token)) continue;
+      return {
+        token,
+        pin: this.stylePinNeedsWrite(groupName, style, token, trimmed, surface),
+      };
+    }
+    const groupPins = new Map<string, string>();
+    for (const [token, value] of Object.entries(this.groups[groupName]?.groupPins ?? {})) {
+      if (String(value) !== "") groupPins.set(token, String(value));
+    }
+    for (const [token, value] of Object.entries(this.stagedGroupTokens[groupName] ?? {})) {
+      if (String(value) !== "") groupPins.set(token, String(value));
+    }
+    for (const token of Object.keys(this.stagedGroupTokenUnsets[groupName] ?? {})) {
+      groupPins.delete(token);
+    }
+    const drawingTokens = new Set(tokenList(template));
+    const styleTokens = this.styleUsedTokens(groupName, style);
+    const groupMatches = [...groupPins.entries()]
+      .filter(
+        ([token, value]) =>
+          value === trimmed &&
+          tokenFamily(token) === "color" &&
+          !SURFACE_INK_TOKENS.includes(token) &&
+          (drawingTokens.has(token) || styleTokens.has(token)),
+      )
+      .sort(([left], [right]) => left.localeCompare(right));
+    if (groupMatches.length > 0) {
+      const token = groupMatches[0][0];
+      return {
+        token,
+        pin: this.stylePinNeedsWrite(groupName, style, token, trimmed, surface),
+      };
+    }
+    const used = this.styleUsedTokens(groupName, style);
+    for (const field of this.tokenFields(groupName, variant, surface, style)) used.add(field.token);
+    for (const mapping of this.colorMappings(groupName, variant)) used.add(mapping.token);
+    const token = generateColorToken(trimmed, used);
+    return {
+      token,
+      pin: this.stylePinNeedsWrite(groupName, style, token, trimmed, surface),
+    };
+  }
+
+  private styleOpacityTokenChoice(
+    groupName: string,
+    variant: string,
+    surface: Surface,
+    style: string,
+    shapeId: number | null,
+    attr: string,
+    value: string,
+  ): ColorTokenChoice {
+    const template = this.rowTemplateFor(groupName, variant, style);
+    const shapes = extractShapes(template);
+    const painted = shapes.filter((shape) => shape.literal !== "none" || shape.placeholder !== null);
+    const targets =
+      shapeId === null ? painted : shapes.filter((shape) => shape.id === shapeId);
+    const target = targets[0];
+    const tokenOn = (shape: ReturnType<typeof extractShapes>[number]): string | null => {
+      const raw = elementAttrValue(shape.element, attr);
+      const token = placeholderInValue(raw);
+      return token !== null && tokenFamily(token) === "opacity" ? token : null;
+    };
+    if (target !== undefined) {
+      const candidate = tokenOn(target);
+      if (
+        candidate !== null &&
+        this.opacityTokenCompatible(groupName, variant, style, candidate, value)
+      ) {
+        return {
+          token: candidate,
+          pin: this.stylePinNeedsWrite(groupName, style, candidate, value, surface),
+        };
+      }
+    }
+    if (target !== undefined) {
+      const pickCorresponding = (exactOnly: boolean): string | null => {
+        const counts = new Map<string, number>();
+        for (const row of this.rowsInStyle(groupName, style)) {
+          if (row.name === variant) continue;
+          const shapesHere = extractShapes(this.rowTemplateFor(groupName, row.name, style));
+          const corresponding = this.correspondingShape(shapesHere, target);
+          if (corresponding === null) continue;
+          const token = tokenOn(corresponding);
+          if (token === null) continue;
+          if (!this.opacityTokenCompatible(groupName, row.name, style, token, value)) continue;
+          const effective = this.effectiveRowValue(groupName, row.name, token);
+          if (exactOnly && (effective === undefined || !sameMappingValue(token, effective, value))) {
+            continue;
+          }
+          counts.set(token, (counts.get(token) ?? 0) + 1);
+        }
+        let best: string | null = null;
+        let bestCount = 0;
+        for (const [token, count] of counts) {
+          if (count > bestCount) {
+            best = token;
+            bestCount = count;
+          }
+        }
+        return best;
+      };
+      const shared = pickCorresponding(true) ?? pickCorresponding(false);
+      if (shared !== null) {
+        return {
+          token: shared,
+          pin: this.stylePinNeedsWrite(groupName, style, shared, value, surface),
+        };
+      }
+    }
+    const stylePins = this.stylePinsFor(groupName, style);
+    for (const token of [...stylePins.keys()].sort()) {
+      if (tokenFamily(token) !== "opacity") continue;
+      if (!sameMappingValue(token, stylePins.get(token) ?? "", value)) continue;
+      return {
+        token,
+        pin: this.stylePinNeedsWrite(groupName, style, token, value, surface),
+      };
+    }
+    const groupPins = new Map<string, string>();
+    for (const [token, raw] of Object.entries(this.groups[groupName]?.groupPins ?? {})) {
+      if (String(raw) !== "") groupPins.set(token, String(raw));
+    }
+    for (const [token, raw] of Object.entries(this.stagedGroupTokens[groupName] ?? {})) {
+      if (String(raw) !== "") groupPins.set(token, String(raw));
+    }
+    for (const token of Object.keys(this.stagedGroupTokenUnsets[groupName] ?? {})) {
+      groupPins.delete(token);
+    }
+    const drawingTokens = new Set(tokenList(template));
+    const styleTokens = this.styleUsedTokens(groupName, style);
+    const groupMatches = [...groupPins.entries()]
+      .filter(
+        ([token, raw]) =>
+          tokenFamily(token) === "opacity" &&
+          sameMappingValue(token, raw, value) &&
+          (drawingTokens.has(token) || styleTokens.has(token)),
+      )
+      .sort(([left], [right]) => left.localeCompare(right));
+    if (groupMatches.length > 0) {
+      const token = groupMatches[0][0];
+      return {
+        token,
+        pin: this.stylePinNeedsWrite(groupName, style, token, value, surface),
+      };
+    }
+    const used = this.styleUsedTokens(groupName, style);
+    for (const field of this.tokenFields(groupName, variant, surface, style)) used.add(field.token);
+    for (const mapping of this.colorMappings(groupName, variant)) used.add(mapping.token);
+    const token = opacityTokenForAttr({ attr, shapeId, used });
+    return {
+      token,
+      pin: this.stylePinNeedsWrite(groupName, style, token, value, surface),
+    };
+  }
+
+  /**
+   * Resolve the internal token for a color choice. Drawing scope keeps the
+   * original resolver (now style-layer aware); style scope canonicalizes the
+   * part's token across the style per REQ-029 §7.
+   */
   colorTokenChoice(
     groupName: string,
     variant: string,
     surface: Surface,
     style: string | undefined,
     role: string,
+    options: { scope?: PinScope; shapeId?: number | null } = {},
   ): ColorTokenChoice {
+    if (options.scope === "style") {
+      const rowStyle =
+        style ?? this.groups[groupName]?.variants[variant]?.style ?? IMPLICIT_STYLE;
+      return this.styleColorTokenChoice(
+        groupName,
+        variant,
+        surface,
+        rowStyle,
+        role,
+        options.shapeId ?? null,
+      );
+    }
     return colorTokenForRole({
       role,
       fields: this.tokenFields(groupName, variant, surface, style),
       mappings: this.colorMappings(groupName, variant),
     });
+  }
+
+  /** Resolve the opacity token for a shape (drawing or style scope). */
+  opacityTokenChoice(
+    groupName: string,
+    variant: string,
+    surface: Surface,
+    style: string | undefined,
+    shapeId: number | null,
+    attr: string,
+    value: string,
+    options: { scope?: PinScope } = {},
+  ): ColorTokenChoice {
+    const rowStyle = style ?? this.groups[groupName]?.variants[variant]?.style ?? IMPLICIT_STYLE;
+    if (options.scope === "style") {
+      return this.styleOpacityTokenChoice(
+        groupName,
+        variant,
+        surface,
+        rowStyle,
+        shapeId,
+        attr,
+        value,
+      );
+    }
+    const template = this.artFor(groupName, variant, surface, rowStyle);
+    const shapes = extractShapes(template);
+    const targets =
+      shapeId === null
+        ? shapes.filter((shape) => shape.literal !== "none" || shape.placeholder !== null)
+        : shapes.filter((shape) => shape.id === shapeId);
+    const tokens = targets.map((shape) => placeholderInValue(elementAttrValue(shape.element, attr)));
+    const shared =
+      tokens.length > 0 && tokens[0] !== null && tokens.every((token) => token === tokens[0])
+        ? tokens[0]
+        : null;
+    if (shared !== null && tokenFamily(shared) === "opacity") return { token: shared, pin: false };
+    const used = this.styleUsedTokens(groupName, rowStyle);
+    for (const field of this.tokenFields(groupName, variant, surface, rowStyle)) used.add(field.token);
+    for (const mapping of this.colorMappings(groupName, variant)) used.add(mapping.token);
+    const token = opacityTokenForAttr({ attr, shapeId, used });
+    return { token, pin: true };
+  }
+
+  /** Stage removal of one style pin (falls back to group/default). */
+  removeStylePin(groupName: string, style: string, token: string): boolean {
+    const group = this.groups[groupName];
+    if (!group) return false;
+    if (!this.styleScopeAvailable(groupName, style)) return false;
+    if (!/^[A-Z][A-Z0-9_]*$/.test(token)) return false;
+    const onDisk = group.styleMappings?.[style]?.[token] !== undefined;
+    const staged =
+      this.stagedStyleTokens[groupName]?.[style]?.[token] !== undefined ||
+      this.stagedStyleTokenUnsets[groupName]?.[style]?.[token] === true;
+    if (!onDisk && !staged) return false;
+    this.clearStagedPin(groupName, token);
+    if (onDisk) {
+      this.stageStyleTokenUnset(groupName, style, token);
+      this.stagedPinScopes[groupName] ??= {};
+      this.stagedPinScopes[groupName][token] = "style";
+    }
+    this.syncPinOps(groupName);
+    return true;
   }
 
   /** Live preview for the token editor: field values applied without staging. */
@@ -1500,33 +2118,42 @@ export class Workbench {
     const groupEnv = this.envFor(groupName, surface);
     const base = this.baseEnv(surface);
     const row = this.groups[groupName]?.variants[variant];
+    const rowStyle = row?.style ?? styles ?? IMPLICIT_STYLE;
+    const styleEnv = this.envFor(groupName, surface, rowStyle);
     for (const [token, raw] of Object.entries(values)) {
       const value = String(raw ?? "").trim();
       const scope = scopes[token] ?? "drawing";
+      const variantPin = this.variantPinState(groupName, variant, token);
+      const stylePin = this.stylePinState(groupName, rowStyle, token);
       if (value === "") {
         // Computed = the chosen scope's unset, previewed before it is staged.
         if (scope === "group") {
-          // A row pin sits above the group map; removing the group pin leaves
-          // the row pin (or the computed ink) in place.
-          const saved = this.savedTokens[groupName]?.[variant]?.[token];
-          const rowPin = row?.pins[token] ?? row?.params[token];
-          const kept = saved !== undefined && String(saved) !== "" ? String(saved) : rowPin;
+          // A style or row pin sits above the group map; removing the group
+          // pin leaves the higher pin (or the computed ink) in place.
+          const kept = variantPin?.value ?? stylePin?.value;
           if (kept !== undefined) env[token] = String(kept);
           else if (Object.prototype.hasOwnProperty.call(base, token)) env[token] = base[token];
           else delete env[token];
+        } else if (scope === "style") {
+          // Removing the style pin reveals the group pin (or the ink); a
+          // variant pin still wins.
+          if (variantPin !== null) env[token] = String(variantPin.value);
+          else if (Object.prototype.hasOwnProperty.call(groupEnv, token)) env[token] = groupEnv[token];
+          else delete env[token];
         } else {
-          // Removing this row's variant pin reveals the group pin or the ink.
-          if (Object.prototype.hasOwnProperty.call(groupEnv, token)) env[token] = groupEnv[token];
+          // Removing this row's variant pin reveals the style/group pin or ink.
+          if (Object.prototype.hasOwnProperty.call(styleEnv, token)) env[token] = styleEnv[token];
           else delete env[token];
         }
         continue;
       }
-      // A whole-group pin sits under the row's own pins/params on disk, so the
-      // preview must not override a row pin that Save would leave in place.
-      if (
-        scope === "group" &&
-        (row?.pins[token] !== undefined || row?.params[token] !== undefined)
-      ) {
+      // A whole-group pin sits under the row/style pins on disk, so the
+      // preview must not override a pin Save would leave in place.
+      if (scope === "group" && (variantPin !== null || stylePin !== null)) {
+        continue;
+      }
+      // A style pin sits under the row pin; a variant exception still wins.
+      if (scope === "style" && variantPin !== null) {
         continue;
       }
       if (tokenFamily(token) === "opacity") {
@@ -1995,6 +2622,14 @@ export class Workbench {
       for (const pins of Object.values(sets)) delete pins[token];
     }
     delete this.stagedGroupTokens[groupName]?.[token];
+    const styleSets = this.stagedStyleTokens[groupName];
+    if (styleSets !== undefined) {
+      for (const [style, pins] of Object.entries(styleSets)) {
+        delete pins[token];
+        if (Object.keys(pins).length === 0) delete styleSets[style];
+      }
+      if (Object.keys(styleSets).length === 0) delete this.stagedStyleTokens[groupName];
+    }
     const unsets = this.stagedTokenUnsets[groupName];
     if (unsets !== undefined) {
       for (const [variant, tokens] of Object.entries(unsets)) {
@@ -2006,6 +2641,13 @@ export class Workbench {
       delete this.stagedGroupTokenUnsets[groupName][token];
       if (Object.keys(this.stagedGroupTokenUnsets[groupName]).length === 0) {
         delete this.stagedGroupTokenUnsets[groupName];
+      }
+    }
+    const styleUnsets = this.stagedStyleTokenUnsets[groupName];
+    if (styleUnsets !== undefined) {
+      for (const [style, tokens] of Object.entries(styleUnsets)) {
+        delete tokens[token];
+        if (Object.keys(tokens).length === 0) delete styleUnsets[style];
       }
     }
     delete this.stagedPinScopes[groupName]?.[token];
@@ -2022,10 +2664,54 @@ export class Workbench {
     this.stagedGroupTokenUnsets[groupName][token] = true;
   }
 
+  private stageStyleTokenUnset(groupName: string, style: string, token: string): void {
+    this.stagedStyleTokenUnsets[groupName] ??= {};
+    this.stagedStyleTokenUnsets[groupName][style] ??= {};
+    this.stagedStyleTokenUnsets[groupName][style][token] = true;
+  }
+
+  /** True when the corpus (or a save already committed) pins this variant token. */
+  private hasStylePinOnDisk(groupName: string, style: string, token: string): boolean {
+    const value = this.groups[groupName]?.styleMappings?.[style]?.[token];
+    return value !== undefined && String(value) !== "";
+  }
+
+  /** Remove a variant pin (staged set -> drop; disk pin -> stage unset). */
+  private removeVariantPin(groupName: string, variant: string, token: string): void {
+    const staged = this.stagedTokens[groupName]?.[variant];
+    if (staged !== undefined) {
+      delete staged[token];
+      if (Object.keys(staged).length === 0) delete this.stagedTokens[groupName][variant];
+    }
+    if (this.hasVariantPinOnDisk(groupName, variant, token)) {
+      this.stageTokenUnset(groupName, variant, token);
+    }
+  }
+
+  /**
+   * Delete variant pins for `token` on style rows where the pin merely repeats
+   * the new style/group value (the dead-pin rule).
+   */
+  private cleanupRedundantVariantPins(
+    groupName: string,
+    style: string,
+    token: string,
+    value: string,
+  ): void {
+    if (value === "") return;
+    for (const row of this.rowsInStyle(groupName, style)) {
+      const pin = this.variantPinState(groupName, row.name, token);
+      if (pin !== null && sameMappingValue(token, pin.value, value)) {
+        this.removeVariantPin(groupName, row.name, token);
+      }
+    }
+  }
+
   /**
    * Stage one token at its chosen scope. An empty value is the computed unpin:
    * remove a corpus pin at that scope, cancel a staging-only pin, or no-op when
-   * no pin exists anywhere (BUG-007).
+   * no pin exists anywhere (BUG-007). Style scope is a real persisted
+   * `style_mappings[style]` layer (REQ-029).
    */
   private stageScopedToken(
     groupName: string,
@@ -2041,13 +2727,29 @@ export class Workbench {
     this.clearStagedPin(groupName, token);
 
     if (value !== "") {
-      this.stagedPinScopes[groupName][token] = scope;
       if (scope === "group") {
+        this.stagedPinScopes[groupName][token] = "group";
         this.stagedGroupTokens[groupName][token] = value;
         return;
       }
-      const rows = scope === "style" ? this.stateRowsForStyle(groupName, style) : [];
-      const targets = rows.length > 0 ? rows : [{ state: this.stateOf(groupName, variant), variant }];
+      if (scope === "style") {
+        const group = this.groups[groupName];
+        const surface = group?.surface ?? "wallpaper";
+        const action = this.stylePinAction(groupName, style, token, value, surface);
+        if (action === "set") {
+          this.stagedStyleTokens[groupName] ??= {};
+          this.stagedStyleTokens[groupName][style] ??= {};
+          this.stagedStyleTokens[groupName][style][token] = value;
+          this.stagedPinScopes[groupName][token] = "style";
+        } else if (action === "unset") {
+          this.stageStyleTokenUnset(groupName, style, token);
+          this.stagedPinScopes[groupName][token] = "style";
+        }
+        this.cleanupRedundantVariantPins(groupName, style, token, value);
+        return;
+      }
+      this.stagedPinScopes[groupName][token] = "drawing";
+      const targets = [{ state: this.stateOf(groupName, variant), variant }];
       for (const target of targets) {
         this.stagedTokens[groupName][target.variant] ??= {};
         this.stagedTokens[groupName][target.variant][token] = value;
@@ -2064,12 +2766,16 @@ export class Workbench {
       }
       return;
     }
-    const rows =
-      scope === "style"
-        ? this.stateRowsForStyle(groupName, style)
-        : [{ state: this.stateOf(groupName, variant), variant }];
+    if (scope === "style") {
+      if (this.hasStylePinOnDisk(groupName, style, token)) {
+        this.stageStyleTokenUnset(groupName, style, token);
+        this.stagedPinScopes[groupName][token] = "style";
+      }
+      return;
+    }
+    const targets = [{ state: this.stateOf(groupName, variant), variant }];
     let staged = false;
-    for (const target of rows) {
+    for (const target of targets) {
       if (this.hasVariantPinOnDisk(groupName, target.variant, token)) {
         this.stageTokenUnset(groupName, target.variant, token);
         staged = true;
@@ -2102,12 +2808,14 @@ export class Workbench {
   }
 
   /**
-   * Stage the placeholder editor's token edits at their chosen scope (REQ-026).
+   * Stage the placeholder editor's token edits at their chosen scope (REQ-026,
+   * REQ-029).
    *
    * One token has exactly one pending scope: switching a token from drawing to
    * style/group (or back) replaces its earlier staging instead of stacking two
-   * writes. "All states in this style" is a bulk of ordinary variant pins, not
-   * a new pin level. The empty value is the computed unpin (BUG-007).
+   * writes. Style scope is a real persisted `style_mappings[style]` pin (one
+   * write), not a bulk of variant pins. The empty value is the computed unpin
+   * (BUG-007).
    */
   stageScopedTokens(
     groupName: string,
@@ -2117,6 +2825,20 @@ export class Workbench {
   ): boolean {
     const group = this.groups[groupName];
     if (!group) return false;
+    for (const [token, edit] of Object.entries(edits)) {
+      const value = String(edit.value ?? "").trim();
+      if (edit.scope !== "style") continue;
+      if (!this.styleScopeAvailable(groupName, style)) return false;
+      if (SURFACE_INK_TOKENS.includes(token) && value !== "") return false;
+      if (value !== "") {
+        if (tokenFamily(token) === "opacity") {
+          const number = Number(value);
+          if (!Number.isFinite(number) || number < 0 || number > 1) return false;
+        } else if (!/^[a-z][a-z0-9_]*$/.test(value)) {
+          return false;
+        }
+      }
+    }
     for (const [token, edit] of Object.entries(edits)) {
       this.stageScopedToken(
         groupName,
@@ -2150,6 +2872,235 @@ export class Workbench {
   }
 
   /**
+   * Style-scope placeholder application (REQ-029 §7): normalize the
+   * corresponding shape in every drawing of the style through the existing
+   * placeholder rewrite path, delete redundant variant pins, and emit one
+   * style rule (or drop it when it repeats the inherited value). Fails loudly
+   * before staging anything when a drawing cannot be normalized.
+   */
+  private addPlaceholderAtStyle(
+    args: AddPlaceholderArgs,
+    ctx: {
+      group: GroupDef;
+      row: GroupDef["variants"][string];
+      token: string;
+      opacity: boolean;
+      attr?: OpacityAttr;
+      role: string;
+      opacityValue: string;
+    },
+  ): AddPlaceholderResult {
+    const groupName = args.group;
+    const style = args.style ?? ctx.row.style ?? IMPLICIT_STYLE;
+    if (!this.styleScopeAvailable(groupName, style)) {
+      return { ok: false, reason: `the ${style} style is not declared by ${groupName}` };
+    }
+    if (!ctx.opacity && SURFACE_INK_TOKENS.includes(ctx.token) && ctx.role !== "") {
+      return { ok: false, reason: `${ctx.token} is automatic surface ink and cannot be style-pinned` };
+    }
+    const rows = this.rowsInStyle(groupName, style);
+    if (!rows.some((row) => row.name === args.variant)) {
+      return { ok: false, reason: `${args.variant} is not a drawing of the ${style} style` };
+    }
+    const dTpl = this.rowTemplateFor(groupName, args.variant, style);
+    const dShapes = extractShapes(dTpl);
+    const chosen =
+      args.shapeId === null
+        ? dShapes.filter((shape) => shape.literal !== "none" || shape.placeholder !== null)
+        : dShapes.filter((shape) => shape.id === args.shapeId);
+    if (chosen.length === 0) {
+      return { ok: false, reason: "no shape to insert the token into" };
+    }
+    type RowEdit = {
+      row: GroupDef["variants"][string];
+      tpl: string;
+      shapeIds: number[];
+      oldTokens: Set<string>;
+    };
+    const rowEdits: RowEdit[] = [];
+    const finalTplByRow = new Map<string, string>();
+    for (const row of rows) {
+      let tpl = this.rowTemplateFor(groupName, row.name, style);
+      const rowShapes = extractShapes(tpl);
+      const targetIds: number[] = [];
+      if (row.name === args.variant) {
+        for (const shape of chosen) targetIds.push(shape.id);
+      } else {
+        for (const baseShape of chosen) {
+          const corresponding = this.correspondingShape(rowShapes, baseShape);
+          if (corresponding === null) {
+            return {
+              ok: false,
+              reason:
+                `cannot normalize ${groupName}/${row.name}: no corresponding shape ` +
+                `for shape ${baseShape.id} in the ${style} style`,
+            };
+          }
+          targetIds.push(corresponding.id);
+        }
+      }
+      const uniqueIds = [...new Set(targetIds)];
+      const affected: number[] = [];
+      const oldTokens = new Set<string>();
+      for (const targetId of uniqueIds) {
+        const shape = rowShapes.find((entry) => entry.id === targetId);
+        if (shape === undefined) {
+          return {
+            ok: false,
+            reason: `cannot normalize ${groupName}/${row.name}: shape ${targetId} is missing`,
+          };
+        }
+        if (ctx.opacity) {
+          const attr = ctx.attr as OpacityAttr;
+          const raw = elementAttrValue(shape.element, attr);
+          if (raw === `{{${ctx.token}}}`) continue;
+          const oldToken = placeholderInValue(raw);
+          const next = withOpacityPlaceholder(tpl, targetId, ctx.token, attr);
+          if (next === null) {
+            return {
+              ok: false,
+              reason: `cannot normalize ${groupName}/${row.name}: shape ${targetId} has no ${attr} attribute`,
+            };
+          }
+          tpl = next;
+          affected.push(targetId);
+          if (
+            oldToken !== null &&
+            oldToken !== ctx.token &&
+            !SURFACE_INK_TOKENS.includes(oldToken)
+          ) {
+            oldTokens.add(oldToken);
+          }
+        } else {
+          if (shape.inheritedFromGroup !== undefined) {
+            return {
+              ok: false,
+              reason:
+                `cannot normalize ${groupName}/${row.name}: shape ${targetId} inherits ` +
+                `${shape.paintAttr} from an ancestor <g>`,
+            };
+          }
+          if (shape.placeholder === ctx.token) continue;
+          const oldToken = shape.placeholder;
+          const next = withPaintPlaceholder(tpl, targetId, ctx.token);
+          if (next === null) {
+            return {
+              ok: false,
+              reason: `cannot normalize ${groupName}/${row.name}: shape ${targetId} has no paint attribute`,
+            };
+          }
+          tpl = next;
+          affected.push(targetId);
+          if (
+            oldToken !== null &&
+            oldToken !== ctx.token &&
+            !SURFACE_INK_TOKENS.includes(oldToken)
+          ) {
+            oldTokens.add(oldToken);
+          }
+        }
+      }
+      if (affected.length > 0 && !isWellFormedSvg(tpl)) {
+        return {
+          ok: false,
+          reason: `cannot normalize ${groupName}/${row.name}: the edited SVG is not well-formed`,
+        };
+      }
+      finalTplByRow.set(row.name, tpl);
+      if (affected.length > 0) {
+        rowEdits.push({ row, tpl, shapeIds: affected, oldTokens });
+      }
+    }
+
+    const surface = ctx.group.surface ?? "wallpaper";
+    this.clearStagedPin(groupName, ctx.token);
+    let styleValue = ctx.role;
+    let pinAction: "set" | "unset" | "none" = "none";
+    if (ctx.opacity) {
+      const number = Number(ctx.opacityValue);
+      styleValue = String(Math.round(number * 100) / 100);
+      pinAction = this.stylePinAction(groupName, style, ctx.token, styleValue, surface);
+    } else if (ctx.role !== "" && !SURFACE_INK_TOKENS.includes(ctx.token)) {
+      pinAction = this.stylePinAction(groupName, style, ctx.token, ctx.role, surface);
+    }
+    if (pinAction === "set") {
+      this.stagedStyleTokens[groupName] ??= {};
+      this.stagedStyleTokens[groupName][style] ??= {};
+      this.stagedStyleTokens[groupName][style][ctx.token] = styleValue;
+      this.stagedPinScopes[groupName] ??= {};
+      this.stagedPinScopes[groupName][ctx.token] = "style";
+    } else if (pinAction === "unset") {
+      this.stageStyleTokenUnset(groupName, style, ctx.token);
+      this.stagedPinScopes[groupName] ??= {};
+      this.stagedPinScopes[groupName][ctx.token] = "style";
+    }
+
+    const lowerValue =
+      pinAction === "set"
+        ? styleValue
+        : this.inheritedTokenValue(groupName, ctx.token, surface);
+    for (const row of rows) {
+      const finalTpl = finalTplByRow.get(row.name) ?? this.rowTemplateFor(groupName, row.name, style);
+      const finalTokens = new Set(tokenList(finalTpl));
+      const edit = rowEdits.find((entry) => entry.row.name === row.name);
+      if (edit !== undefined) {
+        for (const oldToken of edit.oldTokens) {
+          if (oldToken === ctx.token) continue;
+          if (!finalTokens.has(oldToken)) {
+            this.removeVariantPin(groupName, row.name, oldToken);
+          }
+        }
+      }
+      if (lowerValue !== undefined) {
+        const variantPin = this.variantPinState(groupName, row.name, ctx.token);
+        if (
+          variantPin !== null &&
+          sameMappingValue(ctx.token, variantPin.value, lowerValue)
+        ) {
+          this.removeVariantPin(groupName, row.name, ctx.token);
+        }
+      }
+    }
+
+    for (const edit of rowEdits) {
+      this.stagedPlaceholders[groupName] ??= {};
+      this.stagedPlaceholders[groupName][edit.row.name] ??= [];
+      this.stagedPlaceholders[groupName][edit.row.name].push({
+        token: ctx.token,
+        shapeIds: [...edit.shapeIds],
+        templateRel: edit.row.template,
+        tpl: edit.tpl,
+        ...(ctx.attr === undefined ? {} : { attr: ctx.attr }),
+      });
+      this.pushOp({
+        kind: "placeholder",
+        group: groupName,
+        variant: edit.row.name,
+        sentence:
+          `${groupName} - the ${style} style normalizes ` +
+          `${edit.shapeIds.length === 1 ? `shape ${edit.shapeIds[0]}` : `${edit.shapeIds.length} shapes`}` +
+          ` on ${edit.row.name}`,
+        yaml:
+          `# ${edit.row.template}\n` +
+          edit.shapeIds
+            .map(
+              (id) =>
+                `# itr template set-placeholder ${edit.row.template} --shape ${id} --name ${ctx.token}` +
+                `${ctx.opacity ? ` --attr ${ctx.attr}` : ""}`,
+            )
+            .join("\n"),
+      });
+    }
+    this.syncPinOps(groupName);
+    return {
+      ok: true,
+      shapeIds: chosen.map((shape) => shape.id),
+      drawings: rows.length,
+      svgWrites: rowEdits.length,
+    };
+  }
+
+  /**
    * Insert a token into an existing template row and pin it to a role.
    *
    * D5: the template file is the art, so the save plan carries a
@@ -2179,6 +3130,7 @@ export class Workbench {
       return { ok: false, reason: "a COLOR_* token is written to fill/stroke, not an opacity attribute" };
     }
     const role = String(args.role ?? "").trim();
+    const styleScope = args.scope === "style";
     if (!opacity && SURFACE_INK_TOKENS.includes(token)) {
       if (role !== "") {
         return {
@@ -2186,7 +3138,7 @@ export class Workbench {
           reason: `${token} is automatic surface ink and cannot be mapped to a palette role`,
         };
       }
-      if (args.pin !== false) {
+      if (!styleScope && args.pin !== false) {
         return {
           ok: false,
           reason: `${token} is automatic surface ink; insert it without a role pin`,
@@ -2202,6 +3154,17 @@ export class Workbench {
       if (!Number.isFinite(number) || number < 0 || number > 1) {
         return { ok: false, reason: "an OPACITY_* value must be a number from 0 to 1" };
       }
+    }
+    if (styleScope) {
+      return this.addPlaceholderAtStyle(args, {
+        group,
+        row,
+        token,
+        opacity,
+        ...(attr === undefined ? {} : { attr }),
+        role,
+        opacityValue,
+      });
     }
     const stagedBefore = this.stagedPlaceholders[args.group]?.[args.variant] ?? [];
     const baseTpl = stagedBefore.length > 0 ? stagedBefore[stagedBefore.length - 1].tpl : row.svg;
@@ -2288,8 +3251,10 @@ export class Workbench {
     const pinKinds: ReadonlyArray<OpKind> = [
       "tokens",
       "groupPin",
+      "stylePin",
       "pinUnset",
       "groupPinUnset",
+      "stylePinUnset",
     ];
     this.stagedOps = this.stagedOps.filter(
       (op) => op.group !== groupName || !pinKinds.includes(op.kind),
@@ -2347,6 +3312,36 @@ export class Workbench {
           `${groupName}:\n  color_mappings:\n    # ${token}: removed` +
           `   # itr mapping unset --icon ${groupName} --placeholder ${token}`,
       });
+    }
+    for (const [style, pins] of Object.entries(this.stagedStyleTokens[groupName] ?? {})) {
+      for (const [token, value] of Object.entries(pins)) {
+        if (value === "") continue;
+        this.stagedOps.push({
+          kind: "stylePin",
+          group: groupName,
+          style,
+          token,
+          value,
+          sentence: `${groupName} - the ${style} style pins ${token} -> ${value}`,
+          yaml:
+            `${groupName}:\n  style_mappings:\n    ${style}:\n      ${token}: ${value}` +
+            `   # itr mapping set --icon ${groupName} --style ${style} --placeholder ${token} --token ${value}`,
+        });
+      }
+    }
+    for (const [style, tokens] of Object.entries(this.stagedStyleTokenUnsets[groupName] ?? {})) {
+      for (const token of Object.keys(tokens)) {
+        this.stagedOps.push({
+          kind: "stylePinUnset",
+          group: groupName,
+          style,
+          token,
+          sentence: `${groupName} - the ${style} style unpins ${token} (inherits the group/default)`,
+          yaml:
+            `${groupName}:\n  style_mappings:\n    ${style}:\n      # ${token}: removed` +
+            `   # itr mapping unset --icon ${groupName} --style ${style} --placeholder ${token}`,
+        });
+      }
     }
   }
 
@@ -2469,6 +3464,7 @@ export class Workbench {
       cells: {},
       variants: {},
       groupPins: {},
+      styleMappings: {},
       shell: true,
     };
     this.pushOp({
@@ -2580,8 +3576,10 @@ export class Workbench {
     this.stagedStyleArt = {};
     this.stagedTokens = {};
     this.stagedGroupTokens = {};
+    this.stagedStyleTokens = {};
     this.stagedTokenUnsets = {};
     this.stagedGroupTokenUnsets = {};
+    this.stagedStyleTokenUnsets = {};
     this.stagedPinScopes = {};
     this.stagedSurfaceStyles = {};
     this.stagedDefaultStyles = {};
@@ -2953,6 +3951,20 @@ export class Workbench {
         writes.push({ kind: "groupPinUnset", group: groupName, token });
       }
     }
+    for (const [groupName, styles] of Object.entries(this.stagedStyleTokens)) {
+      for (const [style, pins] of Object.entries(styles)) {
+        for (const [token, value] of Object.entries(pins)) {
+          if (value !== "") writes.push({ kind: "stylePin", group: groupName, style, token, value });
+        }
+      }
+    }
+    for (const [groupName, styles] of Object.entries(this.stagedStyleTokenUnsets)) {
+      for (const [style, tokens] of Object.entries(styles)) {
+        for (const token of Object.keys(tokens)) {
+          writes.push({ kind: "stylePinUnset", group: groupName, style, token });
+        }
+      }
+    }
     return writes;
   }
 
@@ -3106,6 +4118,34 @@ export class Workbench {
             issues.push(`unsafe placeholder token '${write.token}'`);
           }
           break;
+        case "stylePin":
+        case "stylePinUnset": {
+          if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
+          if (!isValidName(write.style)) issues.push(`unsafe style name '${write.style}'`);
+          if (!this.stylesOf(write.group).includes(write.style)) {
+            issues.push(`style '${write.style}' is not declared by '${write.group}'`);
+          }
+          if (!/^[A-Z][A-Z0-9_]*$/.test(write.token)) {
+            issues.push(`unsafe placeholder token '${write.token}'`);
+          }
+          if (write.kind === "stylePin") {
+            if (
+              tokenFamily(write.token) === "color" &&
+              SURFACE_INK_TOKENS.includes(write.token)
+            ) {
+              issues.push(`'${write.token}' is automatic surface ink and cannot be style-pinned`);
+            }
+            if (tokenFamily(write.token) === "opacity") {
+              const number = Number(write.value);
+              if (!Number.isFinite(number) || number < 0 || number > 1) {
+                issues.push(`style opacity '${write.value}' must be a number from 0 to 1`);
+              }
+            } else if (!/^[a-z][a-z0-9_]*$/.test(write.value)) {
+              issues.push(`style color '${write.value}' is not a palette role name`);
+            }
+          }
+          break;
+        }
         case "defaultStyle":
           if (!isValidName(write.group)) issues.push(`unsafe group name '${write.group}'`);
           if (!this.stylesOf(write.group).includes(write.style)) {
@@ -3333,6 +4373,29 @@ export class Workbench {
       if (!group) continue;
       for (const token of Object.keys(tokens)) delete group.groupPins[token];
     }
+    for (const [groupName, styles] of Object.entries(this.stagedStyleTokens)) {
+      const group = this.groups[groupName];
+      if (!group) continue;
+      for (const [style, pins] of Object.entries(styles)) {
+        group.styleMappings ??= {};
+        group.styleMappings[style] ??= {};
+        for (const [token, value] of Object.entries(pins)) {
+          if (value === "") continue;
+          group.styleMappings[style][token] = String(value);
+        }
+      }
+    }
+    for (const [groupName, styles] of Object.entries(this.stagedStyleTokenUnsets)) {
+      const group = this.groups[groupName];
+      if (!group) continue;
+      for (const [style, tokens] of Object.entries(styles)) {
+        const styleMap = group.styleMappings?.[style];
+        if (styleMap === undefined) continue;
+        for (const token of Object.keys(tokens)) delete styleMap[token];
+        if (Object.keys(styleMap).length === 0) delete group.styleMappings[style];
+        if (Object.keys(group.styleMappings).length === 0) group.styleMappings = {};
+      }
+    }
     for (const op of this.stagedOps) {
       if (op.kind !== "delete" || op.variant === undefined) continue;
       const group = this.groups[op.group];
@@ -3358,8 +4421,10 @@ export class Workbench {
     this.stagedStyleArt = {};
     this.stagedTokens = {};
     this.stagedGroupTokens = {};
+    this.stagedStyleTokens = {};
     this.stagedTokenUnsets = {};
     this.stagedGroupTokenUnsets = {};
+    this.stagedStyleTokenUnsets = {};
     this.stagedPinScopes = {};
     this.stagedSurfaceStyles = {};
     this.stagedDefaultStyles = {};

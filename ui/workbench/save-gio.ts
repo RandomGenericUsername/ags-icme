@@ -147,6 +147,10 @@ function stepLabel(write: WriteInstruction): string {
       return `${write.group}/${write.variant}/${write.token}`;
     case "groupPin":
       return `${write.group}/${write.token}`;
+    case "stylePin":
+      return `${write.group}/${write.style}/${write.token}`;
+    case "stylePinUnset":
+      return `${write.group}/${write.style}/${write.token} (unset)`;
     case "pinUnset":
       return `${write.group}/${write.variant}/${write.token} (unset)`;
     case "groupPinUnset":
@@ -275,6 +279,24 @@ export function createWorkbenchWriter(context: WorkbenchWriteContext): SaveWrite
               placeholder: write.token,
               token: write.value,
               templateDir: context.templateDir,
+            });
+            break;
+          case "stylePin":
+            await mappingSet({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              style: write.style,
+              placeholder: write.token,
+              token: write.value,
+              templateDir: context.templateDir,
+            });
+            break;
+          case "stylePinUnset":
+            await mappingUnset({
+              iconsYaml: context.iconsYaml,
+              group: write.group,
+              style: write.style,
+              placeholder: write.token,
             });
             break;
           case "pinUnset":

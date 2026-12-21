@@ -1601,6 +1601,27 @@ window#icon-color-mapping-editor-window {
   color: @primary;
   background-color: alpha(@primary, 0.11);
 }
+.wb-pe-scope {
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+.wb-pe-scope .wb-pe-segmented {
+  margin-top: 0;
+}
+.wb-pe-style-defined {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid alpha(@on_surface, 0.10);
+  border-radius: 10px;
+  background-color: alpha(@on_surface, 0.02);
+}
+.wb-pe-style-row {
+  padding: 3px 0;
+}
+.wb-pe-style-summary {
+  font-size: 11.5px;
+  color: @on_surface;
+}
 .wb-pe-actions {
   margin-top: 12px;
   padding-top: 10px;

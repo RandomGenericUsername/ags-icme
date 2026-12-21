@@ -539,6 +539,38 @@ test("the workbench is a manifest-driven library-first bench", () => {
     "the variant unset passes --variant",
   );
   assert.match(manager, /surface-owned \(read-only\)/, "COLOR_FOREGROUND is surface-owned");
+  const bench = stripComments(readText("ui", "workbench", "Bench.tsx"));
+  assert.match(bench, /Apply to:/, "the color editor has an in-window apply scope selector");
+  assert.match(bench, /This drawing/, "drawing scope stays available");
+  assert.match(
+    bench,
+    /All drawings in the \$\{selectedStyle\} style \(\$\{styleCount\}\)/,
+    "the style scope names the style and its drawing count",
+  );
+  assert.match(bench, /Defined for the \$\{selectedStyle\} style/, "the style-defined rules section is rendered");
+  assert.match(bench, /styleMappingSummary\(/, "style rules use human summaries, not token names");
+  assert.doesNotMatch(bench, /\{\{/, "the bench shows no {{TOKEN}} placeholder names");
+  assert.doesNotMatch(
+    bench,
+    /Gtk\.DropDown|Gtk\.MenuButton|Gtk\.Popover|Gtk\.FileDialog/,
+    "the bench never uses native GTK popups or dialogs",
+  );
+  assert.match(engine, /stylePin/, "the engine has a style-scope pin op");
+  assert.match(engine, /stylePinUnset/, "the engine has a style-scope unset op");
+  assert.match(engine, /style_mappings/, "the engine persists the style layer");
+  assert.match(verbs, /style\?: string/, "the mapping argv carries an optional --style");
+  assert.match(saveGio, /case "stylePin"/, "save runs the style-scope mapping set");
+  assert.match(saveGio, /case "stylePinUnset"/, "save runs the style-scope mapping unset");
+  assert.match(
+    saveGio,
+    /mappingSet\(\{[\s\S]*?group: write\.group,[\s\S]*?style: write\.style,[\s\S]*?placeholder: write\.token,[\s\S]*?token: write\.value,[\s\S]*?\}\)/,
+    "the style pin passes --style",
+  );
+  assert.match(
+    saveGio,
+    /mappingUnset\(\{[\s\S]*?group: write\.group,[\s\S]*?style: write\.style,[\s\S]*?placeholder: write\.token,[\s\S]*?\}\)/,
+    "the style unset passes --style",
+  );
   assert.match(engine, /withOpacityPlaceholder/, "OPACITY_* insertion uses the shape writer");
   assert.match(engine, /opacityAttrs/, "the add form offers the opacity attributes");
   assert.doesNotMatch(engine, /OPACITY_BLOCKED/, "the retired OPACITY refusal is gone");

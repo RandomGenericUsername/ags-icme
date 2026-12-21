@@ -210,6 +210,34 @@ check(
   );
 }
 
+// ---- style-layer write preflight (REQ-029) --------------------------------
+{
+  const engine = bench();
+  check(
+    "a valid style pin passes preflight",
+    engine.preflight(
+      [{ kind: "stylePin", group: "network", style: "default", token: "COLOR_PRIMARY", value: "primary" }],
+      "/repo/templates",
+    ),
+    [],
+  );
+  const reserved = engine.preflight(
+    [{ kind: "stylePin", group: "network", style: "default", token: "COLOR_FOREGROUND", value: "primary" }],
+    "/repo/templates",
+  );
+  ok("a reserved-ink style pin is refused", reserved.some((issue) => issue.includes("automatic surface ink")));
+  const unknown = engine.preflight(
+    [{ kind: "stylePin", group: "network", style: "ghost", token: "COLOR_PRIMARY", value: "primary" }],
+    "/repo/templates",
+  );
+  ok("an undeclared style pin is refused", unknown.some((issue) => issue.includes("not declared")));
+  const badValue = engine.preflight(
+    [{ kind: "stylePin", group: "network", style: "default", token: "OPACITY_ARC_1", value: "2" }],
+    "/repo/templates",
+  );
+  ok("an out-of-range style opacity is refused", badValue.some((issue) => issue.includes("0 to 1")));
+}
+
 // ---- save behaviour -------------------------------------------------------
 {
   const engine = bench();

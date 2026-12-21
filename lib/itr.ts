@@ -33,7 +33,7 @@ import {
 } from "./workbench/manifest-verbs.ts";
 
 
-export type MappingOrigin = "vocabulary" | "group" | "variant";
+export type MappingOrigin = "vocabulary" | "group" | "style" | "variant";
 
 export interface MappingEntry {
   placeholder: string;
@@ -165,6 +165,7 @@ export interface SetGroupArgs extends SetArgs {
   iconsYaml: string;
   group: string;
   variant?: string;
+  style?: string;
 }
 
 export function mappingSet(args: SetGroupArgs): Promise<MappingSetResult> {
@@ -173,6 +174,7 @@ export function mappingSet(args: SetGroupArgs): Promise<MappingSetResult> {
       iconsYaml: args.iconsYaml,
       group: args.group,
       ...(args.variant === undefined ? {} : { variant: args.variant }),
+      ...(args.style === undefined ? {} : { style: args.style }),
       placeholder: args.placeholder,
       token: args.token,
       ...(args.unsafe === undefined ? {} : { unsafe: args.unsafe }),

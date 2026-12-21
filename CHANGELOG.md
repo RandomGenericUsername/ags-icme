@@ -4,9 +4,43 @@
   overturn of the v0.18.6 "no per-style pin level" decision (recorded in
   `tickets/REQ-026-state-scope-pins/ticket.md`): a group may persist
   `style_mappings: {<style>: {TOKEN: value}}` between group and variant
-  mappings. Applying a color or opacity to a style is one persisted rule plus
-  label normalization, not a bulk of variant pins. Details follow in the
-  implementation commit.
+  mappings. Precedence is
+  `defaults < group color_mappings < style_mappings[<variant's style>] < variant`
+  and the workbench preview/engine env carries the style layer (origin `style`).
+  Applying a color or opacity to a style is one persisted rule plus label
+  normalization, not a bulk of variant pins. The REQ-026 single-swap staging
+  invariant is preserved (one token has one pending scope).
+- **Style apply semantics.** A style apply canonicalizes one hidden token
+  across the style (the shape's existing non-reserved token when compatible,
+  else the corresponding shape's shared token, an existing style pin, a group
+  pin matching the role/usage, or a deterministic collision-safe hidden token),
+  normalizes drawings that disagree through the existing placeholder rewrite
+  path (zero SVG writes for drawings already on the token), removes dead
+  variant pins, and writes one `style_mappings[<style>]` rule (or drops it when
+  it repeats the inherited group/default value; emptied style maps are removed
+  by the itr unset writer). An un-normalizable drawing fails loudly with
+  nothing staged. Re-applying a different color edits only the rule (zero SVG
+  writes); variant pins still win as per-state exceptions (e.g. the wifi arc
+  opacity ladder). Reserved `COLOR_FOREGROUND`/`COLOR_JOIN` are never
+  style-pinnable.
+- **Workbench UI.** The color editor has an in-window **Apply to** selector
+  (This drawing / All drawings in the `<style>` style (N)) for both Color and
+  Opacity, style-aware "After applying" text, and a **Defined for the `<style>`
+  style** section with human summaries and Change/Remove actions. No
+  `{{TOKEN}}` names appear in the UI or toasts; no native GTK popups/dialogs.
+- **Write path.** New `stylePin` / `stylePinUnset` engine ops and write
+  instructions; `mappingSetArgv` / `mappingUnsetArgv` take optional `--style`
+  (mutually exclusive with `--variant`); `save-gio` runs
+  `itr mapping set/unset --style`.
+- **Tests.** `tests/workbench.mjs` covers manifest/corpus style_mappings
+  parsing, the 3-layer precedence and preview, the wifi badge drift
+  normalization, re-apply zero SVG writes, dead-pin drop/unset, opacity
+  variant exceptions, reserved-ink refusal, fail-loud no-partial and
+  removeStylePin; `tests/workbench-fixtures.mjs` state-scope fixture expects one
+  style write; `tests/workbench-save.mjs` preflights style pins;
+  `tests/app-contract.test.mjs` pins the new UI/ops/argv wiring.
+- **Release:** annotated tag `v0.63.0`; composition pin `icme: v0.63.0`
+  (handled in dotfiles-v3 slice 5).
 
 # Changelog
 

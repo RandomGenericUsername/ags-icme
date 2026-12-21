@@ -195,6 +195,8 @@ export interface MappingSetArgs {
   group: string;
   /** Omitted = group scope (`--icon` only, no `--variant`). */
   variant?: string;
+  /** Style scope (`--style`, mutually exclusive with `--variant`). */
+  style?: string;
   placeholder: string;
   token: string;
   unsafe?: boolean;
@@ -204,6 +206,9 @@ export interface MappingSetArgs {
 }
 
 export function mappingSetArgv(args: MappingSetArgs): string[] {
+  if (args.variant !== undefined && args.style !== undefined) {
+    throw new Error("--style and --variant are mutually exclusive");
+  }
   const argv = [
     "mapping",
     "set",
@@ -218,7 +223,8 @@ export function mappingSetArgv(args: MappingSetArgs): string[] {
   if (args.withDiff === true) argv.push("--diff");
   if (args.templateDir !== undefined) argv.push("--template-dir", args.templateDir);
   argv.push("--icon", args.group);
-  if (args.variant !== undefined) argv.push("--variant", args.variant);
+  if (args.style !== undefined) argv.push("--style", args.style);
+  else if (args.variant !== undefined) argv.push("--variant", args.variant);
   return argv;
 }
 
@@ -233,12 +239,18 @@ export interface MappingUnsetArgs {
   group: string;
   /** Omitted = group scope (`--icon` only, no `--variant`). */
   variant?: string;
+  /** Style scope (`--style`, mutually exclusive with `--variant`). */
+  style?: string;
   placeholder: string;
 }
 
 export function mappingUnsetArgv(args: MappingUnsetArgs): string[] {
+  if (args.variant !== undefined && args.style !== undefined) {
+    throw new Error("--style and --variant are mutually exclusive");
+  }
   const argv = ["mapping", "unset", args.iconsYaml, "--icon", args.group];
-  if (args.variant !== undefined) argv.push("--variant", args.variant);
+  if (args.style !== undefined) argv.push("--style", args.style);
+  else if (args.variant !== undefined) argv.push("--variant", args.variant);
   argv.push("--placeholder", args.placeholder);
   return argv;
 }

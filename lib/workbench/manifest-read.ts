@@ -72,6 +72,8 @@ export interface ManifestGroupRow {
   /** schema_major 3: explicit answers for missing `<state>/<style>` cells. */
   substitutions: Record<string, string>;
   mappings: Record<string, string>;
+  /** schema_major 3: persistent per-style token layer, keyed by declared style. */
+  styleMappings: Record<string, Record<string, string>>;
   /** The fixed `bar_mappings.states` table (state key -> variant name). */
   states: Record<string, string>;
   variants: ManifestVariantRow[];
@@ -167,6 +169,8 @@ type Section =
   | "categoryStyles"
   | "substitutions"
   | "groupPins"
+  | "styleMappings"
+  | "styleMapPins"
   | "barMappings"
   | "states"
   | "variants"
@@ -183,6 +187,7 @@ export function readManifestRows(text: string): ManifestRows {
   const rows: ManifestRows = {};
   let group: ManifestGroupRow | null = null;
   let variant: ManifestVariantRow | null = null;
+  let styleMapName: string | null = null;
   let section: Section = "none";
 
   const lines = text.split("\n");
@@ -203,6 +208,7 @@ export function readManifestRows(text: string): ManifestRows {
       if (TOP_LEVEL_NON_GROUP.has(entry.key)) {
         group = null;
         variant = null;
+        styleMapName = null;
         section = "none";
         continue;
       }
@@ -216,6 +222,7 @@ export function readManifestRows(text: string): ManifestRows {
         // `defaults.yaml` shape pasted into a group map: not a group.
         group = null;
         variant = null;
+        styleMapName = null;
         section = "none";
         continue;
       }
@@ -237,11 +244,13 @@ export function readManifestRows(text: string): ManifestRows {
         categoryStyles: {},
         substitutions: {},
         mappings: {},
+        styleMappings: {},
         states: {},
         variants: [],
       };
       rows[entry.key] = group;
       variant = null;
+      styleMapName = null;
       section = "group";
       continue;
     }
@@ -253,6 +262,7 @@ export function readManifestRows(text: string): ManifestRows {
       const entry = keyValue(line);
       if (entry === null) throw new ManifestReadError(where, `unreadable group row '${line}'`);
       variant = null;
+      styleMapName = null;
       switch (entry.key) {
         case "surface":
           current.surface = surfaceOf(scalar(entry.value), where);
@@ -325,6 +335,16 @@ export function readManifestRows(text: string): ManifestRows {
           }
           section = "groupPins";
           break;
+        case "style_mappings":
+          if (entry.value === "{}") {
+            section = "group";
+            break;
+          }
+          if (entry.value !== "") {
+            throw new ManifestReadError(where, "'style_mappings' must be a block mapping");
+          }
+          section = "styleMappings";
+          break;
         case "bar_mappings":
           section = "barMappings";
           break;
@@ -342,6 +362,17 @@ export function readManifestRows(text: string): ManifestRows {
     }
 
     if (indent === 4) {
+      if (section === "styleMappings" || section === "styleMapPins") {
+        const entry = keyValue(line);
+        if (entry === null) throw new ManifestReadError(where, `unreadable style_mappings row '${line}'`);
+        if (entry.value !== "") {
+          throw new ManifestReadError(where, "'style_mappings' entries must be block mappings");
+        }
+        styleMapName = entry.key;
+        current.styleMappings[styleMapName] ??= {};
+        section = "styleMapPins";
+        continue;
+      }
       const item = ITEM_LINE.exec(line);
       if (item !== null) {
         const rest = item[1].trim();
@@ -416,6 +447,13 @@ export function readManifestRows(text: string): ManifestRows {
     if (indent === 6) {
       const entry = keyValue(line);
       if (entry === null) throw new ManifestReadError(where, `unreadable variant row '${line}'`);
+      if (section === "styleMapPins") {
+        if (styleMapName === null) {
+          throw new ManifestReadError(where, "style mapping row outside a style");
+        }
+        current.styleMappings[styleMapName][entry.key] = scalar(entry.value);
+        continue;
+      }
       if (section === "states" && variant === null) {
         if (entry.value === "") {
           throw new ManifestReadError(where, `state '${entry.key}' has no variant`);
@@ -520,6 +558,14 @@ function finalizeGroup(row: ManifestGroupRow): void {
       );
     }
     cells.add(cell);
+  }
+  for (const [style] of Object.entries(row.styleMappings)) {
+    if (!row.styles.includes(style)) {
+      throw new ManifestReadError(
+        `${where}.style_mappings.${style}`,
+        `names undeclared style '${style}'`,
+      );
+    }
   }
   for (const [surface, style] of Object.entries(row.surfaceStyles)) {
     if (!row.styles.includes(style)) {
