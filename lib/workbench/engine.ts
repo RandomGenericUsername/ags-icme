@@ -1593,7 +1593,6 @@ export class Workbench {
 
   tokenFields(groupName: string, variant: string, surface: Surface, style?: string): TokenField[] {
     const template = this.artFor(groupName, variant, surface, style);
-    const scopes = this.stagedPinScopes[groupName] ?? {};
     const row = this.groups[groupName]?.variants[variant];
     const rowStyle = row?.style ?? style ?? IMPLICIT_STYLE;
     return tokenList(template).map((token) => {
@@ -1621,15 +1620,30 @@ export class Workbench {
                   : groupPin !== null
                     ? "group default"
                     : "computed";
-      const scope =
-        scopes[token] ??
-        (variantPin !== null
+      // Scope follows the layer that supplies this row's effective pin (or the
+      // staged unset that reveals a lower layer); layers coexist now.
+      const stagedVariant =
+        this.stagedTokens[groupName]?.[variant]?.[token] !== undefined ||
+        this.stagedTokenUnsets[groupName]?.[variant]?.[token] === true;
+      const stagedStyle =
+        this.stagedStyleTokens[groupName]?.[rowStyle]?.[token] !== undefined ||
+        this.stagedStyleTokenUnsets[groupName]?.[rowStyle]?.[token] === true;
+      const stagedGroup =
+        this.stagedGroupTokens[groupName]?.[token] !== undefined ||
+        this.stagedGroupTokenUnsets[groupName]?.[token] === true;
+      const scope = stagedVariant
+        ? "drawing"
+        : variantPin !== null
           ? "drawing"
-          : stylePin !== null
+          : stagedStyle
             ? "style"
-            : groupPin !== null
-              ? "group"
-              : undefined);
+            : stylePin !== null
+              ? "style"
+              : stagedGroup
+                ? "group"
+                : groupPin !== null
+                  ? "group"
+                  : undefined;
       return { ...base, origin, ...(scope === undefined ? {} : { scope }) };
     });
   }
@@ -2166,6 +2180,61 @@ export class Workbench {
     return { token, pin: true };
   }
 
+  /** Current staged variant pins/unsets for one token (all rows). */
+  private captureVariantTokenStaging(
+    groupName: string,
+    token: string,
+  ): { sets: Record<string, string>; unsets: Record<string, true> } {
+    const sets: Record<string, string> = {};
+    for (const [variant, pins] of Object.entries(this.stagedTokens[groupName] ?? {})) {
+      if (pins[token] !== undefined && pins[token] !== "") sets[variant] = pins[token];
+    }
+    const unsets: Record<string, true> = {};
+    for (const [variant, tokens] of Object.entries(this.stagedTokenUnsets[groupName] ?? {})) {
+      if (tokens[token] === true) unsets[variant] = true;
+    }
+    return { sets, unsets };
+  }
+
+  /** Re-apply a captured variant staging snapshot on top of restored state. */
+  private reapplyVariantTokenStaging(
+    groupName: string,
+    token: string,
+    staging: { sets: Record<string, string>; unsets: Record<string, true> },
+  ): void {
+    for (const [variant, value] of Object.entries(staging.sets)) {
+      this.stagedTokens[groupName] ??= {};
+      this.stagedTokens[groupName][variant] ??= {};
+      this.stagedTokens[groupName][variant][token] = value;
+      if (this.stagedTokenUnsets[groupName]?.[variant] !== undefined) {
+        delete this.stagedTokenUnsets[groupName][variant][token];
+        if (Object.keys(this.stagedTokenUnsets[groupName][variant]).length === 0) {
+          delete this.stagedTokenUnsets[groupName][variant];
+        }
+        if (Object.keys(this.stagedTokenUnsets[groupName]).length === 0) {
+          delete this.stagedTokenUnsets[groupName];
+        }
+      }
+    }
+    for (const variant of Object.keys(staging.unsets)) {
+      if (this.stagedTokens[groupName]?.[variant] !== undefined) {
+        delete this.stagedTokens[groupName][variant][token];
+        if (Object.keys(this.stagedTokens[groupName][variant]).length === 0) {
+          delete this.stagedTokens[groupName][variant];
+        }
+        if (Object.keys(this.stagedTokens[groupName]).length === 0) {
+          delete this.stagedTokens[groupName];
+        }
+      }
+      this.stageTokenUnset(groupName, variant, token);
+    }
+    if (Object.keys(staging.sets).length > 0 || Object.keys(staging.unsets).length > 0) {
+      this.stagedPinScopes[groupName] ??= {};
+      this.stagedPinScopes[groupName][token] = "drawing";
+    }
+    this.cleanupEmptyPinMaps(groupName);
+  }
+
   /** Prior staged pin state for one token across every scope/style (BUG-011). */
   private captureStyleTokenStaging(groupName: string, token: string): StyleApplyTokenStaging {
     const variantSets: Record<string, string> = {};
@@ -2457,9 +2526,13 @@ export class Workbench {
     const key = `${groupName}|${style}|${token}`;
     const record = this.styleApplyUndos[key];
     if (record !== undefined) {
+      // A later drawing-scope override on this token must survive the style
+      // undo (layers coexist: the variant pin is the drawing's exception).
+      const laterVariant = this.captureVariantTokenStaging(groupName, token);
       this.undoStyleApplyTemplates(groupName, record);
       this.restoreStyleRemovedPins(groupName, record);
       this.restoreStyleTokenStaging(groupName, token, record.tokenStaging);
+      this.reapplyVariantTokenStaging(groupName, token, laterVariant);
       delete this.styleApplyUndos[key];
       this.syncPinOps(groupName);
       return { ok: true, restored: true };
@@ -2468,7 +2541,7 @@ export class Workbench {
     if (unresolvedRow !== null) {
       return { ok: false, reason: STYLE_RULE_NO_FALLBACK };
     }
-    this.clearStagedPin(groupName, token);
+    this.clearStyleStagedPin(groupName, style, token);
     if (onDisk) {
       this.stageStyleTokenUnset(groupName, style, token);
       this.stagedPinScopes[groupName] ??= {};
@@ -2995,6 +3068,81 @@ export class Workbench {
     return this.tilesForStyle(groupName, style).filter((tile) => tile.hasRow);
   }
 
+  /** True when any staged set/unset remains for `token` in the named layer. */
+  private hasStagedTokenInLayer(groupName: string, token: string, scope: PinScope): boolean {
+    if (scope === "drawing") {
+      for (const pins of Object.values(this.stagedTokens[groupName] ?? {})) {
+        if (pins[token] !== undefined && pins[token] !== "") return true;
+      }
+      for (const tokens of Object.values(this.stagedTokenUnsets[groupName] ?? {})) {
+        if (tokens[token] === true) return true;
+      }
+      return false;
+    }
+    if (scope === "style") {
+      for (const pins of Object.values(this.stagedStyleTokens[groupName] ?? {})) {
+        if (pins[token] !== undefined && pins[token] !== "") return true;
+      }
+      for (const tokens of Object.values(this.stagedStyleTokenUnsets[groupName] ?? {})) {
+        if (tokens[token] === true) return true;
+      }
+      return false;
+    }
+    const groupSet = this.stagedGroupTokens[groupName]?.[token];
+    return (
+      (groupSet !== undefined && groupSet !== "") ||
+      this.stagedGroupTokenUnsets[groupName]?.[token] === true
+    );
+  }
+
+  /** Drop the scope hint once its layer holds no pending value for `token`. */
+  private reconcilePinScope(groupName: string, token: string): void {
+    const scopes = this.stagedPinScopes[groupName];
+    if (scopes === undefined) return;
+    const scope = scopes[token];
+    if (scope === undefined) return;
+    if (this.hasStagedTokenInLayer(groupName, token, scope)) return;
+    delete scopes[token];
+    if (Object.keys(scopes).length === 0) delete this.stagedPinScopes[groupName];
+  }
+
+  /**
+   * Clear only one variant row's pending pin for a token (drawing layer).
+   * Style and group layers are distinct layers and stay intact.
+   */
+  private clearVariantStagedPin(groupName: string, variant: string, token: string): void {
+    const sets = this.stagedTokens[groupName];
+    if (sets?.[variant] !== undefined) {
+      delete sets[variant][token];
+      if (Object.keys(sets[variant]).length === 0) delete sets[variant];
+      if (Object.keys(sets).length === 0) delete this.stagedTokens[groupName];
+    }
+    const unsets = this.stagedTokenUnsets[groupName];
+    if (unsets?.[variant] !== undefined) {
+      delete unsets[variant][token];
+      if (Object.keys(unsets[variant]).length === 0) delete unsets[variant];
+      if (Object.keys(unsets).length === 0) delete this.stagedTokenUnsets[groupName];
+    }
+    this.reconcilePinScope(groupName, token);
+  }
+
+  /** Clear only one style's pending set/unset for a token (style layer). */
+  private clearStyleStagedPin(groupName: string, style: string, token: string): void {
+    const sets = this.stagedStyleTokens[groupName];
+    if (sets?.[style] !== undefined) {
+      delete sets[style][token];
+      if (Object.keys(sets[style]).length === 0) delete sets[style];
+      if (Object.keys(sets).length === 0) delete this.stagedStyleTokens[groupName];
+    }
+    const unsets = this.stagedStyleTokenUnsets[groupName];
+    if (unsets?.[style] !== undefined) {
+      delete unsets[style][token];
+      if (Object.keys(unsets[style]).length === 0) delete unsets[style];
+      if (Object.keys(unsets).length === 0) delete this.stagedStyleTokenUnsets[groupName];
+    }
+    this.reconcilePinScope(groupName, token);
+  }
+
   /** Drop every pending set/unset for one token (its scope is single-valued). */
   private clearStagedPin(groupName: string, token: string): void {
     const sets = this.stagedTokens[groupName];
@@ -3101,18 +3249,23 @@ export class Workbench {
     value: string,
     scope: PinScope,
   ): void {
-    this.stagedTokens[groupName] ??= {};
-    this.stagedGroupTokens[groupName] ??= {};
     this.stagedPinScopes[groupName] ??= {};
-    this.clearStagedPin(groupName, token);
 
     if (value !== "") {
       if (scope === "group") {
+        // Group scope keeps its REQ-026 replacement behavior.
+        this.stagedTokens[groupName] ??= {};
+        this.stagedGroupTokens[groupName] ??= {};
+        this.clearStagedPin(groupName, token);
+        this.stagedPinScopes[groupName] ??= {};
         this.stagedPinScopes[groupName][token] = "group";
         this.stagedGroupTokens[groupName][token] = value;
         return;
       }
       if (scope === "style") {
+        // Style layer: replace this style's pending value and drop redundant
+        // variant pins; other layers (group, drawing exceptions) stay.
+        this.clearStyleStagedPin(groupName, style, token);
         const group = this.groups[groupName];
         const surface = group?.surface ?? "wallpaper";
         const action = this.stylePinAction(groupName, style, token, value, surface);
@@ -3128,40 +3281,45 @@ export class Workbench {
         this.cleanupRedundantVariantPins(groupName, style, token, value);
         return;
       }
+      // Drawing layer: supersede only this row's pending variant pin.
+      this.clearVariantStagedPin(groupName, variant, token);
+      this.stagedTokens[groupName] ??= {};
+      this.stagedTokens[groupName][variant] ??= {};
+      this.stagedTokens[groupName][variant][token] = value;
+      this.stagedPinScopes[groupName] ??= {};
       this.stagedPinScopes[groupName][token] = "drawing";
-      const targets = [{ state: this.stateOf(groupName, variant), variant }];
-      for (const target of targets) {
-        this.stagedTokens[groupName][target.variant] ??= {};
-        this.stagedTokens[groupName][target.variant][token] = value;
-      }
       return;
     }
 
     // computed - no pin: only a pin that would still be on disk after Save
-    // needs a write. A pin staged earlier this session was just cleared.
+    // needs a write. A pin staged earlier this session in the same layer was
+    // just cleared.
     if (scope === "group") {
+      this.stagedTokens[groupName] ??= {};
+      this.stagedGroupTokens[groupName] ??= {};
+      this.clearStagedPin(groupName, token);
       if (this.hasGroupPinOnDisk(groupName, token)) {
         this.stageGroupTokenUnset(groupName, token);
+        this.stagedPinScopes[groupName] ??= {};
         this.stagedPinScopes[groupName][token] = "group";
       }
       return;
     }
     if (scope === "style") {
+      this.clearStyleStagedPin(groupName, style, token);
       if (this.hasStylePinOnDisk(groupName, style, token)) {
         this.stageStyleTokenUnset(groupName, style, token);
+        this.stagedPinScopes[groupName] ??= {};
         this.stagedPinScopes[groupName][token] = "style";
       }
       return;
     }
-    const targets = [{ state: this.stateOf(groupName, variant), variant }];
-    let staged = false;
-    for (const target of targets) {
-      if (this.hasVariantPinOnDisk(groupName, target.variant, token)) {
-        this.stageTokenUnset(groupName, target.variant, token);
-        staged = true;
-      }
+    this.clearVariantStagedPin(groupName, variant, token);
+    if (this.hasVariantPinOnDisk(groupName, variant, token)) {
+      this.stageTokenUnset(groupName, variant, token);
+      this.stagedPinScopes[groupName] ??= {};
+      this.stagedPinScopes[groupName][token] = "drawing";
     }
-    if (staged) this.stagedPinScopes[groupName][token] = scope;
   }
 
   /** Stage a per-variant placeholder pin set ("" is the computed unpin). */
@@ -3451,7 +3609,11 @@ export class Workbench {
     };
 
     const surface = ctx.group.surface ?? "wallpaper";
-    this.clearStagedPin(groupName, ctx.token);
+    // Style apply replaces this style's pending rule and the staged variant
+    // pins inside the style (normalize); group and other styles stay out of
+    // this layer's way.
+    this.clearStyleStagedPin(groupName, style, ctx.token);
+    for (const row of rows) this.clearVariantStagedPin(groupName, row.name, ctx.token);
     let styleValue = ctx.role;
     let pinAction: "set" | "unset" | "none" = "none";
     if (ctx.opacity) {
@@ -3682,9 +3844,10 @@ export class Workbench {
     });
     this.pushOp(op);
     if (args.pin !== false && (opacity || role !== "")) {
-      // The insert's pin is a fresh drawing-scope edit: it supersedes any
-      // pending unset (or set) for the same token.
-      this.clearStagedPin(args.group, token);
+      // The insert's pin is a fresh drawing-scope edit: it supersedes this
+      // row's pending variant set/unset for the token only. Style and group
+      // layers for the token are separate layers and stay intact.
+      this.clearVariantStagedPin(args.group, args.variant, token);
       this.stagedTokens[args.group] ??= {};
       this.stagedTokens[args.group][args.variant] ??= {};
       this.stagedTokens[args.group][args.variant][token] = opacity ? opacityValue : role;

@@ -649,6 +649,56 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(bench, /styleRuleRemovedStatus\(/, "the Remove button reports the restored status");
   assert.match(bench, /styleRemoveStatus/, "the status line shows the removed-rule status");
   assert.match(bench, /result\.reason \?\?/, "a refused Remove surfaces its reason inline and as a toast");
+  assert.match(
+    engine,
+    /private clearVariantStagedPin\(groupName: string, variant: string, token: string\): void/,
+    "drawing-scope clearing targets only one variant row",
+  );
+  assert.match(
+    engine,
+    /private clearStyleStagedPin\(groupName: string, style: string, token: string\): void/,
+    "style-scope clearing targets only one style layer",
+  );
+  assert.match(
+    engine,
+    /clearVariantStagedPin\(args\.group, args\.variant, token\)/,
+    "the addPlaceholder drawing path clears only the variant layer",
+  );
+  assert.match(
+    engine,
+    /clearStyleStagedPin\(groupName, style, ctx\.token\)/,
+    "style apply replaces only its style layer",
+  );
+  assert.match(
+    engine,
+    /for \(const row of rows\) this\.clearVariantStagedPin\(groupName, row\.name, ctx\.token\)/,
+    "style apply drops staged variant pins only inside the style",
+  );
+  assert.match(
+    engine,
+    /clearStyleStagedPin\(groupName, style, token\)/,
+    "removing a style rule clears only its style layer",
+  );
+  assert.match(
+    engine,
+    /const laterVariant = this\.captureVariantTokenStaging\(groupName, token\)/,
+    "style Remove undo captures later variant overrides",
+  );
+  assert.match(
+    engine,
+    /this\.reapplyVariantTokenStaging\(groupName, token, laterVariant\)/,
+    "style Remove undo keeps later variant overrides",
+  );
+  assert.match(
+    engine,
+    /const stagedVariant =/,
+    "token fields derive scope from the row's own layer",
+  );
+  assert.match(
+    bench,
+    /rightCol\.append\(buildAssign\(\)\);\s*section\.append\(editor\);\s*const stylePins = engine\.styleMappingsOf\(groupId, selectedStyle\);/,
+    "the Defined for the style card is computed outside the drawing/apply-scope editor",
+  );
   assert.match(engine, /captureStaging\(\)/, "the engine captures staging for revert");
   assert.match(engine, /restoreStaging\(snapshot: WorkbenchStagingSnapshot\)/, "the engine restores a staging snapshot");
   assert.match(engine, /this\.stagedPlaceholders = cloneStaging\(snapshot\.stagedPlaceholders\)/, "revert restores staged placeholder rewrites");

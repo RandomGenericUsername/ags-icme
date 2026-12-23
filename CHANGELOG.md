@@ -1,3 +1,31 @@
+## v0.63.7 - 2026-12-23
+
+- **Drawing-scope edits keep staged style rules — BUG-014.** Editing one
+  drawing at **This drawing** scope (single shape or **Select whole drawing**,
+  color or opacity) no longer clears the token's staged style or group pin.
+  The drawing-layer staging helpers now supersede only that variant row's
+  pending pin, while `style_mappings`/group pins stay separate layers: the
+  **Defined for the `<style>` style** card keeps listing the rule, the
+  `stylePin` step stays in the save plan, the variant override wins only for
+  that drawing in preview/render (defaults < group < style < variant), and
+  other drawings keep following the style rule. Staged style unsets and staged
+  group pins/unsets also survive; on-disk style rules are untouched. Style
+  apply still normalizes and removes dead/redundant variant pins per REQ-029,
+  group-scope staging is unchanged, and token fields report each row's scope
+  from its own layer. Style-rule **Remove** (BUG-011) still undoes the apply
+  and now preserves a variant override added later on the same token. The
+  bottom style card is computed outside the drawing/apply-scope editor and
+  stays visible for every drawing/scope; Change/Remove, immediate apply,
+  before→after/Revert, scroll preservation, fixed status/error slots,
+  focus/caret, in-window-only controls and no-token-name UI are unchanged.
+- **Tests.** `tests/workbench.mjs` covers staged/on-disk style rules, same and
+  different token/role, single-shape/whole-drawing color and opacity, staged
+  style unsets, staged group pins/unsets, 3-layer precedence, save/reload and
+  Remove-undo with a later variant override; the new
+  `drawing-scope-style-pins` fixture (31 fixtures) and
+  `tests/app-contract.test.mjs` pin the per-layer helpers and the card outside
+  the apply-scope editor.
+
 ## v0.63.6 - 2026-12-23
 
 - **Icon-page scroll preservation across state/style/drawing changes —

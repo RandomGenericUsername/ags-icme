@@ -2336,6 +2336,513 @@ const applyBadgeStyleColor = (workbench, color, variant = "low-badge", shapeId =
   );
 }
 
+// ---- drawing-scope staging preserves the style layer (BUG-014) -----------
+{
+  // Single shape, same token: the variant pin overrides the style rule for
+  // this drawing only; the staged style rule stays in the card and plan.
+  const workbench = badgeBench();
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const token = applied.choice.token;
+  const preRules = workbench.styleMappingsOf("wifi", "badge");
+  check("style rule is staged before the drawing override", preRules, [
+    { token, value: "primary", family: "color" },
+  ]);
+  const override = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token,
+    role: "error",
+    pin: true,
+  });
+  check("drawing override stages on the full-badge row", override.ok, true);
+  check("drawing override keeps the staged style rule", workbench.styleMappingsOf("wifi", "badge"), preRules);
+  const writes = workbench.writeInstructions();
+  check(
+    "drawing override plan keeps both the variant pin and the stylePin",
+    writes.filter((write) => write.kind === "pin" || write.kind === "stylePin"),
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token, value: "error" },
+      { kind: "stylePin", group: "wifi", style: "badge", token, value: "primary" },
+    ],
+  );
+  check(
+    "drawing override ops keep the stylePin op",
+    workbench.ops().some((op) => op.kind === "stylePin" && op.style === "badge" && op.token === token),
+    true,
+  );
+  check(
+    "variant override wins only for that drawing in preview/render",
+    [
+      workbench.envFull("wifi", "full-badge", "dark-glass")[token],
+      workbench.envFull("wifi", "high-badge", "dark-glass")[token],
+      workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+      workbench.render("wifi", "high-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+      workbench.render("wifi", "medium-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+      workbench.render("wifi", "low-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+    ],
+    ["error", "primary", true, true, true, true],
+  );
+  const fullField = workbench
+    .tokenFields("wifi", "full-badge", "dark-glass", "badge")
+    .find((field) => field.token === token);
+  const highField = workbench
+    .tokenFields("wifi", "high-badge", "dark-glass", "badge")
+    .find((field) => field.token === token);
+  check("drawing override field reports drawing scope", [fullField?.value, fullField?.origin, fullField?.scope], [
+    "error",
+    "staged",
+    "drawing",
+  ]);
+  check("other drawings still report the staged style pin", [highField?.value, highField?.origin, highField?.scope], [
+    "primary",
+    "style pin (staged)",
+    "style",
+  ]);
+}
+{
+  // Same token/role at drawing scope (pin false) is a no-op override: the
+  // style rule stays staged and rendering is unchanged.
+  const workbench = badgeBench();
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const token = applied.choice.token;
+  const choice = workbench.colorTokenChoice("wifi", "full-badge", "dark-glass", "badge", "primary");
+  check("same role resolves to the existing style-pinned token without a pin", choice, { token, pin: false });
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token: choice.token,
+    role: "primary",
+    pin: choice.pin,
+  });
+  const writes = workbench.writeInstructions();
+  check("same token/role drawing apply keeps the card and stylePin", [
+    result.ok,
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    writes.some((write) => write.kind === "stylePin" && write.token === token && write.value === "primary"),
+    writes.some((write) => write.kind === "pin" && write.token === token),
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+    workbench.render("wifi", "high-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+  ], [true, [[token, "primary"]], true, false, true, true]);
+}
+{
+  // Different role at drawing scope resolves a separate token: the style rule
+  // stays staged and the drawing's own token/role applies to that drawing only.
+  const workbench = badgeBench();
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const token = applied.choice.token;
+  const choice = workbench.colorTokenChoice("wifi", "full-badge", "dark-glass", "badge", "error");
+  check("a different drawing role generates its own token", choice, { token: "COLOR_ERROR", pin: true });
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token: choice.token,
+    role: "error",
+    pin: choice.pin,
+  });
+  const writes = workbench.writeInstructions();
+  check("different token/role drawing apply keeps the style rule", [
+    result.ok,
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    writes.filter((write) => write.kind === "pin" || write.kind === "stylePin"),
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+    workbench.render("wifi", "high-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+  ], [
+    true,
+    [[token, "primary"]],
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token: "COLOR_ERROR", value: "error" },
+      { kind: "stylePin", group: "wifi", style: "badge", token, value: "primary" },
+    ],
+    true,
+    true,
+  ]);
+}
+{
+  // Select whole drawing (shapeId null) at drawing scope keeps the style rule.
+  const workbench = badgeBench();
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const token = applied.choice.token;
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: null,
+    token,
+    role: "error",
+    pin: true,
+  });
+  const writes = workbench.writeInstructions();
+  check("whole-drawing color override keeps the style rule", [
+    result.ok,
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    writes.filter((write) => write.kind === "pin" || write.kind === "stylePin"),
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+    workbench.render("wifi", "high-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+  ], [
+    true,
+    [[token, "primary"]],
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token, value: "error" },
+      { kind: "stylePin", group: "wifi", style: "badge", token, value: "primary" },
+    ],
+    true,
+    true,
+  ]);
+}
+{
+  // Drawing-scope opacity via stageScopedTokens (live opacity path) keeps the
+  // style opacity rule; the variant override wins for that drawing only.
+  const workbench = badgeBench();
+  check(
+    "style opacity rule stages first",
+    workbench.stageScopedTokens("wifi", "low-badge", "badge", {
+      OPACITY_ARC_4: { value: "0.75", scope: "style" },
+    }),
+    true,
+  );
+  check(
+    "drawing opacity override keeps the staged style rule",
+    workbench.stageScopedTokens("wifi", "full-badge", "badge", {
+      OPACITY_ARC_4: { value: "0.4", scope: "drawing" },
+    }),
+    true,
+  );
+  const writes = workbench.writeInstructions();
+  check("drawing opacity override plan keeps pin + stylePin", [
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    writes.filter((write) => write.kind === "pin" || write.kind === "stylePin"),
+  ], [
+    [["OPACITY_ARC_4", "0.75"]],
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token: "OPACITY_ARC_4", value: "0.4" },
+      { kind: "stylePin", group: "wifi", style: "badge", token: "OPACITY_ARC_4", value: "0.75" },
+    ],
+  ]);
+  check("drawing opacity override renders that drawing and style elsewhere", [
+    workbench.render("wifi", "full-badge", "dark-glass").includes('fill-opacity="0.4"'),
+    workbench.render("wifi", "high-badge", "dark-glass").includes('fill-opacity="0.75"'),
+    workbench.render("wifi", "low-badge", "dark-glass").includes('fill-opacity="0.75"'),
+    workbench.envFull("wifi", "full-badge", "dark-glass").OPACITY_ARC_4,
+    workbench.envFull("wifi", "high-badge", "dark-glass").OPACITY_ARC_4,
+  ], [true, true, true, "0.4", "0.75"]);
+}
+{
+  // Whole-drawing opacity insertion on the style token keeps the style rule.
+  const workbench = badgeBench();
+  workbench.stageScopedTokens("wifi", "low-badge", "badge", {
+    OPACITY_ARC_4: { value: "0.75", scope: "style" },
+  });
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: null,
+    token: "OPACITY_ARC_4",
+    attr: "fill-opacity",
+    value: "0.25",
+    pin: true,
+  });
+  const writes = workbench.writeInstructions();
+  check("whole-drawing opacity insertion keeps the style rule", [
+    result.ok,
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    writes.filter((write) => write.kind === "pin" || write.kind === "stylePin"),
+    workbench.render("wifi", "full-badge", "dark-glass").includes('fill-opacity="0.25"'),
+    workbench.render("wifi", "high-badge", "dark-glass").includes('fill-opacity="0.75"'),
+  ], [
+    true,
+    [["OPACITY_ARC_4", "0.75"]],
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token: "OPACITY_ARC_4", value: "0.25" },
+      { kind: "stylePin", group: "wifi", style: "badge", token: "OPACITY_ARC_4", value: "0.75" },
+    ],
+    true,
+    true,
+  ]);
+}
+{
+  // A staged style unset is a separate layer value and is not wiped by a
+  // drawing override on the same token.
+  const rows = structuredClone(LIBRARY_ROWS);
+  rows.wifi.styleMappings = { badge: { COLOR_BACKGROUND: "primary" } };
+  const workbench = badgeBench(rows);
+  check(
+    "style computed unset stages over the disk rule",
+    workbench.stageScopedTokens("wifi", "low-badge", "badge", {
+      COLOR_BACKGROUND: { value: "", scope: "style" },
+    }),
+    true,
+  );
+  workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token: "COLOR_BACKGROUND",
+    role: "error",
+    pin: true,
+  });
+  const writes = workbench.writeInstructions();
+  check("drawing override keeps the staged style unset", [
+    workbench.styleMappingsOf("wifi", "badge"),
+    writes.filter((write) => write.kind === "pin" || write.kind === "stylePinUnset"),
+    writes.some((write) => write.kind === "stylePin"),
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+  ], [
+    [],
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token: "COLOR_BACKGROUND", value: "error" },
+      { kind: "stylePinUnset", group: "wifi", style: "badge", token: "COLOR_BACKGROUND" },
+    ],
+    false,
+    true,
+  ]);
+}
+{
+  // Staged group pins/unsets are distinct from the drawing layer too.
+  const workbench = badgeBench();
+  workbench.stageScopedTokens("wifi", "low-badge", "badge", {
+    COLOR_BACKGROUND: { value: "primary", scope: "group" },
+  });
+  workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token: "COLOR_BACKGROUND",
+    role: "error",
+    pin: true,
+  });
+  let writes = workbench.writeInstructions();
+  check("drawing override keeps a staged group pin", [
+    writes.filter((write) => write.kind === "pin" || write.kind === "groupPin"),
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+    workbench.render("wifi", "high-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+  ], [
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token: "COLOR_BACKGROUND", value: "error" },
+      { kind: "groupPin", group: "wifi", token: "COLOR_BACKGROUND", value: "primary" },
+    ],
+    true,
+    true,
+  ]);
+  const rows = structuredClone(LIBRARY_ROWS);
+  rows.wifi.mappings = { ...(rows.wifi.mappings ?? {}), COLOR_BACKGROUND: "primary" };
+  const unsetBench = badgeBench(rows);
+  unsetBench.stageScopedTokens("wifi", "low-badge", "badge", {
+    COLOR_BACKGROUND: { value: "", scope: "group" },
+  });
+  unsetBench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token: "COLOR_BACKGROUND",
+    role: "error",
+    pin: true,
+  });
+  writes = unsetBench.writeInstructions();
+  check("drawing override keeps a staged group unset", [
+    writes.filter((write) => write.kind === "pin" || write.kind === "groupPinUnset"),
+    unsetBench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+  ], [
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token: "COLOR_BACKGROUND", value: "error" },
+      { kind: "groupPinUnset", group: "wifi", token: "COLOR_BACKGROUND" },
+    ],
+    true,
+  ]);
+}
+{
+  // On-disk style rule (plus a staged change to it) survives drawing overrides.
+  const rows = structuredClone(LIBRARY_ROWS);
+  rows.wifi.styleMappings = { badge: { COLOR_BACKGROUND: "primary" } };
+  const workbench = badgeBench(rows);
+  const applied = applyBadgeStyleColor(workbench, "error");
+  check("changing the disk style rule stages the style pin on the same token", [
+    applied.result.ok,
+    applied.choice.token,
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+  ], [true, "COLOR_BACKGROUND", [["COLOR_BACKGROUND", "error"]]]);
+  workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token: "COLOR_BACKGROUND",
+    role: "surface_container_high",
+    pin: true,
+  });
+  const writes = workbench.writeInstructions();
+  check("drawing override keeps the on-disk + staged style rule", [
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    writes.filter((write) => write.kind === "pin" || write.kind === "stylePin"),
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.surface_container_high),
+    workbench.render("wifi", "high-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+  ], [
+    [["COLOR_BACKGROUND", "error"]],
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token: "COLOR_BACKGROUND", value: "surface_container_high" },
+      { kind: "stylePin", group: "wifi", style: "badge", token: "COLOR_BACKGROUND", value: "error" },
+    ],
+    true,
+    true,
+  ]);
+  const diskOnly = badgeBench(rows);
+  diskOnly.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token: "COLOR_BACKGROUND",
+    role: "error",
+    pin: true,
+  });
+  check("drawing override keeps an on-disk style rule", [
+    diskOnly.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    diskOnly.render("wifi", "high-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+    diskOnly.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+    diskOnly.writeInstructions().some((write) => write.kind === "stylePin" || write.kind === "stylePinUnset"),
+  ], [[["COLOR_BACKGROUND", "primary"]], true, true, false]);
+}
+{
+  // Save + reload round trip keeps the style rule and the per-drawing override.
+  const workbench = badgeBench();
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const token = applied.choice.token;
+  workbench.addPlaceholder({
+    group: "wifi",
+    variant: "full-badge",
+    shapeId: 1,
+    token,
+    role: "error",
+    pin: true,
+  });
+  let captured = null;
+  const saved = await workbench.save({
+    async apply(plan) {
+      captured = plan;
+    },
+  });
+  check("save plan carries both the stylePin and the variant override pin", [
+    saved.ok,
+    captured?.writes.filter((write) => write.kind === "pin" || write.kind === "stylePin"),
+    workbench.stagedCount(),
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+  ], [
+    true,
+    [
+      { kind: "pin", group: "wifi", variant: "full-badge", token, value: "error" },
+      { kind: "stylePin", group: "wifi", style: "badge", token, value: "primary" },
+    ],
+    0,
+    [[token, "primary"]],
+  ]);
+  const savedArts = Object.fromEntries(badgeNames.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")]));
+  const savedRows = structuredClone(LIBRARY_ROWS);
+  savedRows.wifi.styleMappings = { badge: { [token]: "primary" } };
+  const fullRow = savedRows.wifi.variants.find((entry) => entry.name === "full-badge");
+  fullRow.mappings = { ...(fullRow.mappings ?? {}), [token]: "error" };
+  const art = artFromShow(fixtureShow(savedRows, LIBRARY_FIXTURES));
+  for (const name of badgeNames) art.wifi[name].svg = savedArts[name];
+  const reloaded = new Workbench({
+    corpus: buildCorpus(savedRows, art),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const reloadedFull = reloaded
+    .tokenFields("wifi", "full-badge", "dark-glass", "badge")
+    .find((field) => field.token === token);
+  const reloadedHigh = reloaded
+    .tokenFields("wifi", "high-badge", "dark-glass", "badge")
+    .find((field) => field.token === token);
+  check("reload keeps the style rule and the drawing override with 3-layer precedence", [
+    reloaded.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    [reloadedFull?.value, reloadedFull?.origin, reloadedFull?.scope],
+    [reloadedHigh?.value, reloadedHigh?.origin, reloadedHigh?.scope],
+    reloaded.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+    reloaded.render("wifi", "high-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+    reloaded.writeInstructions(),
+  ], [
+    [[token, "primary"]],
+    ["error", "variant pin", "drawing"],
+    ["primary", "style pin", "style"],
+    true,
+    true,
+    [],
+  ]);
+}
+{
+  // Remove undo (BUG-011) does not clobber a variant override added later,
+  // for both same-token and separate-token overrides.
+  {
+    const workbench = badgeBench();
+    const preHigh = workbench.render("wifi", "high-badge", "dark-glass");
+    const applied = applyBadgeStyleColor(workbench, "primary");
+    const token = applied.choice.token;
+    workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: 1,
+      token,
+      role: "error",
+      pin: true,
+    });
+    check("later same-token override is staged beside the style rule", [
+      workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+      workbench.writeInstructions().some((write) => write.kind === "pin" && write.token === token && write.value === "error"),
+    ], [[[token, "primary"]], true]);
+    const removed = workbench.removeStylePinResult("wifi", "badge", token);
+    const writes = workbench.writeInstructions();
+    check("Remove restores the style apply and keeps the later same-token override", [
+      removed,
+      workbench.styleMappingsOf("wifi", "badge"),
+      writes.some((write) => write.kind === "pin" && write.variant === "full-badge" && write.token === token && write.value === "error"),
+      writes.some((write) => write.kind === "stylePin" || write.kind === "stylePinUnset"),
+      workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+      !workbench.render("wifi", "full-badge", "dark-glass").includes("icme-unresolved"),
+      workbench.render("wifi", "high-badge", "dark-glass") === preHigh,
+    ], [
+      { ok: true, restored: true },
+      [],
+      true,
+      false,
+      true,
+      true,
+      true,
+    ]);
+  }
+  {
+    const workbench = badgeBench();
+    const preHigh = workbench.render("wifi", "high-badge", "dark-glass");
+    applyBadgeStyleColor(workbench, "primary");
+    const choice = workbench.colorTokenChoice("wifi", "full-badge", "dark-glass", "badge", "error");
+    workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: 1,
+      token: choice.token,
+      role: "error",
+      pin: choice.pin,
+    });
+    const removed = workbench.removeStylePinResult("wifi", "badge", "COLOR_PRIMARY");
+    const writes = workbench.writeInstructions();
+    check("Remove keeps a later different-token override", [
+      removed,
+      workbench.styleMappingsOf("wifi", "badge"),
+      writes.some((write) => write.kind === "pin" && write.variant === "full-badge" && write.token === "COLOR_ERROR" && write.value === "error"),
+      writes.some((write) => write.kind === "placeholder" && write.variant === "full-badge" && write.token === "COLOR_ERROR"),
+      !writes.some((write) => write.kind === "stylePin" || write.kind === "stylePinUnset" || write.token === "COLOR_PRIMARY"),
+      workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+      workbench.render("wifi", "high-badge", "dark-glass") === preHigh,
+    ], [
+      { ok: true, restored: true },
+      [],
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  }
+}
+
 // ---- immediate apply editor flows (REQ-030) ------------------------------
 {
   check("opacity draft accepts complete 0..1 values", [

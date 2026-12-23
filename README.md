@@ -296,13 +296,20 @@ consumers and the prepared manifest edit beside it. The retired
   group/default value). A drawing that cannot be normalized fails loudly with
   nothing staged. Re-applying a different color to a style-mapped part edits
   only the rule (zero SVG writes); variant pins still win as per-state
-  exceptions. A **Defined for the `<style>` style** section lists the rules as
-  human summaries (`Background · surface_container_high`, `opacity 0.5`) with
-  Change/Remove actions; **Remove** undoes that style apply for the rule
-  (restoring the affected shapes' prior paint/placeholder and deleted variant
-  pins, so the drawing returns to its previous color instead of turning
-  colorless; later unrelated staged edits survive; repeated apply-change keeps
-  the original pre-rule record). A style rule loaded from disk/saved earlier has
+  exceptions. Drawing-scope edits (**This drawing**, single shape or **Select
+  whole drawing**, color or opacity) supersede only that row's pending variant
+  pin: staged and on-disk style rules and group pins are separate layers and
+  stay intact, so the **Defined for the `<style>` style** card and the
+  `stylePin` save step survive, the variant override wins only for that
+  drawing, and other drawings keep following the style rule. A **Defined for
+  the `<style>` style** section lists the rules as human summaries
+  (`Background · surface_container_high`, `opacity 0.5`) with Change/Remove
+  actions regardless of the selected drawing or apply scope; **Remove** undoes
+  that style apply for the rule (restoring the affected shapes'
+  prior paint/placeholder and deleted variant pins, so the drawing returns to
+  its previous color instead of turning colorless; later unrelated staged edits
+  and a later variant override survive; repeated apply-change keeps the
+  original pre-rule record). A style rule loaded from disk/saved earlier has
   no in-session undo record: Remove falls back safely when the token has a lower
   mapping and otherwise refuses with an inline error rather than corrupting the
   drawing. No `{{TOKEN}}` names appear in the UI or toasts.
@@ -431,17 +438,19 @@ cache) and `engine.ts` (staging, manager models, the typed save plan).
 `lib/requests.ts` is the pure `ags request` mapping. `ui/workbench/` is the GTK
 view plus the GJS save/apply executors and the XDG disk cache.
 
-The executable acceptance contract is the twenty-five-fixture suite adapted from
+The executable acceptance contract is the thirty-one-fixture suite adapted from
 the validated mockup:
 
 ```sh
 node tests/workbench-fixtures.mjs   # syntax, paint, scope, swap, surface,
                                     # import, save, byteidentity, corpus,
-                                    # placeholder, state-scope, library,
+                                    # placeholder, state-scope, immediate-apply,
+                                    # revert-apply, style-remove-undo,
+                                    # drawing-scope-style-pins, library,
                                     # library-drawing, consumers, slot-assign,
                                     # manifest-honest, projection-fallback,
                                     # new-panel, add-spot, regenerate-json,
-                                    # opacity-placeholder, bespoke-refusal - 25/25
+                                    # opacity-placeholder, bespoke-refusal - 31/31
 node tests/workbench.mjs            # engine + corpus-reader unit suite
 node tests/consumers.mjs            # manifest loader/lint/library/usage/assign
 node tests/apply.mjs                # live apply: validation, projection write,
