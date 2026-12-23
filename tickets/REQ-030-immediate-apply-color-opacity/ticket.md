@@ -2,8 +2,9 @@
 id: REQ-030
 title: "Apply colors and opacity immediately in the workbench editor"
 kind: requirement
-status: in-progress
+status: done
 lane: direct
+tag: v0.63.1
 links:
   openspec: none
   bmad: none
@@ -48,25 +49,54 @@ must act on click/edit, not through a separate Apply button.
 
 ## Acceptance
 
-- [ ] Both Apply buttons are gone; color clicks and live opacity edits call the
+- [x] Both Apply buttons are gone; color clicks and live opacity edits call the
       existing engine apply path immediately.
-- [ ] Clicking a role/automatic color applies at the current scope; already
+- [x] Clicking a role/automatic color applies at the current scope; already
       current is a quiet no-op; errors stay inline and toasted.
-- [ ] Valid opacity edits and Enter apply live at the current scope/attr;
+- [x] Valid opacity edits and Enter apply live at the current scope/attr;
       invalid/intermediate text does not apply, shows inline guidance and does
       not toast-spam; the entry preserves text/focus/caret.
-- [ ] Changing the opacity attribute applies the current valid value live.
-- [ ] Scope selector and Clear selection remain; default scope is drawing; no
+- [x] Changing the opacity attribute applies the current valid value live.
+- [x] Scope selector and Clear selection remain; default scope is drawing; no
       native popups/dialogs or token names.
-- [ ] Status line reflects immediate/current state with hover preview; tests
+- [x] Status line reflects immediate/current state with hover preview; tests
       updated in `tests/workbench.mjs`, `tests/workbench-fixtures.mjs` and
       `tests/app-contract.test.mjs`.
-- [ ] `make gates` passes; release version bumped, annotated tag pushed.
+- [x] `make gates` passes; release version bumped, annotated tag pushed.
 
 ## What changed
 
-(to be recorded in the implementation commit)
+| Path | Change |
+| --- | --- |
+| `ui/workbench/Bench.tsx` | removed both Apply buttons; color clicks and live opacity edits/attr switches call the existing scope-aware engine apply immediately; no-op/error handling (no toast spam); focus/caret-preserving live rebuilds; current-state status line and color hover preview |
+| `lib/workbench/opacity.ts` | pure opacity draft parser (`0.`/empty/1.5 refused; complete 0..1 decimals accepted) |
+| `style.css` | removed the retired apply-button primary style |
+| `tests/workbench.mjs` | opacity draft cases; immediate style color click/no-op/re-color and drawing-scope live opacity |
+| `tests/workbench-fixtures.mjs` | `immediate-apply` fixture (28 fixtures total) |
+| `tests/app-contract.test.mjs` | pins no Apply button, direct click/live handlers, caret restore, hover preview, scope default and no native popups |
+| `README.md`, `CHANGELOG.md` | v0.63.1 behavior + release notes |
 
 ## Evidence
 
-(to be recorded in the release commit)
+Baseline: `main` at `3dc5a63` (clean, after `v0.63.0`), worktree
+`.worktrees/REQ-030/`, branch `ticket/REQ-030-immediate-apply-color-opacity`.
+
+| Claim | Command | Observed |
+| --- | --- | --- |
+| planning commit | `git show --stat f3db20f` | 3 files: REQ-030 ticket, INDEX, CHANGELOG |
+| worktree + branch | `bash scripts/worktree-guard.sh check-clean && bash scripts/worktree-guard.sh create REQ-030 immediate-apply-color-opacity` | exit 0; `worktree=.worktrees/REQ-030/`, `branch=ticket/REQ-030-immediate-apply-color-opacity` |
+| implementation commit | `git show --stat 5c7c1e2` | 8 files changed, +706/-421; new `lib/workbench/opacity.ts` |
+| workbench suite | `node tests/workbench.mjs` | exit 0; opacity draft accept/refuse cases; `a color click applies immediately at style scope`; `clicking the already-current style color is a no-op`; `a valid opacity edit applies immediately at drawing scope`; `workbench engine cases agree`; `workbench new-icon/style/persistence cases agree` |
+| fixtures | `node tests/workbench-fixtures.mjs` | exit 0; `fixture immediate-apply: PASS`; `28 / 28 PASS` |
+| conformance | `CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts node --test tests/app-contract.test.mjs` | exit 0; `tests 23`, `pass 23`, `fail 0` |
+| local gates | `AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts make gates` | exit 0; all test suites pass; fixtures `28 / 28 PASS`; conformance `tests 23 / pass 23 / fail 0`; drift `all checks passed`; bundle `OK: build/ags-icme.js (3285752 bytes)`; typecheck `OK: 0 errors in the ags-icme tree`; `live-corpus: PASS` |
+| release | `git rev-parse v0.63.1` / `git rev-parse v0.63.1^{commit}` | tag object `45c5f6884a0adf17a84aff5cf533309f0707ed2c`; commit `5c7c1e210fb4d721bbbf795fb5d0bed70da19790` |
+| pushed | `git push origin main` + `git push origin v0.63.1` + `git ls-remote origin refs/heads/main refs/tags/v0.63.1` | main `3dc5a63..5c7c1e2`; tag `[new tag] v0.63.1`; remote main `5c7c1e210fb4d721bbbf795fb5d0bed70da19790`, remote tag `45c5f6884a0adf17a84aff5cf533309f0707ed2c` |
+
+## Deferred
+
+- The `dotfiles-v3` composition pin bump (`icme: v0.63.1`) belongs to the
+  coordinator's next slice; no pins or live corpus data were edited here.
+- Live GUI click-through (`make live-window`) was not run in this
+  non-interactive environment; gates cover typecheck, bundle, units,
+  fixtures, conformance, drift and live-corpus.
