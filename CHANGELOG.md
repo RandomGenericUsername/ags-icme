@@ -1,3 +1,15 @@
+## v0.63.1 - 2026-12-23
+
+- **Immediate apply in the color/opacity editor — REQ-030.** The Color and
+  Opacity tabs drop the separate Apply button: clicking a palette role or
+  automatic surface ink applies immediately at the selected **Apply to**
+  scope, and valid opacity edits apply live while typing or on Enter (the
+  attribute selector applies the current valid value when switched). Invalid
+  or intermediate opacity text stays inline without toast spam and the entry
+  keeps focus/caret. The status line now states the current/just-applied
+  result, with hover preview of a color before click, and errors remain inline
+  plus toast.
+
 ## v0.63.0 - 2026-12-21
 
 - **Style-level color rules (`style_mappings`) — REQ-029.** Owner-directed
