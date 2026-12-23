@@ -110,7 +110,7 @@ Baseline: `main` at `fbc65cf` (clean, after `v0.63.2`), worktree
 | fixtures | `node tests/workbench-fixtures.mjs` | exit 0; `fixture revert-apply : PASS`; `29 / 29 PASS` |
 | local gates | `AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts make gates` | exit 0; all unit suites pass; fixtures `29 / 29 PASS`; conformance `tests 23 / pass 23 / fail 0`; drift `all checks passed`; bundle `OK: build/ags-icme.js (3335224 bytes)`; typecheck `OK: 0 errors in the ags-icme tree`; `live-corpus: PASS` |
 | release | `git rev-parse v0.63.3` / `git rev-parse v0.63.3^{commit}` | tag object `1b7609e3c46e6214f47b46dd0106f67e7e2573b9`; commit `37021f2dc41a1b02f29899de1e72bf14d2009cbc` |
-| pushed | TODO | TODO |
+| pushed | `git push origin main` + `git push origin v0.63.3` + `git ls-remote origin refs/heads/main refs/tags/v0.63.3` | main `fbc65cf..c491436`; tag `[new tag] v0.63.3`; remote main `c49143614ecf2908299773f4b1be0a012f40c495`, remote tag `1b7609e3c46e6214f47b46dd0106f67e7e2573b9` |
 
 ## Deferred
 
