@@ -52,6 +52,7 @@
 - [BUG-008-token-role-options/ticket.md](./BUG-008-token-role-options/ticket.md) — Token role dropdown hides corpus roles outside the hardcoded PIN_ROLES subset | `done` | severity: medium | tag: v0.18.11 | links: worktree .worktrees/BUG-008/, branch ticket/BUG-008-token-role-options
 - [BUG-009-edit-target-state-dir/ticket.md](./BUG-009-edit-target-state-dir/ticket.md) — The saved edit target never persists because its config path is a symlink into the installed unit | `done` | severity: high | tag: v0.18.12 | links: worktree .worktrees/BUG-009/, branch ticket/BUG-009-edit-target-state-dir
 - [BUG-010-hover-layout-flicker/ticket.md](./BUG-010-hover-layout-flicker/ticket.md) — Moving the mouse over color choices flickers and reflows the editor right pane | `done` | severity: high | tag: v0.63.3 | links: worktree .worktrees/BUG-010/, branch ticket/BUG-010-hover-layout-flicker
+- [BUG-011-style-remove-undo/ticket.md](./BUG-011-style-remove-undo/ticket.md) — Removing a style color rule leaves the drawing colorless instead of restoring its previous color | `in-progress` | severity: high | tag: v0.63.4 | links: worktree .worktrees/BUG-011/, branch ticket/BUG-011-style-remove-undo
 
 ## Ops tasks
 
