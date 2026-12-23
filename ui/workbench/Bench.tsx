@@ -30,6 +30,7 @@ import {
   artFromShow,
   buildCorpus,
   opacityTokenForAttr,
+  type WorkbenchStagingSnapshot,
 } from "../../lib/workbench/engine.ts";
 import { substitute, tokenFamily } from "../../lib/substitute.ts";
 import { TOKEN_ROLES } from "../../lib/workbench/art.ts";
@@ -73,7 +74,14 @@ import { groupInspector } from "./Inspector";
 import { applyToDesktop } from "./apply-gio.ts";
 import { iconPicture, rasterizeSvg, textureForSvg } from "./glyph.ts";
 import { createWorkbenchWriter } from "./save-gio.ts";
-import { targetFooterLabel } from "../../lib/workbench/copy.ts";
+import {
+  colorChangeStatus,
+  opacityChangeStatus,
+  revertedStatus,
+  styleColorChangeStatus,
+  styleOpacityChangeStatus,
+  targetFooterLabel,
+} from "../../lib/workbench/copy.ts";
 import { paletteFingerprint } from "../../lib/palette.ts";
 import { parseVocabularyRoles } from "../../lib/workbench/vocabulary.ts";
 import { parseOpacityDraft } from "../../lib/workbench/opacity.ts";
@@ -253,6 +261,27 @@ function colorStateLabel(state: ShapeColorState): string {
   }
 }
 
+/** Human label for a before→after transition (fixed colors keep their prefix). */
+function transitionColorLabel(state: ShapeColorState): string {
+  if (state.kind === "fixed") {
+    return state.literal === "" || state.literal === "none"
+      ? "no color"
+      : `fixed ${state.literal}`;
+  }
+  return colorStateLabel(state);
+}
+
+function transitionColorText(color: string): string {
+  return color === "" ? "automatic surface ink" : color;
+}
+
+function uniqueTransitionLabel(labels: ReadonlyArray<string>): string {
+  const unique = [...new Set(labels)];
+  if (unique.length === 0) return "none";
+  if (unique.length <= 3) return unique.join(", ");
+  return `${unique.slice(0, 3).join(", ")}, +${unique.length - 3} more`;
+}
+
 function colorStateBadge(state: ShapeColorState): string {
   switch (state.kind) {
     case "automatic":
@@ -368,6 +397,22 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let addAttr: OpacityAttr = "fill-opacity";
   let addValue = "0.5";
   let addError = "";
+  /**
+   * Last immediate apply in this pane session (REQ-031): the exact
+   * pre-apply staging snapshot + transition copy for the inline Revert.
+   */
+  type LastAppliedChange = {
+    key: string;
+    mode: "color" | "opacity";
+    snapshot: WorkbenchStagingSnapshot;
+    appliedStatus: string;
+    revertedStatusText: string;
+    previousPendingColor: string | null;
+    previousAddValue: string;
+    previousAddAttr: OpacityAttr;
+  };
+  let lastApplied: LastAppliedChange | null = null;
+  let lastReverted: { key: string; mode: "color" | "opacity"; status: string } | null = null;
   /** Selection identity the pending choices were initialized for. */
   let editorSelectionKey = "";
   /** Live-opacity typing: restore the entry caret across an idle rebuild. */
@@ -433,6 +478,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     addValue = "0.5";
     addError = "";
     editorSelectionKey = "";
+    lastApplied = null;
+    lastReverted = null;
   }
 
   function idPixbufFor(template: string): GdkPixbuf.Pixbuf | null {
@@ -481,6 +528,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   footer.append(status);
   const reload = button("Reload", "wb-ghost", () => {
     engine.discard();
+    lastApplied = null;
+    lastReverted = null;
     props.onReload?.();
     loadCorpus();
     reloadManifests();
@@ -490,6 +539,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   footer.append(reload);
   const discard = button("Discard", "wb-ghost", () => {
     engine.discard();
+    lastApplied = null;
+    lastReverted = null;
     renderAll();
     toast("staging discarded - the desktop never changed");
   });
@@ -747,6 +798,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     const loaded = props.show();
     if (corpusTarget !== null && corpusTarget !== current.iconsYaml && engine.stagedCount() > 0) {
       engine.discard();
+      lastApplied = null;
+      lastReverted = null;
       toast("target changed - staging discarded");
     }
     corpusTarget = current.iconsYaml;
@@ -2601,6 +2654,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       let errorLabel: Gtk.Label | null = null;
       let hoverColor: string | null = null;
       let lastOpacityError = "";
+      let attrBeforeCommit: OpacityAttr = addAttr;
+      let opacityInputBefore = addValue;
       let refreshLabels: () => void = () => {};
       let chooseColor: (color: string) => void = () => {};
       let commitOpacity: (
@@ -2623,6 +2678,29 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         const colorStateNow =
           shapeEntry === undefined ? undefined : shapeColorState(shapeEntry, fieldsNow);
         return { fields: fieldsNow, shapes: shapesNow, shapeEntry, colorStateNow };
+      }
+
+      function currentChangeKey(): string {
+        const selectionKey =
+          shapeSelection === null ? "none" : shapeSelection === "all" ? "all" : `shape:${shapeSelection}`;
+        return `${groupId}|${state}|${selectedStyle}|${variant}|${selectionKey}|${applyScope}|${addMode}`;
+      }
+
+      function paintedTargets(view: ReturnType<typeof liveShapeView>): ShapeInfo[] {
+        return whole
+          ? view.shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
+          : view.shapeEntry !== undefined
+            ? [view.shapeEntry]
+            : [];
+      }
+
+      function styleSubject(what: string): string {
+        const drawings = `${styleCount} drawing${styleCount === 1 ? "" : "s"}`;
+        return `${selectedStyle} style (${drawings}) · ${what}`;
+      }
+
+      function styleRulePinValue(token: string): string | undefined {
+        return engine.styleMappingsOf(groupId, selectedStyle).find((pin) => pin.token === token)?.value;
       }
 
       function sentenceCase(text: string): string {
@@ -2656,12 +2734,15 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
 
       function colorStatusText(): string {
         if (hoverColor !== null) return colorPreviewText(hoverColor);
+        const key = currentChangeKey();
+        if (lastApplied !== null && lastApplied.key === key && lastApplied.mode === "color") {
+          return lastApplied.appliedStatus;
+        }
+        if (lastReverted !== null && lastReverted.key === key && lastReverted.mode === "color") {
+          return lastReverted.status;
+        }
         const view = liveShapeView();
-        const targets = whole
-          ? view.shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
-          : view.shapeEntry !== undefined
-            ? [view.shapeEntry]
-            : [];
+        const targets = paintedTargets(view);
         const targetText =
           applyScope === "style"
             ? `${whole ? "every painted shape" : "the selected shape"} of all ${styleCount} drawings in the ${selectedStyle} style`
@@ -2725,6 +2806,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       function opacityStatusText(): string {
         const draft = parseOpacityDraft(addValue);
         if (!draft.ok) return draft.message;
+        const key = currentChangeKey();
+        if (lastApplied !== null && lastApplied.key === key && lastApplied.mode === "opacity") {
+          return lastApplied.appliedStatus;
+        }
+        if (lastReverted !== null && lastReverted.key === key && lastReverted.mode === "opacity") {
+          return lastReverted.status;
+        }
         if (opacityMatches(draft.value)) return opacityOutcomeText(draft.value);
         const targetText =
           applyScope === "style"
@@ -2742,10 +2830,16 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         noop: boolean;
         message: string;
         error?: string;
+        applied?: {
+          snapshot: WorkbenchStagingSnapshot;
+          status: string;
+          revertedStatusText: string;
+        };
       } {
         const targetId = whole ? null : shape?.id ?? null;
         if (applyScope === "style") {
-          const before = JSON.stringify(engine.writeInstructions());
+          const view = liveShapeView();
+          const targets = paintedTargets(view);
           const choice = engine.colorTokenChoice(
             groupId,
             variant,
@@ -2754,6 +2848,27 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             color,
             { scope: "style", shapeId: targetId },
           );
+          const snapshot = engine.captureStaging();
+          const before = JSON.stringify(engine.writeInstructions());
+          const stylePin = styleRulePinValue(choice.token);
+          const beforeLabel =
+            stylePin !== undefined && stylePin !== ""
+              ? stylePin
+              : uniqueTransitionLabel(
+                  targets.map((entry) =>
+                    transitionColorLabel(shapeColorState(entry, view.fields)),
+                  ),
+                );
+          const afterLabel = transitionColorText(color);
+          const part = humanTokenPart(choice.token);
+          const status = styleColorChangeStatus(
+            selectedStyle,
+            styleCount,
+            part,
+            beforeLabel,
+            afterLabel,
+          );
+          const reverted = revertedStatus(styleSubject(part), beforeLabel);
           const result = engine.addPlaceholder({
             group: groupId,
             variant,
@@ -2765,6 +2880,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             style: selectedStyle,
           });
           if (!result.ok) {
+            engine.restoreStaging(snapshot);
             return {
               ok: false,
               noop: false,
@@ -2773,14 +2889,15 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             };
           }
           const noop = before === JSON.stringify(engine.writeInstructions());
-          return { ok: true, noop, message: colorOutcomeText(color) };
+          return {
+            ok: true,
+            noop,
+            message: colorOutcomeText(color),
+            applied: { snapshot, status, revertedStatusText: reverted },
+          };
         }
         const view = liveShapeView();
-        const targets = whole
-          ? view.shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
-          : view.shapeEntry !== undefined
-            ? [view.shapeEntry]
-            : [];
+        const targets = paintedTargets(view);
         if (targets.length === 0) {
           return { ok: false, noop: false, message: "", error: "no shape to apply the color to" };
         }
@@ -2789,6 +2906,15 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         );
         const message = colorOutcomeText(color);
         if (already) return { ok: true, noop: true, message };
+        const snapshot = engine.captureStaging();
+        const before = JSON.stringify(engine.writeInstructions());
+        const beforeLabel = uniqueTransitionLabel(
+          targets.map((entry) => transitionColorLabel(shapeColorState(entry, view.fields))),
+        );
+        const afterLabel = transitionColorText(color);
+        const subject = whole ? "Every painted shape" : `Shape ${shape?.id ?? ""}`;
+        const status = colorChangeStatus(subject, beforeLabel, afterLabel);
+        const reverted = revertedStatus(subject, beforeLabel);
         const choice = engine.colorTokenChoice(groupId, variant, "wallpaper", selectedStyle, color);
         const result = engine.addPlaceholder({
           group: groupId,
@@ -2799,6 +2925,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           pin: choice.pin,
         });
         if (!result.ok) {
+          engine.restoreStaging(snapshot);
           return {
             ok: false,
             noop: false,
@@ -2806,7 +2933,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             error: result.reason ?? "could not apply the color",
           };
         }
-        return { ok: true, noop: false, message };
+        const noop = before === JSON.stringify(engine.writeInstructions());
+        return {
+          ok: true,
+          noop,
+          message,
+          applied: { snapshot, status, revertedStatusText: reverted },
+        };
       }
 
       function addHoverPreview(widget: Gtk.Widget, color: string): void {
@@ -2824,6 +2957,10 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       }
 
       chooseColor = (color: string) => {
+        const key = currentChangeKey();
+        const previousPendingColor = pendingColor;
+        const previousAddValue = addValue;
+        const previousAddAttr = addAttr;
         const outcome = applyColorNow(color);
         if (!outcome.ok) {
           addError = outcome.error ?? "could not apply the color";
@@ -2833,7 +2970,22 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         }
         addError = "";
         pendingColor = color;
-        if (!outcome.noop) toast(outcome.message);
+        if (!outcome.noop) {
+          if (outcome.applied !== undefined) {
+            lastApplied = {
+              key,
+              mode: "color",
+              snapshot: outcome.applied.snapshot,
+              appliedStatus: outcome.applied.status,
+              revertedStatusText: outcome.applied.revertedStatusText,
+              previousPendingColor,
+              previousAddValue,
+              previousAddAttr,
+            };
+          }
+          lastReverted = null;
+          toast(outcome.message);
+        }
         renderAll();
       };
 
@@ -2850,6 +3002,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         const raw = draft.value;
         const number = draft.number;
         addError = "";
+        const key = currentChangeKey();
+        const view = liveShapeView();
+        const previousPendingColor = pendingColor;
+        const previousAddValue = source === "live" ? opacityInputBefore : addValue;
+        const previousAddAttr = source === "attr" ? attrBeforeCommit : addAttr;
         const applyError = (reason: string): { render: boolean } => {
           const repeated = lastOpacityError === reason;
           lastOpacityError = reason;
@@ -2858,9 +3015,27 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           refreshLabels();
           return { render: false };
         };
+        const recordApplied = (
+          snapshot: WorkbenchStagingSnapshot,
+          status: string,
+          reverted: string,
+          beforeText: string,
+        ): void => {
+          lastApplied = {
+            key,
+            mode: "opacity",
+            snapshot,
+            appliedStatus: status,
+            revertedStatusText: reverted,
+            previousPendingColor,
+            previousAddValue: parseOpacityDraft(beforeText).ok ? beforeText : previousAddValue,
+            previousAddAttr,
+          };
+          lastReverted = null;
+        };
         if (applyScope === "style") {
           const targetId = whole ? null : shape?.id ?? null;
-          const before = JSON.stringify(engine.writeInstructions());
+          const targets = paintedTargets(view);
           const choice = engine.opacityTokenChoice(
             groupId,
             variant,
@@ -2871,6 +3046,25 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             raw,
             { scope: "style" },
           );
+          const snapshot = engine.captureStaging();
+          const before = JSON.stringify(engine.writeInstructions());
+          const stylePin = styleRulePinValue(choice.token);
+          const beforeText =
+            stylePin !== undefined && stylePin !== ""
+              ? stylePin
+              : uniqueTransitionLabel(
+                  targets.map(
+                    (entry) => shapeOpacityValueOn(entry, addAttr, view.fields) ?? "none",
+                  ),
+                );
+          const status = styleOpacityChangeStatus(
+            selectedStyle,
+            styleCount,
+            addAttr,
+            beforeText,
+            raw,
+          );
+          const reverted = revertedStatus(styleSubject(addAttr), beforeText);
           const result = engine.addPlaceholder({
             group: groupId,
             variant,
@@ -2883,11 +3077,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             style: selectedStyle,
           });
           if (!result.ok) {
+            engine.restoreStaging(snapshot);
             return applyError(result.reason ?? "could not apply opacity to the style");
           }
           const noop = before === JSON.stringify(engine.writeInstructions());
           if (!noop) {
             lastOpacityError = "";
+            recordApplied(snapshot, status, reverted, beforeText);
             const subject = whole
               ? `every painted shape of all ${styleCount} drawings in the ${selectedStyle} style`
               : `the selected shape of all ${styleCount} drawings in the ${selectedStyle} style`;
@@ -2896,14 +3092,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           refreshLabels();
           return { render: !noop };
         }
-        const view = liveShapeView();
         const used = new Set<string>();
         for (const field of view.fields) used.add(field.token);
         for (const mapping of engine.colorMappings(groupId, variant)) used.add(mapping.token);
         if (whole) {
-          const targets = view.shapes.filter(
-            (entry) => entry.literal !== "none" || entry.placeholder !== null,
-          );
+          const targets = paintedTargets(view);
           if (targets.length === 0) return applyError("no painted shape to change");
           const already = targets.every((entry) => {
             const current = shapeOpacityValueOn(entry, addAttr, view.fields);
@@ -2918,6 +3111,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             refreshLabels();
             return { render: false };
           }
+          const snapshot = engine.captureStaging();
+          const before = JSON.stringify(engine.writeInstructions());
+          const beforeText = uniqueTransitionLabel(
+            targets.map((entry) => shapeOpacityValueOn(entry, addAttr, view.fields) ?? "none"),
+          );
+          const status = opacityChangeStatus("Every painted shape", addAttr, beforeText, raw);
+          const reverted = revertedStatus(`Every painted shape ${addAttr}`, beforeText);
           const tokens = targets.map((entry) =>
             opacityPlaceholderToken(shapeAttrValue(entry.element, addAttr)),
           );
@@ -2931,6 +3131,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
                 [shared]: { value: raw, scope: "drawing" },
               })
             ) {
+              engine.restoreStaging(snapshot);
               return applyError("could not change opacity for the drawing");
             }
           } else {
@@ -2943,9 +3144,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
               attr: addAttr,
               value: raw,
             });
-            if (!result.ok) return applyError(result.reason ?? "could not apply opacity");
+            if (!result.ok) {
+              engine.restoreStaging(snapshot);
+              return applyError(result.reason ?? "could not apply opacity");
+            }
           }
           lastOpacityError = "";
+          recordApplied(snapshot, status, reverted, beforeText);
           toast(`every painted shape now has opacity ${raw} on ${addAttr}`);
           refreshLabels();
           return { render: true };
@@ -2963,6 +3168,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           refreshLabels();
           return { render: false };
         }
+        const snapshot = engine.captureStaging();
+        const beforeText = current ?? "none";
+        const subject = `Shape ${shapeNow.id}`;
+        const status = opacityChangeStatus(subject, addAttr, beforeText, raw);
+        const reverted = revertedStatus(`${subject} ${addAttr}`, beforeText);
         const existingToken = opacityPlaceholderToken(shapeAttrValue(shapeNow.element, addAttr));
         if (existingToken !== null) {
           if (
@@ -2970,6 +3180,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
               [existingToken]: { value: raw, scope: "drawing" },
             })
           ) {
+            engine.restoreStaging(snapshot);
             return applyError("could not change opacity for this shape");
           }
         } else {
@@ -2982,9 +3193,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             attr: addAttr,
             value: raw,
           });
-          if (!result.ok) return applyError(result.reason ?? "could not apply opacity");
+          if (!result.ok) {
+            engine.restoreStaging(snapshot);
+            return applyError(result.reason ?? "could not apply opacity");
+          }
         }
         lastOpacityError = "";
+        recordApplied(snapshot, status, reverted, beforeText);
         toast(`Shape ${shapeNow.id} now has opacity ${raw} on ${addAttr}`);
         refreshLabels();
         return { render: true };
@@ -3090,6 +3305,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           });
           seg.connect("clicked", () => {
             if (addAttr === attr) return;
+            attrBeforeCommit = addAttr;
             addAttr = attr;
             addError = "";
             const currentText = valueEntry?.get_text() ?? addValue;
@@ -3111,6 +3327,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         valueInput.set_halign(Gtk.Align.START);
         valueInput.set_size_request(130, -1);
         valueInput.connect("changed", () => {
+          opacityInputBefore = addValue;
           addValue = valueInput.get_text();
           const outcome = commitOpacity(addValue, "live");
           if (outcome.render) scheduleTypingRender(valueInput);
@@ -3173,9 +3390,26 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         button("Clear selection", ["wb-ghost", "wb-pe-ghost"], () => {
           shapeSelection = null;
           addError = "";
+          lastApplied = null;
+          lastReverted = null;
           renderAll();
         }),
       );
+      const revertButton = button("Revert", ["wb-ghost", "wb-pe-revert"], () => {
+        if (lastApplied === null) return;
+        const change = lastApplied;
+        engine.restoreStaging(change.snapshot);
+        lastApplied = null;
+        lastReverted = { key: change.key, mode: change.mode, status: change.revertedStatusText };
+        addError = "";
+        pendingColor = change.previousPendingColor;
+        addValue = change.previousAddValue;
+        addAttr = change.previousAddAttr;
+        addMode = change.mode;
+        renderAll();
+      });
+      revertButton.set_visible(lastApplied !== null && lastApplied.key === currentChangeKey());
+      actions.append(revertButton);
       assign.append(actions);
       assign.append(errorLabel);
       return assign;
@@ -3309,6 +3543,10 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       { iconsYaml: current.iconsYaml, templateRoot: current.templateRoot },
     );
     if (result.ok) engine.captureSnapshot(current.iconsYaml, current.templateRoot);
+    if (result.ok) {
+      lastApplied = null;
+      lastReverted = null;
+    }
     loadCorpus();
     reloadManifests();
     renderAll();

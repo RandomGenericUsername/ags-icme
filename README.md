@@ -279,9 +279,14 @@ consumers and the prepared manifest edit beside it. The retired
   opacity values (0 to 1) apply live as you type or on Enter, and changing the
   opacity attribute applies the current valid value; intermediate or invalid
   text stays inline without applying or toast spam, and the entry keeps focus
-  and caret. The status line describes the current/just-applied result and
-  hovering a color previews the immediate apply; errors remain inline and via
-  toast. Style apply canonicalizes one hidden token across the style
+  and caret. After an apply the status line shows the before → after
+  transition (e.g. `Shape 2: inverse_primary → accent`,
+  `Shape 2: fill-opacity 0.5 → 0.25`, or
+  `badge style (4 drawings) · Background: surface_container_high → inverse_primary · new drawings in this style follow automatically.`)
+  in human labels, with an inline **Revert** button that restores the exact
+  pre-apply staging snapshot (no leftover pins or template rewrites) and
+  reports `Reverted: Shape 2 back to inverse_primary`; hovering a color still
+  previews the immediate apply and errors remain inline and via toast. Style apply canonicalizes one hidden token across the style
   (preferring the corresponding shape's shared token), normalizes drawings that
   disagree through the existing placeholder rewrite path (no SVG write for
   drawings already on the token), removes dead variant pins, and writes one

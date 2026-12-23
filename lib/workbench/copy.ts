@@ -50,6 +50,60 @@ export function reviewChangesLabel(count: number): string {
   return count > 0 ? `review changes (${count})` : "review changes";
 }
 
+// ---------------------------------------------------------------------------
+// Immediate-apply transitions + revert status (REQ-031)
+// ---------------------------------------------------------------------------
+
+/** Drawing-scope color transition: `Shape 2: inverse_primary → accent`. */
+export function colorChangeStatus(subject: string, before: string, after: string): string {
+  return `${subject}: ${before} → ${after}`;
+}
+
+/** Drawing-scope opacity transition: `Shape 2: fill-opacity 0.5 → 0.25`. */
+export function opacityChangeStatus(
+  subject: string,
+  attr: string,
+  before: string,
+  after: string,
+): string {
+  return `${subject}: ${attr} ${before} → ${after}`;
+}
+
+/** Style-scope color transition naming the style, count and human part. */
+export function styleColorChangeStatus(
+  style: string,
+  count: number,
+  part: string,
+  before: string,
+  after: string,
+): string {
+  const drawings = `${count} drawing${count === 1 ? "" : "s"}`;
+  return (
+    `${style} style (${drawings}) · ${part}: ${before} → ${after}` +
+    ` · new drawings in this style follow automatically.`
+  );
+}
+
+/** Style-scope opacity transition (human attr, no hidden token names). */
+export function styleOpacityChangeStatus(
+  style: string,
+  count: number,
+  attr: string,
+  before: string,
+  after: string,
+): string {
+  const drawings = `${count} drawing${count === 1 ? "" : "s"}`;
+  return (
+    `${style} style (${drawings}) · ${attr}: ${before} → ${after}` +
+    ` · new drawings in this style follow automatically.`
+  );
+}
+
+/** After an inline Revert: `Reverted: Shape 2 back to inverse_primary`. */
+export function revertedStatus(subject: string, before: string): string {
+  return `Reverted: ${subject} back to ${before}`;
+}
+
 /** The label on the panel action. */
 export const ADD_SPOT_LABEL = "Add a spot...";
 /** The label on the new-panel action. */

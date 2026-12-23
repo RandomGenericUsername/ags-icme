@@ -8,6 +8,12 @@
   button restores the exact pre-apply staging snapshot (no orphan pins,
   template rewrites or staged ops) and the status line reports the revert
   (`Reverted: Shape 2 back to inverse_primary`).
+- **Revert engine + tests.** `Workbench.captureStaging()` /
+  `restoreStaging()` snapshot the staging maps and staged ops so Revert cancels
+  only the last apply (no orphan pins, template rewrites or staged ops; earlier
+  staging survives). `tests/workbench.mjs`, the new `revert-apply` fixture in
+  `tests/workbench-fixtures.mjs` and `tests/app-contract.test.mjs` pin the
+  status copy, snapshot restore plan equality and inline Revert wiring.
 
 ## v0.63.1 - 2026-12-23
 

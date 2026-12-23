@@ -23,8 +23,13 @@ import { analyzeFiles, EMPTY_PROPOSAL } from "../lib/workbench/import.ts";
 import { manifestSetCategoryStyleArgv, manifestSetDefaultStyleArgv, manifestSubstitutionSetArgv, manifestSubstitutionUnsetArgv } from "../lib/workbench/manifest-verbs.ts";
 import { normalizeSvgText, parseArt, canonicalize } from "../lib/workbench/serialize.ts";
 import {
+  colorChangeStatus,
+  opacityChangeStatus,
+  revertedStatus,
   SPOT_STATE_OWNED_WARNING,
   SPOT_STATE_UNKNOWN_WARNING,
+  styleColorChangeStatus,
+  styleOpacityChangeStatus,
   surfaceStyleActionLabel,
   surfaceStyleSummary,
 } from "../lib/workbench/copy.ts";
@@ -1993,6 +1998,284 @@ function unpinBench({ groupPin = false, variantPin = true } = {}) {
     opacityChoice.token,
     workbench.render("wifi", "full-badge", "dark-glass").includes('fill-opacity="0.4"'),
   ], [true, "OPACITY_ARC_1", true]);
+}
+
+// ---- before→after transitions + per-change revert (REQ-031) --------------
+{
+  check(
+    "drawing-scope color status shows the transition",
+    colorChangeStatus("Shape 2", "inverse_primary", "accent"),
+    "Shape 2: inverse_primary → accent",
+  );
+  check(
+    "whole-drawing color status shows the transition",
+    colorChangeStatus("Every painted shape", "automatic surface ink", "accent"),
+    "Every painted shape: automatic surface ink → accent",
+  );
+  check(
+    "style-scope color status names the style, count and human part",
+    styleColorChangeStatus(
+      "badge",
+      4,
+      "Background",
+      "surface_container_high",
+      "inverse_primary",
+    ),
+    "badge style (4 drawings) · Background: surface_container_high → inverse_primary · new drawings in this style follow automatically.",
+  );
+  check(
+    "drawing-scope opacity status shows the attr/value transition",
+    opacityChangeStatus("Shape 2", "fill-opacity", "0.5", "0.25"),
+    "Shape 2: fill-opacity 0.5 → 0.25",
+  );
+  check(
+    "style-scope opacity status is human before→after copy",
+    styleOpacityChangeStatus("badge", 4, "fill-opacity", "0.5", "0.25"),
+    "badge style (4 drawings) · fill-opacity: 0.5 → 0.25 · new drawings in this style follow automatically.",
+  );
+  check(
+    "revert status names the target and restored value",
+    revertedStatus("Shape 2", "inverse_primary"),
+    "Reverted: Shape 2 back to inverse_primary",
+  );
+}
+{
+  const revertBench = (rows = structuredClone(LIBRARY_ROWS)) =>
+    new Workbench({
+      corpus: buildCorpus(rows, artFromShow(fixtureShow(rows, LIBRARY_FIXTURES))),
+      layout: SLOTS,
+      palette: FALLBACK_PALETTE,
+    });
+  // Drawing color: revert restores the exact pre-apply plan/render (empty
+  // before -> no leftover placeholder rewrite, pin or staged op).
+  {
+    const workbench = revertBench();
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preRender = workbench.render("wifi", "full-badge", "dark-glass");
+    const snapshot = workbench.captureStaging();
+    const choice = workbench.colorTokenChoice(
+      "wifi",
+      "full-badge",
+      "dark-glass",
+      undefined,
+      "error",
+    );
+    const applied = workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: 1,
+      token: choice.token,
+      role: "error",
+      pin: choice.pin,
+    });
+    check("drawing color apply changes the staged plan", [
+      applied.ok,
+      JSON.stringify(workbench.writeInstructions()) !== prePlan,
+    ], [true, true]);
+    workbench.restoreStaging(snapshot);
+    check("revert restores the exact pre-apply drawing-color state", [
+      JSON.stringify(workbench.writeInstructions()),
+      workbench.render("wifi", "full-badge", "dark-glass"),
+      workbench.stagedCount(),
+    ], [prePlan, preRender, 0]);
+  }
+  // Revert preserves an earlier staged edit made before the reverted apply.
+  {
+    const workbench = revertBench();
+    workbench.stageScopedTokens("wifi", "low-badge", "badge", {
+      OPACITY_ARC_1: { value: "0.4", scope: "drawing" },
+    });
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preRender = workbench.render("wifi", "full-badge", "dark-glass");
+    const snapshot = workbench.captureStaging();
+    const choice = workbench.colorTokenChoice(
+      "wifi",
+      "full-badge",
+      "dark-glass",
+      undefined,
+      "primary",
+    );
+    workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: 1,
+      token: choice.token,
+      role: "primary",
+      pin: choice.pin,
+    });
+    workbench.restoreStaging(snapshot);
+    check("revert keeps earlier staging and restores the plan", [
+      JSON.stringify(workbench.writeInstructions()),
+      workbench.render("wifi", "full-badge", "dark-glass"),
+    ], [prePlan, preRender]);
+  }
+  // Style color (new rule): revert removes the style pin AND normalization
+  // template rewrites (the plan returns to the pre-apply plan).
+  {
+    const workbench = revertBench();
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preRender = workbench.render("wifi", "full-badge", "dark-glass");
+    const snapshot = workbench.captureStaging();
+    const choice = workbench.colorTokenChoice(
+      "wifi",
+      "low-badge",
+      "dark-glass",
+      "badge",
+      "primary",
+      { scope: "style", shapeId: 1 },
+    );
+    const applied = workbench.addPlaceholder({
+      group: "wifi",
+      variant: "low-badge",
+      shapeId: 1,
+      token: choice.token,
+      role: "primary",
+      pin: choice.pin,
+      scope: "style",
+      style: "badge",
+    });
+    check("style color apply stages one style rule", [
+      applied.ok,
+      workbench.writeInstructions().filter((write) => write.kind === "stylePin").length,
+    ], [true, 1]);
+    workbench.restoreStaging(snapshot);
+    check("revert removes a new style rule and its template rewrites", [
+      JSON.stringify(workbench.writeInstructions()),
+      workbench.render("wifi", "full-badge", "dark-glass"),
+      workbench.styleMappingsOf("wifi", "badge"),
+    ], [prePlan, preRender, []]);
+  }
+  // Style color (existing rule): revert restores the previous pin value.
+  {
+    const rows = structuredClone(LIBRARY_ROWS);
+    rows.wifi.styleMappings = { badge: { COLOR_BACKGROUND: "primary" } };
+    const workbench = revertBench(rows);
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preRender = workbench.render("wifi", "full-badge", "dark-glass");
+    const snapshot = workbench.captureStaging();
+    const choice = workbench.colorTokenChoice(
+      "wifi",
+      "low-badge",
+      "dark-glass",
+      "badge",
+      "error",
+      { scope: "style", shapeId: 1 },
+    );
+    const applied = workbench.addPlaceholder({
+      group: "wifi",
+      variant: "low-badge",
+      shapeId: 1,
+      token: choice.token,
+      role: "error",
+      pin: choice.pin,
+      scope: "style",
+      style: "badge",
+    });
+    check("style re-color edits the existing rule with zero templates", [
+      applied.ok,
+      applied.svgWrites,
+      workbench.writeInstructions().filter((write) => write.kind === "stylePin").length,
+    ], [true, 0, 1]);
+    workbench.restoreStaging(snapshot);
+    check("revert restores the previous style rule value", [
+      JSON.stringify(workbench.writeInstructions()),
+      workbench.render("wifi", "full-badge", "dark-glass"),
+      workbench.styleMappingsOf("wifi", "badge").map((pin) => [pin.token, pin.value]),
+    ], [prePlan, preRender, [["COLOR_BACKGROUND", "primary"]]]);
+  }
+  // Drawing opacity: revert removes the live opacity staging.
+  {
+    const workbench = revertBench();
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preRender = workbench.render("wifi", "full-badge", "dark-glass");
+    const snapshot = workbench.captureStaging();
+    const choice = workbench.opacityTokenChoice(
+      "wifi",
+      "full-badge",
+      "dark-glass",
+      "badge",
+      2,
+      "fill-opacity",
+      "0.4",
+    );
+    const staged = workbench.stageScopedTokens("wifi", "full-badge", "badge", {
+      [choice.token]: { value: "0.4", scope: "drawing" },
+    });
+    check("drawing opacity apply changes the staged plan", [
+      staged,
+      JSON.stringify(workbench.writeInstructions()) !== prePlan,
+    ], [true, true]);
+    workbench.restoreStaging(snapshot);
+    check("revert restores the exact pre-apply drawing-opacity state", [
+      JSON.stringify(workbench.writeInstructions()),
+      workbench.render("wifi", "full-badge", "dark-glass"),
+    ], [prePlan, preRender]);
+  }
+  // Whole-drawing opacity insertion: revert removes the generated placeholder
+  // and pin together (no orphan template rewrite).
+  {
+    const workbench = revertBench();
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preRender = workbench.render("wifi", "full-badge", "dark-glass");
+    const snapshot = workbench.captureStaging();
+    const applied = workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: null,
+      token: "OPACITY_WHOLE_1",
+      attr: "fill-opacity",
+      value: "0.4",
+    });
+    check("whole-drawing opacity apply stages template + pin", [
+      applied.ok,
+      workbench.writeInstructions().map((write) => write.kind).includes("template") ||
+        workbench.writeInstructions().map((write) => write.kind).includes("placeholder"),
+      workbench.writeInstructions().map((write) => write.kind).includes("pin"),
+    ], [true, true, true]);
+    workbench.restoreStaging(snapshot);
+    check("revert removes the whole-drawing opacity without leftovers", [
+      JSON.stringify(workbench.writeInstructions()),
+      workbench.render("wifi", "full-badge", "dark-glass"),
+    ], [prePlan, preRender]);
+  }
+  // Style opacity: revert removes the new style rule and its staging.
+  {
+    const workbench = revertBench();
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preRender = workbench.render("wifi", "full-badge", "dark-glass");
+    const snapshot = workbench.captureStaging();
+    const choice = workbench.opacityTokenChoice(
+      "wifi",
+      "full-badge",
+      "dark-glass",
+      "badge",
+      2,
+      "fill-opacity",
+      "0.75",
+      { scope: "style" },
+    );
+    const applied = workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: 2,
+      token: choice.token,
+      attr: "fill-opacity",
+      value: "0.75",
+      pin: choice.pin,
+      scope: "style",
+      style: "badge",
+    });
+    check("style opacity apply stages one style rule", [
+      applied.ok,
+      workbench.writeInstructions().filter((write) => write.kind === "stylePin").length,
+    ], [true, 1]);
+    workbench.restoreStaging(snapshot);
+    check("revert removes the style opacity rule", [
+      JSON.stringify(workbench.writeInstructions()),
+      workbench.render("wifi", "full-badge", "dark-glass"),
+      workbench.styleMappingsOf("wifi", "badge"),
+    ], [prePlan, preRender, []]);
+  }
 }
 // ---- the one-stop spot inspector (REQ-024) -------------------------------
 const spotLayout = [

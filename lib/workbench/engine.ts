@@ -135,6 +135,36 @@ export interface ImportedArt {
   env: Record<string, string>;
 }
 
+/** One staged placeholder rewrite (shape ids in a row's template). */
+export interface StagedPlaceholder {
+  token: string;
+  shapeIds: number[];
+  templateRel: string;
+  tpl: string;
+  attr?: OpacityAttr;
+}
+
+/**
+ * A snapshot of the staging a single immediate apply can touch (REQ-031).
+ * Revert restores this verbatim so the write plan equals the pre-apply plan
+ * with no orphan pins, template rewrites or staged ops.
+ */
+export interface WorkbenchStagingSnapshot {
+  stagedOps: StagedOp[];
+  stagedTokens: PinStore;
+  stagedGroupTokens: Record<string, Record<string, string>>;
+  stagedStyleTokens: Record<string, Record<string, Record<string, string>>>;
+  stagedTokenUnsets: Record<string, Record<string, Record<string, true>>>;
+  stagedGroupTokenUnsets: Record<string, Record<string, true>>;
+  stagedStyleTokenUnsets: Record<string, Record<string, Record<string, true>>>;
+  stagedPinScopes: Record<string, Record<string, PinScope>>;
+  stagedPlaceholders: Record<string, Record<string, StagedPlaceholder[]>>;
+}
+
+function cloneStaging<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 type StyleArtStore = Record<string, Record<string, Record<string, ImportedArt>>>;
 type ImportStore = Record<string, Record<string, ImportedArt>>;
 type PinStore = Record<string, Record<string, Record<string, string>>>;
@@ -737,13 +767,7 @@ export class Workbench {
   private stagedCategoryStyles: Record<string, Record<string, string | null>> = {};
   private stagedSubstitutions: Record<string, Record<string, string | null>> = {};
   /** Pending token insertions into an existing template (template -> pin). */
-  private stagedPlaceholders: Record<
-    string,
-    Record<
-      string,
-      Array<{ token: string; shapeIds: number[]; templateRel: string; tpl: string; attr?: OpacityAttr }>
-    >
-  > = {};
+  private stagedPlaceholders: Record<string, Record<string, StagedPlaceholder[]>> = {};
   private stagedOps: StagedOp[] = [];
   /** Final paths chosen by the last write plan (copy-on-write aware). */
   private plannedStyleTargets: Record<
@@ -3567,6 +3591,38 @@ export class Workbench {
   }
 
   // -- discard / save ------------------------------------------------------
+
+  /**
+   * Capture the exact staging state before one immediate apply (REQ-031).
+   * The UI keeps this for its inline Revert; restoring it cancels only that
+   * apply without touching the corpus, saved baseline or other staging.
+   */
+  captureStaging(): WorkbenchStagingSnapshot {
+    return {
+      stagedOps: this.stagedOps.map((op) => ({ ...op })),
+      stagedTokens: cloneStaging(this.stagedTokens),
+      stagedGroupTokens: cloneStaging(this.stagedGroupTokens),
+      stagedStyleTokens: cloneStaging(this.stagedStyleTokens),
+      stagedTokenUnsets: cloneStaging(this.stagedTokenUnsets),
+      stagedGroupTokenUnsets: cloneStaging(this.stagedGroupTokenUnsets),
+      stagedStyleTokenUnsets: cloneStaging(this.stagedStyleTokenUnsets),
+      stagedPinScopes: cloneStaging(this.stagedPinScopes),
+      stagedPlaceholders: cloneStaging(this.stagedPlaceholders),
+    };
+  }
+
+  /** Restore a snapshot from `captureStaging()` verbatim (the revert path). */
+  restoreStaging(snapshot: WorkbenchStagingSnapshot): void {
+    this.stagedOps = snapshot.stagedOps.map((op) => ({ ...op }));
+    this.stagedTokens = cloneStaging(snapshot.stagedTokens);
+    this.stagedGroupTokens = cloneStaging(snapshot.stagedGroupTokens);
+    this.stagedStyleTokens = cloneStaging(snapshot.stagedStyleTokens);
+    this.stagedTokenUnsets = cloneStaging(snapshot.stagedTokenUnsets);
+    this.stagedGroupTokenUnsets = cloneStaging(snapshot.stagedGroupTokenUnsets);
+    this.stagedStyleTokenUnsets = cloneStaging(snapshot.stagedStyleTokenUnsets);
+    this.stagedPinScopes = cloneStaging(snapshot.stagedPinScopes);
+    this.stagedPlaceholders = cloneStaging(snapshot.stagedPlaceholders);
+  }
 
   discard(): void {
     this.stagedOps = [];

@@ -59,9 +59,14 @@ import {
   spotModeLabel,
 } from "../lib/workbench/manifests.ts";
 import {
+  colorChangeStatus,
+  opacityChangeStatus,
+  revertedStatus,
   STAGED_TOAST,
   SPOT_STATE_OWNED_WARNING,
   STRUCTURE_BOUNDARY,
+  styleColorChangeStatus,
+  styleOpacityChangeStatus,
   reviewChangesLabel,
   stagedStyleToast,
 } from "../lib/workbench/copy.ts";
@@ -995,6 +1000,111 @@ await fixture("immediate-apply", async () => {
     "invalid opacity text was accepted",
   );
   return "color clicks apply at style scope immediately (same color is a no-op, recolor edits one rule) and valid opacity applies live; invalid drafts are refused";
+});
+
+// ---- fixture 10e: before→after + per-change revert (REQ-031) --------------
+await fixture("revert-apply", async () => {
+  const rows = structuredClone(LIBRARY_ROWS);
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows, LIBRARY_FIXTURES))),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const plan = () => JSON.stringify(workbench.writeInstructions());
+  const preRender = workbench.render("wifi", "full-badge", "dark-glass");
+  const prePlan = plan();
+
+  // Style color: a new style rule + normalization rewrites revert cleanly.
+  const styleSnapshot = workbench.captureStaging();
+  const styleChoice = workbench.colorTokenChoice(
+    "wifi",
+    "low-badge",
+    "dark-glass",
+    "badge",
+    "primary",
+    { scope: "style", shapeId: 1 },
+  );
+  assert(
+    workbench.addPlaceholder({
+      group: "wifi",
+      variant: "low-badge",
+      shapeId: 1,
+      token: styleChoice.token,
+      role: "primary",
+      pin: styleChoice.pin,
+      scope: "style",
+      style: "badge",
+    }).ok && plan() !== prePlan,
+    "style color apply did not stage a change",
+  );
+  workbench.restoreStaging(styleSnapshot);
+  assert(
+    plan() === prePlan && workbench.render("wifi", "full-badge", "dark-glass") === preRender,
+    "style color revert left staging or art behind",
+  );
+
+  // Drawing color: revert restores the exact pre-apply plan.
+  const colorSnapshot = workbench.captureStaging();
+  const colorChoice = workbench.colorTokenChoice(
+    "wifi",
+    "full-badge",
+    "dark-glass",
+    undefined,
+    "error",
+  );
+  assert(
+    workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: 1,
+      token: colorChoice.token,
+      role: "error",
+      pin: colorChoice.pin,
+    }).ok && plan() !== prePlan,
+    "drawing color apply did not stage a change",
+  );
+  workbench.restoreStaging(colorSnapshot);
+  assert(plan() === prePlan && workbench.stagedCount() === 0, "drawing color revert left staging behind");
+
+  // Drawing opacity: revert removes the live opacity staging.
+  const opacitySnapshot = workbench.captureStaging();
+  const opacityChoice = workbench.opacityTokenChoice(
+    "wifi",
+    "full-badge",
+    "dark-glass",
+    "badge",
+    2,
+    "fill-opacity",
+    "0.4",
+  );
+  assert(
+    workbench.stageScopedTokens("wifi", "full-badge", "badge", {
+      [opacityChoice.token]: { value: "0.4", scope: "drawing" },
+    }) && plan() !== prePlan,
+    "drawing opacity apply did not stage a change",
+  );
+  workbench.restoreStaging(opacitySnapshot);
+  assert(
+    plan() === prePlan && workbench.render("wifi", "full-badge", "dark-glass") === preRender,
+    "drawing opacity revert left staging or art behind",
+  );
+
+  assert(
+    colorChangeStatus("Shape 2", "inverse_primary", "accent") ===
+      "Shape 2: inverse_primary → accent" &&
+      opacityChangeStatus("Shape 2", "fill-opacity", "0.5", "0.25") ===
+        "Shape 2: fill-opacity 0.5 → 0.25" &&
+      styleColorChangeStatus("badge", 4, "Background", "surface_container_high", "inverse_primary") ===
+        "badge style (4 drawings) · Background: surface_container_high → inverse_primary · new drawings in this style follow automatically." &&
+      styleOpacityChangeStatus("badge", 4, "fill-opacity", "0.5", "0.25") ===
+        "badge style (4 drawings) · fill-opacity: 0.5 → 0.25 · new drawings in this style follow automatically.",
+    "before→after status copy is wrong",
+  );
+  assert(
+    revertedStatus("Shape 2", "inverse_primary") === "Reverted: Shape 2 back to inverse_primary",
+    "revert status copy is wrong",
+  );
+  return "before→after copy covers shape/style color + opacity; reverting style color, drawing color and drawing opacity restores the exact pre-apply plan with no leftover pins/rewrites";
 });
 
 // ---- manifest/library helpers (REQ-019) ---------------------------------
