@@ -1,3 +1,14 @@
+## v0.63.2 - 2026-12-23
+
+- **Before → after status and per-change Revert — REQ-031.** Immediate color
+  clicks and opacity edits now report the transition in the status line
+  (`Shape 2: inverse_primary → accent`, `fill-opacity 0.5 → 0.25`,
+  `badge style (4 drawings) · Background: … → … · new drawings in this style
+  follow automatically.`) using human labels only. A new inline **Revert**
+  button restores the exact pre-apply staging snapshot (no orphan pins,
+  template rewrites or staged ops) and the status line reports the revert
+  (`Reverted: Shape 2 back to inverse_primary`).
+
 ## v0.63.1 - 2026-12-23
 
 - **Immediate apply in the color/opacity editor — REQ-030.** The Color and
