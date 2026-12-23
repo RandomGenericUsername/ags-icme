@@ -2,7 +2,7 @@
 id: BUG-012
 title: "Clicking a shape or color in the icon page Colors editor scrolls the right pane back to the top"
 kind: bug
-status: in-progress
+status: done
 lane: direct
 severity: medium
 tag: v0.63.5
@@ -66,16 +66,49 @@ resets to the top.
 
 ## Acceptance
 
-- [ ] `renderPane()` captures the right scroll adjustment before clearing and
+- [x] `renderPane()` captures the right scroll adjustment before clearing and
       restores it after append/layout only when the pane identity is unchanged.
-- [ ] Shape preview click, shapes-list click, `chooseColor()` palette clicks,
+- [x] Shape preview click, shapes-list click, `chooseColor()` palette clicks,
       live opacity, tab/scope switch and style Change/Remove preserve scroll.
-- [ ] Different icon/place/drawing/state/style/New icon resets to the top.
-- [ ] Existing immediate-apply, Revert, BUG-011 Remove undo, focus/caret,
+- [x] Different icon/place/drawing/state/style/New icon resets to the top.
+- [x] Existing immediate-apply, Revert, BUG-011 Remove undo, focus/caret,
       BUG-010 hover/status geometry and no-token-name behavior are unchanged.
-- [ ] Regression assertions in `tests/app-contract.test.mjs` cover the
+- [x] Regression assertions in `tests/app-contract.test.mjs` cover the
       preserving path, adjustment clamping/after-layout restore and identity
       reset.
-- [ ] `AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts make gates` passes.
-- [ ] Release: commit, fast-forward main, annotated tag `v0.63.5` pushed with
+- [x] `AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts make gates` passes.
+- [x] Release: commit, fast-forward main, annotated tag `v0.63.5` pushed with
       main to origin; evidence recorded in ticket/CHANGELOG/README.
+
+## What changed
+
+| Path | Change |
+| --- | --- |
+| `ui/workbench/Bench.tsx` | `rightPaneKey`/`pendingRightScroll` state, `rightPaneIdentity()` (New icon / normalized icon group+style+effective state / place consumer+panel+slot), `cancelPendingRightScroll()`, `restoreRightScrollAfterLayout()` (adjustment `changed` + post-layout idle, waits for non-empty range, clamps to `upper - page_size`), `renderPane()` captures value before `clearHost(right)`, restores only same identity and resets different identity to `lower` |
+| `tests/app-contract.test.mjs` | new test pinning pane identity, single `clearHost(right)` through `renderPane`, capture-before-clear/restore-after-append, same-identity restore + different-identity reset, post-layout `changed`/idle/clamped restore, and shape-click/shapes-list/`chooseColor` in-place paths |
+| `README.md` | Fill-and-scroll bullet documents in-place scroll preservation and navigation reset |
+| `CHANGELOG.md` | `v0.63.5` BUG-012 fix + tests entry |
+
+## Evidence
+
+Baseline: `main` at `03e96f7` (clean, after `v0.63.4`), worktree
+`.worktrees/BUG-012/`, branch `ticket/BUG-012-right-pane-scroll-reset`.
+
+| Claim | Command | Observed |
+| --- | --- | --- |
+| worktree + branch | `bash scripts/worktree-guard.sh check-clean && bash scripts/worktree-guard.sh create BUG-012 right-pane-scroll-reset` | exit 0; `worktree=.worktrees/BUG-012/`; `branch=ticket/BUG-012-right-pane-scroll-reset` |
+| planning commit | `git show --stat --oneline 236f2e2` | 2 files: `tickets/BUG-012-right-pane-scroll-reset/ticket.md` + `tickets/INDEX.md`, 82 insertions |
+| implementation commit | `git show --stat --oneline b2236fd` | 4 files changed, 188 insertions(+), 1 deletion(-) |
+| gates | `AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts make gates` | `EXIT=0`; all unit suites pass; `30 / 30 PASS`; conformance `tests 24`, `pass 24`, `fail 0` (incl. `the right pane preserves scroll across in-place rebuilds and resets on navigation`); `all checks passed`; `OK: build/ags-icme.js (3420788 bytes)`; `OK: 0 errors in the ags-icme tree`; `live-corpus: PASS` |
+| release | `git rev-parse v0.63.5` / `git rev-parse v0.63.5^{commit}` | tag object `3bca5e6b861f53b8878ea771f8a474f2305d80b9`; commit `b2236fd2c32a3853ea47c51693ee21ec7c0aa174` |
+| pushed | `git push origin main v0.63.5` | main `03e96f7..b2236fd`; tag `[new tag] v0.63.5`; remote main now includes release-evidence merge |
+
+## Deferred
+
+- The `dotfiles-v3` composition pin bump (`icme: v0.63.5`) belongs to the
+  coordinator's next slice; no pins or live corpus data were edited here.
+- Live GUI click-through (`make live-window`) was not run in this
+  non-interactive environment; gates cover typecheck, bundle, units,
+  fixtures, conformance, drift and live-corpus. GTK4 layout timing is covered
+  by the adjustment `changed` + post-layout idle fallback and source contract
+  assertions rather than an interactive scroll test.

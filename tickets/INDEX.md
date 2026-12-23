@@ -53,7 +53,7 @@
 - [BUG-009-edit-target-state-dir/ticket.md](./BUG-009-edit-target-state-dir/ticket.md) — The saved edit target never persists because its config path is a symlink into the installed unit | `done` | severity: high | tag: v0.18.12 | links: worktree .worktrees/BUG-009/, branch ticket/BUG-009-edit-target-state-dir
 - [BUG-010-hover-layout-flicker/ticket.md](./BUG-010-hover-layout-flicker/ticket.md) — Moving the mouse over color choices flickers and reflows the editor right pane | `done` | severity: high | tag: v0.63.3 | links: worktree .worktrees/BUG-010/, branch ticket/BUG-010-hover-layout-flicker
 - [BUG-011-style-remove-undo/ticket.md](./BUG-011-style-remove-undo/ticket.md) — Removing a style color rule leaves the drawing colorless instead of restoring its previous color | `done` | severity: high | tag: v0.63.4 | links: worktree .worktrees/BUG-011/, branch ticket/BUG-011-style-remove-undo
-- [BUG-012-right-pane-scroll-reset/ticket.md](./BUG-012-right-pane-scroll-reset/ticket.md) — Clicking a shape or color in the icon page Colors editor scrolls the right pane back to the top | `in-progress` | severity: medium | tag: v0.63.5 | links: worktree .worktrees/BUG-012/, branch ticket/BUG-012-right-pane-scroll-reset
+- [BUG-012-right-pane-scroll-reset/ticket.md](./BUG-012-right-pane-scroll-reset/ticket.md) — Clicking a shape or color in the icon page Colors editor scrolls the right pane back to the top | `done` | severity: medium | tag: v0.63.5 | links: worktree .worktrees/BUG-012/, branch ticket/BUG-012-right-pane-scroll-reset
 
 ## Ops tasks
 
