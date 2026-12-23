@@ -93,6 +93,12 @@ const SHAPE_HOVER_COLOR = "#8f9ad0";
 const SHAPE_SELECT_COLOR = "#b9c3ff";
 const SHAPE_HOVER_WIDTH = 16;
 const SHAPE_SELECT_WIDTH = 28;
+// Fixed status geometry: wrapping status/error labels keep a stable height so
+// text changes (apply/revert/error) can never resize the right pane.
+const STATUS_LINES = 3;
+const STATUS_HEIGHT = 54;
+const ERROR_LINES = 2;
+const ERROR_HEIGHT = 34;
 
 function button(text: string, css: string | string[], onClick: () => void): Gtk.Button {
   const control = new Gtk.Button({ label: text, css_classes: Array.isArray(css) ? css : [css] });
@@ -2652,7 +2658,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       let valueEntry: Gtk.Entry | null = null;
       let afterLine: Gtk.Label | null = null;
       let errorLabel: Gtk.Label | null = null;
-      let hoverColor: string | null = null;
       let lastOpacityError = "";
       let attrBeforeCommit: OpacityAttr = addAttr;
       let opacityInputBefore = addValue;
@@ -2721,19 +2726,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           : `Shape ${shape?.id ?? ""} now ${verb} ${colorText}.`;
       }
 
-      function colorPreviewText(color: string): string {
-        const colorText = color === "" ? "automatic surface ink" : color;
-        if (applyScope === "style") {
-          const target = whole ? "every painted shape" : "the selected shape";
-          return `Click to apply ${colorText} immediately to ${target} of all ${styleCount} drawings in the ${selectedStyle} style · new drawings in this style follow automatically.`;
-        }
-        return `Click to apply ${colorText} immediately to ${
-          whole ? "every painted shape" : `Shape ${shape?.id ?? ""}`
-        }.`;
-      }
-
       function colorStatusText(): string {
-        if (hoverColor !== null) return colorPreviewText(hoverColor);
         const key = currentChangeKey();
         if (lastApplied !== null && lastApplied.key === key && lastApplied.mode === "color") {
           return lastApplied.appliedStatus;
@@ -2940,20 +2933,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           message,
           applied: { snapshot, status, revertedStatusText: reverted },
         };
-      }
-
-      function addHoverPreview(widget: Gtk.Widget, color: string): void {
-        const motion = new Gtk.EventControllerMotion();
-        motion.connect("enter", () => {
-          hoverColor = color;
-          refreshLabels();
-        });
-        motion.connect("leave", () => {
-          if (hoverColor !== color) return;
-          hoverColor = null;
-          refreshLabels();
-        });
-        widget.add_controller(motion);
       }
 
       chooseColor = (color: string) => {
@@ -3225,7 +3204,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         autoButton.connect("clicked", () => {
           chooseColor("");
         });
-        addHoverPreview(autoButton, "");
         colorSection.append(autoButton);
         const roleOptions = engine.roleOptions(pendingColor ?? "").filter((option) => option.role !== "");
         if (roleOptions.length === 0) {
@@ -3264,7 +3242,6 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
               if (!option.available) return;
               chooseColor(option.role);
             });
-            if (option.available) addHoverPreview(roleButton, option.role);
             roleGrid.attach(roleButton, col, row, 1, 1);
             col += 1;
             if (col === 2) {
@@ -3367,18 +3344,39 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         );
       }
 
-      afterLine = label(addMode === "color" ? colorStatusText() : opacityStatusText(), "wb-pe-note", true);
+      afterLine = new Gtk.Label({
+        label: addMode === "color" ? colorStatusText() : opacityStatusText(),
+        xalign: 0,
+        wrap: true,
+        css_classes: ["wb-pe-note", "wb-pe-status"],
+      });
+      afterLine.set_lines(STATUS_LINES);
+      afterLine.set_ellipsize(Pango.EllipsizeMode.END);
+      afterLine.set_wrap_mode(Pango.WrapMode.WORD_CHAR);
+      afterLine.set_size_request(-1, STATUS_HEIGHT);
+      afterLine.set_hexpand(true);
+      afterLine.set_valign(Gtk.Align.START);
       afterLine.set_margin_top(8);
       assign.append(afterLine);
-      errorLabel = label(addError, "wb-add-error", true);
-      errorLabel.set_visible(addError !== "");
+      errorLabel = new Gtk.Label({
+        label: addError,
+        xalign: 0,
+        wrap: true,
+        css_classes: ["wb-add-error", "wb-pe-error"],
+      });
+      errorLabel.set_lines(ERROR_LINES);
+      errorLabel.set_ellipsize(Pango.EllipsizeMode.END);
+      errorLabel.set_wrap_mode(Pango.WrapMode.WORD_CHAR);
+      errorLabel.set_size_request(-1, ERROR_HEIGHT);
+      errorLabel.set_hexpand(true);
+      errorLabel.set_valign(Gtk.Align.START);
+      errorLabel.set_margin_top(2);
       refreshLabels = () => {
         if (afterLine !== null) {
           afterLine.set_label(addMode === "color" ? colorStatusText() : opacityStatusText());
         }
         if (errorLabel !== null) {
           errorLabel.set_label(addError);
-          errorLabel.set_visible(addError !== "");
         }
       };
       const actions = new Gtk.Box({

@@ -1635,6 +1635,14 @@ window#icon-color-mapping-editor-window {
   font-size: 11px;
   color: @on_surface_variant;
 }
+/* Fixed-height status/error slots: text swaps (apply/revert/error) never
+   resize the assign section or re-wrap the scrolled right pane. */
+.wb-pe-status {
+  min-height: 54px;
+}
+.wb-pe-error {
+  min-height: 34px;
+}
 .wb-pe-hintbox {
   border: 1px dashed alpha(@on_surface, 0.20);
   border-radius: 7px;

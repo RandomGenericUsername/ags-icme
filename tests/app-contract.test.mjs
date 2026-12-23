@@ -576,7 +576,46 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(bench, /scheduleTypingRender\(/, "live opacity rebuilds preserve the entry");
   assert.match(bench, /grab_focus\(\)[\s\S]*?set_position\(/, "live opacity restores focus and caret");
   assert.match(bench, /parseOpacityDraft\(/, "invalid/intermediate opacity drafts are not applied");
-  assert.match(bench, /addHoverPreview\(/, "hovering a color previews the immediate apply");
+  assert.doesNotMatch(
+    bench,
+    /addHoverPreview|hoverColor|colorPreviewText/,
+    "hover handlers never rewrite layout-affecting status label text",
+  );
+  assert.doesNotMatch(bench, /motion\.connect\("enter"/, "no pointer-enter text swap remains in the editor");
+  assert.match(
+    bench,
+    /afterLine = new Gtk\.Label\(\{[\s\S]*?css_classes: \["wb-pe-note", "wb-pe-status"\]/,
+    "the status line uses a dedicated fixed-geometry style",
+  );
+  assert.match(bench, /const STATUS_LINES = \d+;[\s\S]*?const STATUS_HEIGHT = \d+;/, "status geometry constants are pinned");
+  assert.match(bench, /afterLine\.set_lines\(STATUS_LINES\)/, "the status label reserves a fixed line count");
+  assert.match(bench, /afterLine\.set_ellipsize\(Pango\.EllipsizeMode\.END\)/, "overflow status text ellipsizes in place");
+  assert.match(bench, /afterLine\.set_wrap_mode\(Pango\.WrapMode\.WORD_CHAR\)/, "status text wraps inside its fixed region");
+  assert.match(bench, /afterLine\.set_size_request\(-1, STATUS_HEIGHT\)/, "the status label has a fixed height request");
+  assert.match(bench, /afterLine\.set_hexpand\(true\)/, "the status label fills a stable width");
+  assert.match(bench, /errorLabel\.set_lines\(ERROR_LINES\)[\s\S]*?errorLabel\.set_size_request\(-1, ERROR_HEIGHT\)/, "the inline error line is fixed-height too");
+  assert.doesNotMatch(bench, /errorLabel\.set_visible\(addError !== ""\)/, "error text never toggles layout visibility");
+  assert.match(
+    bench,
+    /picture\.set_paintable\(textureForSvg\(svg, SHAPE_PREVIEW_SIZE\)\)/,
+    "preview picture hover only swaps the paintable at a fixed size",
+  );
+  assert.match(
+    css,
+    /\.wb-pe-status\s*\{[^}]*min-height:\s*\d+px;/,
+    "the status slot reserves its height in CSS",
+  );
+  assert.match(
+    css,
+    /\.wb-pe-error\s*\{[^}]*min-height:\s*\d+px;/,
+    "the error slot reserves its height in CSS",
+  );
+  const roleHover = css.slice(
+    css.indexOf(".wb-pe-role:hover"),
+    css.indexOf("}", css.indexOf(".wb-pe-role:hover")) + 1,
+  );
+  assert.match(roleHover, /border-color:/, "role hover keeps border-color feedback");
+  assert.doesNotMatch(roleHover, /padding|margin|border-width|min-height|font-size/, "role hover CSS is geometry-neutral");
   assert.match(copy, /colorChangeStatus\(/, "drawing color transitions have a pure copy helper");
   assert.match(copy, /opacityChangeStatus\(/, "drawing opacity transitions have a pure copy helper");
   assert.match(copy, /styleColorChangeStatus\(/, "style color transitions name style, count and part");

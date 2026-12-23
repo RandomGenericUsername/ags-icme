@@ -285,8 +285,10 @@ consumers and the prepared manifest edit beside it. The retired
   `badge style (4 drawings) · Background: surface_container_high → inverse_primary · new drawings in this style follow automatically.`)
   in human labels, with an inline **Revert** button that restores the exact
   pre-apply staging snapshot (no leftover pins or template rewrites) and
-  reports `Reverted: Shape 2 back to inverse_primary`; hovering a color still
-  previews the immediate apply and errors remain inline and via toast. Style apply canonicalizes one hidden token across the style
+  reports `Reverted: Shape 2 back to inverse_primary`; hover is
+  geometry-neutral (the palette buttons only change border color, never the
+  status text), and the status/error lines keep a fixed height so text changes
+  cannot reflow the pane; errors remain inline and via toast. Style apply canonicalizes one hidden token across the style
   (preferring the corresponding shape's shared token), normalizes drawings that
   disagree through the existing placeholder rewrite path (no SVG write for
   drawings already on the token), removes dead variant pins, and writes one

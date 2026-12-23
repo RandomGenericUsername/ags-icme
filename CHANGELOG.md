@@ -1,3 +1,21 @@
+## v0.63.3 - 2026-12-23
+
+- **Geometry-neutral hover and fixed-height status line — BUG-010.** Moving
+  the pointer over the Colors palette roles or Automatic surface ink no longer
+  swaps the wrapping `afterLine` status text, so hover cannot resize the assign
+  section or re-wrap the scrolled right pane. Hover feedback is CSS
+  `border-color` only (`.wb-pe-role:hover`), and hovering the preview picture
+  only swaps the paintable. The status line and inline error line now occupy
+  fixed-height regions (`lines`, `ellipsize: END`, word-char wrap, fixed height
+  request + CSS min-height), so apply/revert/error text changes never resize
+  the section or shift the scroll pane. Immediate apply, live opacity,
+  before→after/revert status copy, Revert, scope selector, Clear selection,
+  focus/caret and in-window-only controls are unchanged.
+- **Tests.** `tests/app-contract.test.mjs` asserts hover handlers do not
+  rewrite layout-affecting status text, the preview hover only swaps the
+  paintable, the status/error slots are fixed-height, and role hover CSS is
+  geometry-neutral.
+
 ## v0.63.2 - 2026-12-23
 
 - **Before → after status and per-change Revert — REQ-031.** Immediate color
