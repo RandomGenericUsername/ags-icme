@@ -549,6 +549,37 @@ test("the workbench is a manifest-driven library-first bench", () => {
   );
   assert.match(bench, /Defined for the \$\{selectedStyle\} style/, "the style-defined rules section is rendered");
   assert.match(bench, /styleMappingSummary\(/, "style rules use human summaries, not token names");
+  assert.match(bench, /chooseColor\(option\.role\)/, "clicking a palette role applies it immediately");
+  assert.match(bench, /chooseColor\(""\)/, "clicking automatic surface ink applies it immediately");
+  assert.match(bench, /function applyColorNow\(/, "color clicks apply through the engine immediately");
+  assert.match(
+    bench,
+    /colorTokenChoice\([\s\S]*?scope: "style",\s*shapeId: targetId/,
+    "style color clicks use the style token choice",
+  );
+  assert.match(
+    bench,
+    /colorTokenChoice\([\s\S]*?addPlaceholder\(\{[\s\S]*?scope: "style",\s*style: selectedStyle/,
+    "style color clicks apply via addPlaceholder immediately",
+  );
+  assert.match(
+    bench,
+    /valueInput\.connect\("changed"[\s\S]*?commitOpacity\(addValue, "live"\)/,
+    "valid opacity edits apply live while typing",
+  );
+  assert.match(
+    bench,
+    /valueInput\.connect\("activate"[\s\S]*?commitOpacity\(addValue, "enter"\)/,
+    "Enter applies the opacity value",
+  );
+  assert.match(bench, /commitOpacity\(currentText, "attr"\)/, "changing the opacity attribute applies the current value");
+  assert.match(bench, /scheduleTypingRender\(/, "live opacity rebuilds preserve the entry");
+  assert.match(bench, /grab_focus\(\)[\s\S]*?set_position\(/, "live opacity restores focus and caret");
+  assert.match(bench, /parseOpacityDraft\(/, "invalid/intermediate opacity drafts are not applied");
+  assert.match(bench, /addHoverPreview\(/, "hovering a color previews the immediate apply");
+  assert.match(bench, /let applyScope: "drawing" \| "style" = "drawing";/, "drawing scope is the default");
+  assert.doesNotMatch(bench, /applyButton|applyLabel|wb-pe-primary/, "the color/opacity editor has no Apply button");
+  assert.doesNotMatch(bench, /After applying/, "the status line describes current/immediate state");
   assert.doesNotMatch(bench, /\{\{/, "the bench shows no {{TOKEN}} placeholder names");
   assert.doesNotMatch(
     bench,

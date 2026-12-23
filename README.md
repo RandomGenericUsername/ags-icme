@@ -271,20 +271,28 @@ consumers and the prepared manifest edit beside it. The retired
   `opacity` (itr v0.6.0). `COLOR_FOREGROUND` (and `COLOR_JOIN`) is surface-owned
   and read-only - its ink is baked per surface by the skin, so it is never
   offered as a role pin. Import/staging/save are the existing engine paths.
-- **Style colors (REQ-029)** - the live color editor applies both **Color**
-  and **Opacity** at an in-window **Apply to** scope: **This drawing**
-  (default) or **All drawings in the `<style>` style (N)**. Style apply
-  canonicalizes one hidden token across the style (preferring the corresponding
-  shape's shared token), normalizes drawings that disagree through the existing
-  placeholder rewrite path (no SVG write for drawings already on the token),
-  removes dead variant pins, and writes one `style_mappings[<style>]` rule (or
-  drops it when it repeats the inherited group/default value). A drawing that
-  cannot be normalized fails loudly with nothing staged. Re-applying a color to
-  a style-mapped part edits only the rule (zero SVG writes); variant pins still
-  win as per-state exceptions. A **Defined for the `<style>` style** section
-  lists the rules as human summaries (`Background · surface_container_high`,
-  `opacity 0.5`) with Change/Remove actions; no `{{TOKEN}}` names appear in the
-  UI or toasts. Precedence is
+- **Style colors (REQ-029/REQ-030)** - the live Color and Opacity tabs apply
+  immediately at an in-window **Apply to** scope: **This drawing** (default) or
+  **All drawings in the `<style>` style (N)**. Clicking a palette role or
+  **Automatic surface ink** applies it at once through the same engine path (no
+  Apply button); clicking the already-current color is a quiet no-op. Valid
+  opacity values (0 to 1) apply live as you type or on Enter, and changing the
+  opacity attribute applies the current valid value; intermediate or invalid
+  text stays inline without applying or toast spam, and the entry keeps focus
+  and caret. The status line describes the current/just-applied result and
+  hovering a color previews the immediate apply; errors remain inline and via
+  toast. Style apply canonicalizes one hidden token across the style
+  (preferring the corresponding shape's shared token), normalizes drawings that
+  disagree through the existing placeholder rewrite path (no SVG write for
+  drawings already on the token), removes dead variant pins, and writes one
+  `style_mappings[<style>]` rule (or drops it when it repeats the inherited
+  group/default value). A drawing that cannot be normalized fails loudly with
+  nothing staged. Re-applying a different color to a style-mapped part edits
+  only the rule (zero SVG writes); variant pins still win as per-state
+  exceptions. A **Defined for the `<style>` style** section lists the rules as
+  human summaries (`Background · surface_container_high`, `opacity 0.5`) with
+  Change/Remove actions; no `{{TOKEN}}` names appear in the UI or toasts.
+  Precedence is
   `defaults < group color_mappings < style_mappings[style] < variant`.
 - **Corpus** - the groups, styles, state tables and art are the authoring
   checkout's real `icons.yaml`, not a mockup subset. Structure (`surface`,

@@ -8,7 +8,15 @@
   or intermediate opacity text stays inline without toast spam and the entry
   keeps focus/caret. The status line now states the current/just-applied
   result, with hover preview of a color before click, and errors remain inline
-  plus toast.
+  plus toast. New `lib/workbench/opacity.ts` rejects partial drafts like
+  `0.` while accepting complete 0..1 decimals.
+- **Tests.** `tests/workbench.mjs` and `tests/workbench-fixtures.mjs` cover the
+  immediate style-scope color click (including the same-color no-op and one-rule
+  re-color), live drawing-scope opacity and invalid-draft refusal;
+  `tests/app-contract.test.mjs` pins the removed Apply button, direct handlers,
+  live opacity wiring, caret restore, hover preview and no native popups.
+- **Release:** annotated tag `v0.63.1`; composition pin bump belongs to the
+  `dotfiles-v3` coordinator slice.
 
 ## v0.63.0 - 2026-12-21
 

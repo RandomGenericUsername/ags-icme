@@ -76,6 +76,7 @@ import { createWorkbenchWriter } from "./save-gio.ts";
 import { targetFooterLabel } from "../../lib/workbench/copy.ts";
 import { paletteFingerprint } from "../../lib/palette.ts";
 import { parseVocabularyRoles } from "../../lib/workbench/vocabulary.ts";
+import { parseOpacityDraft } from "../../lib/workbench/opacity.ts";
 import { isSpinePath, mtimeOf, resolveTargets, vocabularyPathFor } from "../../lib/inputs.ts";
 
 const SHAPE_PREVIEW_SIZE = 270;
@@ -297,51 +298,6 @@ function pendingColorMatches(state: ShapeColorState, pending: string | null): bo
   return state.kind === "role" && state.role === pending;
 }
 
-function colorAfterLine(args: {
-  whole: boolean;
-  shapeId?: number;
-  state?: ShapeColorState;
-  pending: string | null;
-  already: boolean;
-}): string {
-  const { whole, shapeId, state, pending, already } = args;
-  if (pending === null) {
-    return whole
-      ? "Pick a color above to apply it to every painted shape."
-      : `Pick a color above to apply it to Shape ${shapeId ?? ""}.`;
-  }
-  if (already) {
-    if (whole) {
-      return pending === ""
-        ? "Every painted shape already uses automatic surface ink."
-        : `Every painted shape already paints ${pending}.`;
-    }
-    return pending === ""
-      ? `Shape ${shapeId} already uses automatic surface ink.`
-      : `Shape ${shapeId} already paints ${pending}.`;
-  }
-  if (whole) {
-    return pending === ""
-      ? "After applying: every painted shape will use automatic surface ink."
-      : `After applying: every painted shape will paint ${pending}.`;
-  }
-  if (state === undefined || shapeId === undefined) {
-    return pending === "" ? "After applying: automatic surface ink." : `After applying: ${pending}.`;
-  }
-  if (pending === "") {
-    return state.kind === "role"
-      ? `After applying: Shape ${shapeId} changes from ${state.role} to automatic surface ink.`
-      : `After applying: Shape ${shapeId} will use automatic surface ink.`;
-  }
-  if (state.kind === "role") {
-    return `After applying: Shape ${shapeId} changes from ${state.role} to ${pending}.`;
-  }
-  if (state.kind === "automatic") {
-    return `After applying: Shape ${shapeId} changes from automatic surface ink to ${pending}.`;
-  }
-  return `After applying: Shape ${shapeId} will paint ${pending}.`;
-}
-
 /** Human label for a hidden token part (never show `{{TOKEN}}` in the UI). */
 function humanTokenPart(token: string): string {
   const rest = token.replace(/^(COLOR|OPACITY)_/, "");
@@ -414,6 +370,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   let addError = "";
   /** Selection identity the pending choices were initialized for. */
   let editorSelectionKey = "";
+  /** Live-opacity typing: restore the entry caret across an idle rebuild. */
+  let pendingTypingCaret: number | null = null;
+  let typingRenderQueued = false;
   /** Offscreen ID-buffer pixbufs keyed by the raw template bytes. */
   const shapeIdCache = new Map<string, GdkPixbuf.Pixbuf | null>();
   /**
@@ -2638,6 +2597,399 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       }
 
       let valueEntry: Gtk.Entry | null = null;
+      let afterLine: Gtk.Label | null = null;
+      let errorLabel: Gtk.Label | null = null;
+      let hoverColor: string | null = null;
+      let lastOpacityError = "";
+      let refreshLabels: () => void = () => {};
+      let chooseColor: (color: string) => void = () => {};
+      let commitOpacity: (
+        rawInput: string,
+        source: "live" | "enter" | "attr",
+      ) => { render: boolean } = () => ({ render: false });
+
+      function liveShapeView(): {
+        fields: TokenFieldLike[];
+        shapes: ShapeInfo[];
+        shapeEntry: ShapeInfo | undefined;
+        colorStateNow: ShapeColorState | undefined;
+      } {
+        const fieldsNow = engine.tokenFields(groupId, variant, "wallpaper", selectedStyle);
+        const artNow = engine.artFor(groupId, variant, "wallpaper", selectedStyle);
+        const shapesNow = artNow.trim().includes("<svg") ? extractShapes(artNow) : [];
+        const shapeIdNow = typeof shapeSelection === "number" ? shapeSelection : null;
+        const shapeEntry =
+          shapeIdNow === null ? undefined : shapesNow.find((entry) => entry.id === shapeIdNow);
+        const colorStateNow =
+          shapeEntry === undefined ? undefined : shapeColorState(shapeEntry, fieldsNow);
+        return { fields: fieldsNow, shapes: shapesNow, shapeEntry, colorStateNow };
+      }
+
+      function sentenceCase(text: string): string {
+        return text.length === 0 ? text : text[0].toUpperCase() + text.slice(1);
+      }
+
+      function colorOutcomeText(color: string): string {
+        const verb = color === "" ? "uses" : "paints";
+        const colorText = color === "" ? "automatic surface ink" : color;
+        if (applyScope === "style") {
+          const subject = whole
+            ? `every painted shape of all ${styleCount} drawings in the ${selectedStyle} style`
+            : `the selected shape of all ${styleCount} drawings in the ${selectedStyle} style`;
+          return `${sentenceCase(subject)} now ${verb} ${colorText} · new drawings in this style follow automatically.`;
+        }
+        return whole
+          ? `Every painted shape now ${verb} ${colorText}.`
+          : `Shape ${shape?.id ?? ""} now ${verb} ${colorText}.`;
+      }
+
+      function colorPreviewText(color: string): string {
+        const colorText = color === "" ? "automatic surface ink" : color;
+        if (applyScope === "style") {
+          const target = whole ? "every painted shape" : "the selected shape";
+          return `Click to apply ${colorText} immediately to ${target} of all ${styleCount} drawings in the ${selectedStyle} style · new drawings in this style follow automatically.`;
+        }
+        return `Click to apply ${colorText} immediately to ${
+          whole ? "every painted shape" : `Shape ${shape?.id ?? ""}`
+        }.`;
+      }
+
+      function colorStatusText(): string {
+        if (hoverColor !== null) return colorPreviewText(hoverColor);
+        const view = liveShapeView();
+        const targets = whole
+          ? view.shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
+          : view.shapeEntry !== undefined
+            ? [view.shapeEntry]
+            : [];
+        const targetText =
+          applyScope === "style"
+            ? `${whole ? "every painted shape" : "the selected shape"} of all ${styleCount} drawings in the ${selectedStyle} style`
+            : whole
+              ? "every painted shape"
+              : `Shape ${shape?.id ?? ""}`;
+        const suffix =
+          applyScope === "style" ? " · new drawings in this style follow automatically." : ".";
+        if (pendingColor === null) {
+          return `Pick a color to apply it immediately to ${targetText}${suffix}`;
+        }
+        const matches =
+          targets.length > 0 &&
+          targets.every((entry) => pendingColorMatches(shapeColorState(entry, view.fields), pendingColor));
+        if (matches) return colorOutcomeText(pendingColor);
+        return `Click a color to apply it immediately to ${targetText}${suffix}`;
+      }
+
+      function opacityOutcomeText(raw: string): string {
+        const view = liveShapeView();
+        if (applyScope === "style") {
+          const subject = whole
+            ? `every painted shape of all ${styleCount} drawings in the ${selectedStyle} style`
+            : `the selected shape of all ${styleCount} drawings in the ${selectedStyle} style`;
+          return `${sentenceCase(subject)} now has opacity ${raw} on ${addAttr} · new drawings in this style follow automatically.`;
+        }
+        if (whole) return `Every painted shape now has opacity ${raw} on ${addAttr}. Colors stay.`;
+        const state = view.colorStateNow;
+        const colorClause =
+          state?.kind === "fixed"
+            ? "Its fixed color stays."
+            : state?.kind === "computed"
+              ? "Its computed color stays."
+              : `Its color stays ${state === undefined ? "unchanged" : colorStateLabel(state)}.`;
+        return `Shape ${shape?.id ?? ""} now has opacity ${raw} on ${addAttr}. ${colorClause}`;
+      }
+
+      function opacityMatches(raw: string): boolean {
+        const draft = parseOpacityDraft(raw);
+        if (!draft.ok) return false;
+        const number = draft.number;
+        const view = liveShapeView();
+        const targets = whole
+          ? view.shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
+          : view.shapeEntry !== undefined
+            ? [view.shapeEntry]
+            : [];
+        return (
+          targets.length > 0 &&
+          targets.every((entry) => {
+            const current = shapeOpacityValueOn(entry, addAttr, view.fields);
+            return (
+              current !== null &&
+              Number.isFinite(Number(current)) &&
+              Number(current) === number
+            );
+          })
+        );
+      }
+
+      function opacityStatusText(): string {
+        const draft = parseOpacityDraft(addValue);
+        if (!draft.ok) return draft.message;
+        if (opacityMatches(draft.value)) return opacityOutcomeText(draft.value);
+        const targetText =
+          applyScope === "style"
+            ? `${whole ? "every painted shape" : "the selected shape"} of all ${styleCount} drawings in the ${selectedStyle} style`
+            : whole
+              ? "every painted shape"
+              : `Shape ${shape?.id ?? ""}`;
+        return `Type a value from 0 to 1 to set opacity ${draft.value} on ${targetText}${
+          applyScope === "style" ? " immediately · new drawings follow automatically." : " immediately."
+        }`;
+      }
+
+      function applyColorNow(color: string): {
+        ok: boolean;
+        noop: boolean;
+        message: string;
+        error?: string;
+      } {
+        const targetId = whole ? null : shape?.id ?? null;
+        if (applyScope === "style") {
+          const before = JSON.stringify(engine.writeInstructions());
+          const choice = engine.colorTokenChoice(
+            groupId,
+            variant,
+            "wallpaper",
+            selectedStyle,
+            color,
+            { scope: "style", shapeId: targetId },
+          );
+          const result = engine.addPlaceholder({
+            group: groupId,
+            variant,
+            shapeId: targetId,
+            token: choice.token,
+            ...(color === "" ? {} : { role: color }),
+            pin: color === "" ? false : choice.pin,
+            scope: "style",
+            style: selectedStyle,
+          });
+          if (!result.ok) {
+            return {
+              ok: false,
+              noop: false,
+              message: "",
+              error: result.reason ?? "could not apply the color to the style",
+            };
+          }
+          const noop = before === JSON.stringify(engine.writeInstructions());
+          return { ok: true, noop, message: colorOutcomeText(color) };
+        }
+        const view = liveShapeView();
+        const targets = whole
+          ? view.shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
+          : view.shapeEntry !== undefined
+            ? [view.shapeEntry]
+            : [];
+        if (targets.length === 0) {
+          return { ok: false, noop: false, message: "", error: "no shape to apply the color to" };
+        }
+        const already = targets.every((entry) =>
+          pendingColorMatches(shapeColorState(entry, view.fields), color),
+        );
+        const message = colorOutcomeText(color);
+        if (already) return { ok: true, noop: true, message };
+        const choice = engine.colorTokenChoice(groupId, variant, "wallpaper", selectedStyle, color);
+        const result = engine.addPlaceholder({
+          group: groupId,
+          variant,
+          shapeId: targetId,
+          token: choice.token,
+          ...(color === "" || !choice.pin ? {} : { role: color }),
+          pin: choice.pin,
+        });
+        if (!result.ok) {
+          return {
+            ok: false,
+            noop: false,
+            message: "",
+            error: result.reason ?? "could not apply the color",
+          };
+        }
+        return { ok: true, noop: false, message };
+      }
+
+      function addHoverPreview(widget: Gtk.Widget, color: string): void {
+        const motion = new Gtk.EventControllerMotion();
+        motion.connect("enter", () => {
+          hoverColor = color;
+          refreshLabels();
+        });
+        motion.connect("leave", () => {
+          if (hoverColor !== color) return;
+          hoverColor = null;
+          refreshLabels();
+        });
+        widget.add_controller(motion);
+      }
+
+      chooseColor = (color: string) => {
+        const outcome = applyColorNow(color);
+        if (!outcome.ok) {
+          addError = outcome.error ?? "could not apply the color";
+          toast(addError);
+          refreshLabels();
+          return;
+        }
+        addError = "";
+        pendingColor = color;
+        if (!outcome.noop) toast(outcome.message);
+        renderAll();
+      };
+
+      commitOpacity = (rawInput: string, source: "live" | "enter" | "attr") => {
+        if (source === "live") addValue = rawInput;
+        const draft = parseOpacityDraft(rawInput);
+        if (!draft.ok) {
+          const message = draft.message;
+          addError = source === "enter" ? message : "";
+          if (source === "enter") toast(message);
+          refreshLabels();
+          return { render: false };
+        }
+        const raw = draft.value;
+        const number = draft.number;
+        addError = "";
+        const applyError = (reason: string): { render: boolean } => {
+          const repeated = lastOpacityError === reason;
+          lastOpacityError = reason;
+          addError = reason;
+          if (!repeated || source !== "live") toast(reason);
+          refreshLabels();
+          return { render: false };
+        };
+        if (applyScope === "style") {
+          const targetId = whole ? null : shape?.id ?? null;
+          const before = JSON.stringify(engine.writeInstructions());
+          const choice = engine.opacityTokenChoice(
+            groupId,
+            variant,
+            "wallpaper",
+            selectedStyle,
+            targetId,
+            addAttr,
+            raw,
+            { scope: "style" },
+          );
+          const result = engine.addPlaceholder({
+            group: groupId,
+            variant,
+            shapeId: targetId,
+            token: choice.token,
+            attr: addAttr,
+            value: raw,
+            pin: choice.pin,
+            scope: "style",
+            style: selectedStyle,
+          });
+          if (!result.ok) {
+            return applyError(result.reason ?? "could not apply opacity to the style");
+          }
+          const noop = before === JSON.stringify(engine.writeInstructions());
+          if (!noop) {
+            lastOpacityError = "";
+            const subject = whole
+              ? `every painted shape of all ${styleCount} drawings in the ${selectedStyle} style`
+              : `the selected shape of all ${styleCount} drawings in the ${selectedStyle} style`;
+            toast(`${subject} now has opacity ${raw} on ${addAttr}`);
+          }
+          refreshLabels();
+          return { render: !noop };
+        }
+        const view = liveShapeView();
+        const used = new Set<string>();
+        for (const field of view.fields) used.add(field.token);
+        for (const mapping of engine.colorMappings(groupId, variant)) used.add(mapping.token);
+        if (whole) {
+          const targets = view.shapes.filter(
+            (entry) => entry.literal !== "none" || entry.placeholder !== null,
+          );
+          if (targets.length === 0) return applyError("no painted shape to change");
+          const already = targets.every((entry) => {
+            const current = shapeOpacityValueOn(entry, addAttr, view.fields);
+            return (
+              current !== null &&
+              Number.isFinite(Number(current)) &&
+              Number(current) === number
+            );
+          });
+          if (already) {
+            lastOpacityError = "";
+            refreshLabels();
+            return { render: false };
+          }
+          const tokens = targets.map((entry) =>
+            opacityPlaceholderToken(shapeAttrValue(entry.element, addAttr)),
+          );
+          const shared =
+            tokens.length > 0 && tokens[0] !== null && tokens.every((token) => token === tokens[0])
+              ? tokens[0]
+              : null;
+          if (shared !== null) {
+            if (
+              !engine.stageScopedTokens(groupId, variant, selectedStyle, {
+                [shared]: { value: raw, scope: "drawing" },
+              })
+            ) {
+              return applyError("could not change opacity for the drawing");
+            }
+          } else {
+            const token = opacityTokenForAttr({ attr: addAttr, shapeId: null, used });
+            const result = engine.addPlaceholder({
+              group: groupId,
+              variant,
+              shapeId: null,
+              token,
+              attr: addAttr,
+              value: raw,
+            });
+            if (!result.ok) return applyError(result.reason ?? "could not apply opacity");
+          }
+          lastOpacityError = "";
+          toast(`every painted shape now has opacity ${raw} on ${addAttr}`);
+          refreshLabels();
+          return { render: true };
+        }
+        const shapeNow =
+          typeof shapeSelection === "number"
+            ? view.shapes.find((entry) => entry.id === shapeSelection)
+            : undefined;
+        if (shapeNow === undefined) return { render: false };
+        const current = shapeOpacityValueOn(shapeNow, addAttr, view.fields);
+        const already =
+          current !== null && Number.isFinite(Number(current)) && Number(current) === number;
+        if (already) {
+          lastOpacityError = "";
+          refreshLabels();
+          return { render: false };
+        }
+        const existingToken = opacityPlaceholderToken(shapeAttrValue(shapeNow.element, addAttr));
+        if (existingToken !== null) {
+          if (
+            !engine.stageScopedTokens(groupId, variant, selectedStyle, {
+              [existingToken]: { value: raw, scope: "drawing" },
+            })
+          ) {
+            return applyError("could not change opacity for this shape");
+          }
+        } else {
+          const token = opacityTokenForAttr({ attr: addAttr, shapeId: shapeNow.id, used });
+          const result = engine.addPlaceholder({
+            group: groupId,
+            variant,
+            shapeId: shapeNow.id,
+            token,
+            attr: addAttr,
+            value: raw,
+          });
+          if (!result.ok) return applyError(result.reason ?? "could not apply opacity");
+        }
+        lastOpacityError = "";
+        toast(`Shape ${shapeNow.id} now has opacity ${raw} on ${addAttr}`);
+        refreshLabels();
+        return { render: true };
+      };
+
       if (addMode === "color") {
         const colorSection = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
         colorSection.add_css_class("wb-pe-form-row");
@@ -2656,10 +3008,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         autoContent.append(label("Automatic surface ink", "wb-pe-role-name"));
         autoButton.set_child(autoContent);
         autoButton.connect("clicked", () => {
-          pendingColor = "";
-          addError = "";
-          renderAll();
+          chooseColor("");
         });
+        addHoverPreview(autoButton, "");
         colorSection.append(autoButton);
         const roleOptions = engine.roleOptions(pendingColor ?? "").filter((option) => option.role !== "");
         if (roleOptions.length === 0) {
@@ -2696,10 +3047,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             roleButton.set_child(content);
             roleButton.connect("clicked", () => {
               if (!option.available) return;
-              pendingColor = option.role;
-              addError = "";
-              renderAll();
+              chooseColor(option.role);
             });
+            if (option.available) addHoverPreview(roleButton, option.role);
             roleGrid.attach(roleButton, col, row, 1, 1);
             col += 1;
             if (col === 2) {
@@ -2718,7 +3068,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         }
         colorSection.append(
           label(
-            "The live color of this role is shown by the swatch. The provider supplies the actual color.",
+            "The live color of this role is shown by the swatch. The provider supplies the actual color. Clicking a color applies it immediately.",
             "wb-pe-tiny",
             true,
           ),
@@ -2739,8 +3089,11 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
             css_classes: ["wb-pe-seg", ...(attr === addAttr ? ["wb-sel"] : [])],
           });
           seg.connect("clicked", () => {
+            if (addAttr === attr) return;
             addAttr = attr;
             addError = "";
+            const currentText = valueEntry?.get_text() ?? addValue;
+            commitOpacity(currentText, "attr");
             renderAll();
           });
           segmented.append(seg);
@@ -2759,362 +3112,63 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         valueInput.set_size_request(130, -1);
         valueInput.connect("changed", () => {
           addValue = valueInput.get_text();
-          addError = "";
+          const outcome = commitOpacity(addValue, "live");
+          if (outcome.render) scheduleTypingRender(valueInput);
+          else {
+            if (typingRenderQueued) pendingTypingCaret = valueInput.get_position();
+            refreshLabels();
+          }
+        });
+        valueInput.connect("activate", () => {
+          addValue = valueInput.get_text();
+          const outcome = commitOpacity(addValue, "enter");
+          if (outcome.render) renderAll();
+          else refreshLabels();
         });
         valueEntry = valueInput;
-        valueSection.append(valueInput);
-        assign.append(valueSection);
-      }
-
-      const liveOpacity = (valueEntry?.get_text() ?? addValue).trim();
-      const opacityNumber = Number(liveOpacity);
-      const opacityValid =
-        liveOpacity !== "" && Number.isFinite(opacityNumber) && opacityNumber >= 0 && opacityNumber <= 1;
-      let afterText = "";
-      let applyLabel = "";
-      let applyEnabled = true;
-      if (addMode === "color") {
-        const colorText = pendingColor === "" ? "automatic surface ink" : pendingColor ?? "a color";
-        if (applyScope === "style") {
-          afterText =
-            pendingColor === null
-              ? `Pick a color above to apply it to all ${styleCount} drawings in the ${selectedStyle} style.`
-              : `After applying: the selected shape of all ${styleCount} drawings in the ${selectedStyle} style becomes ${colorText} · new drawings in this style follow automatically.`;
-        } else if (whole) {
-          const targets = shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null);
-          const already =
-            pendingColor !== null &&
-            targets.length > 0 &&
-            targets.every((entry) => pendingColorMatches(shapeColorState(entry, fields), pendingColor));
-          afterText = colorAfterLine({ whole: true, pending: pendingColor, already });
-        } else if (shape !== undefined && colorState !== undefined) {
-          const already = pendingColor !== null && pendingColorMatches(colorState, pendingColor);
-          afterText = colorAfterLine({
-            whole: false,
-            shapeId: shape.id,
-            state: colorState,
-            pending: pendingColor,
-            already,
+        if (pendingTypingCaret !== null) {
+          const caret = pendingTypingCaret;
+          pendingTypingCaret = null;
+          GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            if (valueInput.get_parent() !== null) {
+              valueInput.grab_focus();
+              valueInput.set_position(
+                Math.max(0, Math.min(caret, valueInput.get_text().length)),
+              );
+            }
+            return false;
           });
         }
-        if (pendingColor === null) {
-          applyLabel = whole ? "Pick a color for every shape" : `Pick a color for Shape ${shape?.id ?? ""}`;
-          applyEnabled = false;
-        } else if (applyScope === "style") {
-          applyLabel = whole
-            ? `Apply ${colorText} to all ${styleCount} drawings`
-            : `Apply ${colorText} to this shape in all ${styleCount} drawings`;
-        } else {
-          applyLabel = whole
-            ? `Apply ${colorText} to every shape`
-            : `Apply ${colorText} to Shape ${shape?.id ?? ""}`;
-        }
-      } else {
-        const opacityText = liveOpacity === "" ? "…" : liveOpacity;
-        if (applyScope === "style") {
-          afterText = !opacityValid
-            ? "Enter an opacity value from 0 to 1."
-            : `After applying: all ${styleCount} drawings in the ${selectedStyle} style get opacity ${liveOpacity} on ${addAttr} · new drawings in this style follow automatically.`;
-        } else if (whole) {
-          const targets = shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null);
-          const already =
-            opacityValid &&
-            targets.length > 0 &&
-            targets.every((entry) => {
-              const current = shapeOpacityValueOn(entry, addAttr, fields);
-              return (
-                current !== null &&
-                Number.isFinite(Number(current)) &&
-                Number(current) === opacityNumber
-              );
-            });
-          afterText = !opacityValid
-            ? "Enter an opacity value from 0 to 1."
-            : already
-              ? `Every painted shape already has opacity ${liveOpacity} on ${addAttr}.`
-              : `After applying: every painted shape gets opacity ${liveOpacity} on ${addAttr}. Colors stay.`;
-        } else if (shape !== undefined && colorState !== undefined) {
-          const current = shapeOpacityValueOn(shape, addAttr, fields);
-          const already =
-            opacityValid &&
-            current !== null &&
-            Number.isFinite(Number(current)) &&
-            Number(current) === opacityNumber;
-          const colorClause =
-            colorState.kind === "fixed"
-              ? "Its fixed color stays."
-              : colorState.kind === "computed"
-                ? "Its computed color stays."
-                : `Its color stays ${colorStateLabel(colorState)}.`;
-          afterText = !opacityValid
-            ? "Enter an opacity value from 0 to 1."
-            : already
-              ? `Shape ${shape.id} already has opacity ${liveOpacity} on ${addAttr}. ${colorClause}`
-              : `After applying: Shape ${shape.id} gets opacity ${liveOpacity} on ${addAttr}. ${colorClause}`;
-        }
-        if (applyScope === "style") {
-          applyLabel = `Apply opacity ${opacityText} to all ${styleCount} drawings`;
-        } else {
-          applyLabel = whole
-            ? `Apply opacity ${opacityText} to every shape`
-            : `Apply opacity ${opacityText} to Shape ${shape?.id ?? ""}`;
-        }
+        valueSection.append(valueInput);
+        assign.append(valueSection);
+        assign.append(
+          label(
+            "Values from 0 to 1 apply as you type. The shape keeps its current paint color.",
+            "wb-pe-tiny",
+            true,
+          ),
+        );
       }
-      const afterLine = label(afterText, "wb-pe-note", true);
+
+      afterLine = label(addMode === "color" ? colorStatusText() : opacityStatusText(), "wb-pe-note", true);
       afterLine.set_margin_top(8);
       assign.append(afterLine);
-      const errorLabel = label(addError, "wb-add-error", true);
+      errorLabel = label(addError, "wb-add-error", true);
       errorLabel.set_visible(addError !== "");
+      refreshLabels = () => {
+        if (afterLine !== null) {
+          afterLine.set_label(addMode === "color" ? colorStatusText() : opacityStatusText());
+        }
+        if (errorLabel !== null) {
+          errorLabel.set_label(addError);
+          errorLabel.set_visible(addError !== "");
+        }
+      };
       const actions = new Gtk.Box({
         orientation: Gtk.Orientation.HORIZONTAL,
         spacing: 8,
         css_classes: ["wb-pe-actions"],
       });
-      const applyButton = button(applyLabel, ["wb-pe-primary"], () => {
-        if (addMode === "color") {
-          if (pendingColor === null) return;
-          const targetId = whole ? null : shape?.id ?? null;
-          if (applyScope === "style") {
-            const choice = engine.colorTokenChoice(
-              groupId,
-              variant,
-              "wallpaper",
-              selectedStyle,
-              pendingColor,
-              { scope: "style", shapeId: targetId },
-            );
-            const result = engine.addPlaceholder({
-              group: groupId,
-              variant,
-              shapeId: targetId,
-              token: choice.token,
-              ...(pendingColor === "" ? {} : { role: pendingColor }),
-              pin: pendingColor === "" ? false : choice.pin,
-              scope: "style",
-              style: selectedStyle,
-            });
-            if (!result.ok) {
-              const reason = result.reason ?? "could not apply the color to the style";
-              addError = reason;
-              errorLabel.set_label(reason);
-              errorLabel.set_visible(true);
-              toast(reason);
-              return;
-            }
-            addError = "";
-            toast(
-              pendingColor === ""
-                ? `all ${styleCount} drawings in the ${selectedStyle} style now use automatic surface ink`
-                : `all ${styleCount} drawings in the ${selectedStyle} style now paint ${pendingColor}`,
-            );
-            renderAll();
-            return;
-          }
-          const targets = whole
-            ? shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null)
-            : shape !== undefined
-              ? [shape]
-              : [];
-          const already =
-            targets.length > 0 &&
-            (whole
-              ? targets.every((entry) => pendingColorMatches(shapeColorState(entry, fields), pendingColor))
-              : shape !== undefined &&
-                pendingColorMatches(shapeColorState(shape, fields), pendingColor));
-          if (already) {
-            addError = "";
-            toast(`already ${pendingColor === "" ? "automatic surface ink" : pendingColor}`);
-            renderAll();
-            return;
-          }
-          const choice = engine.colorTokenChoice(groupId, variant, "wallpaper", selectedStyle, pendingColor);
-          const result = engine.addPlaceholder({
-            group: groupId,
-            variant,
-            shapeId: targetId,
-            token: choice.token,
-            ...(pendingColor === "" || !choice.pin ? {} : { role: pendingColor }),
-            pin: choice.pin,
-          });
-          if (!result.ok) {
-            const reason = result.reason ?? "could not apply the color";
-            addError = reason;
-            errorLabel.set_label(reason);
-            errorLabel.set_visible(true);
-            toast(reason);
-            return;
-          }
-          addError = "";
-          const where = whole ? "every painted shape" : `Shape ${shape?.id ?? ""}`;
-          toast(
-            pendingColor === ""
-              ? `${where} now uses automatic surface ink`
-              : `${where} now paints ${pendingColor}`,
-          );
-          renderAll();
-          return;
-        }
-        const raw = (valueEntry?.get_text() ?? addValue).trim();
-        addValue = raw;
-        const number = Number(raw);
-        if (raw === "" || !Number.isFinite(number) || number < 0 || number > 1) {
-          const message = "Enter an opacity value from 0 to 1.";
-          addError = message;
-          errorLabel.set_label(message);
-          errorLabel.set_visible(true);
-          toast(message);
-          return;
-        }
-        if (applyScope === "style") {
-          const targetId = whole ? null : shape?.id ?? null;
-          const choice = engine.opacityTokenChoice(
-            groupId,
-            variant,
-            "wallpaper",
-            selectedStyle,
-            targetId,
-            addAttr,
-            raw,
-            { scope: "style" },
-          );
-          const result = engine.addPlaceholder({
-            group: groupId,
-            variant,
-            shapeId: targetId,
-            token: choice.token,
-            attr: addAttr,
-            value: raw,
-            pin: choice.pin,
-            scope: "style",
-            style: selectedStyle,
-          });
-          if (!result.ok) {
-            const reason = result.reason ?? "could not apply opacity to the style";
-            addError = reason;
-            errorLabel.set_label(reason);
-            errorLabel.set_visible(true);
-            toast(reason);
-            return;
-          }
-          addError = "";
-          toast(`all ${styleCount} drawings in the ${selectedStyle} style now have opacity ${raw} on ${addAttr}`);
-          renderAll();
-          return;
-        }
-        const used = new Set<string>();
-        for (const field of fields) used.add(field.token);
-        for (const mapping of engine.colorMappings(groupId, variant)) used.add(mapping.token);
-        if (whole) {
-          const targets = shapes.filter((entry) => entry.literal !== "none" || entry.placeholder !== null);
-          const already =
-            targets.length > 0 &&
-            targets.every((entry) => {
-              const current = shapeOpacityValueOn(entry, addAttr, fields);
-              return (
-                current !== null &&
-                Number.isFinite(Number(current)) &&
-                Number(current) === number
-              );
-            });
-          if (already) {
-            addError = "";
-            toast(`already opacity ${raw} on ${addAttr}`);
-            renderAll();
-            return;
-          }
-          const tokens = targets.map((entry) =>
-            opacityPlaceholderToken(shapeAttrValue(entry.element, addAttr)),
-          );
-          const shared =
-            tokens.length > 0 && tokens[0] !== null && tokens.every((token) => token === tokens[0])
-              ? tokens[0]
-              : null;
-          if (shared !== null) {
-            if (
-              !engine.stageScopedTokens(groupId, variant, selectedStyle, {
-                [shared]: { value: raw, scope: "drawing" },
-              })
-            ) {
-              const reason = "could not change opacity for the drawing";
-              addError = reason;
-              errorLabel.set_label(reason);
-              errorLabel.set_visible(true);
-              toast(reason);
-              return;
-            }
-          } else {
-            const token = opacityTokenForAttr({ attr: addAttr, shapeId: null, used });
-            const result = engine.addPlaceholder({
-              group: groupId,
-              variant,
-              shapeId: null,
-              token,
-              attr: addAttr,
-              value: raw,
-            });
-            if (!result.ok) {
-              const reason = result.reason ?? "could not apply opacity";
-              addError = reason;
-              errorLabel.set_label(reason);
-              errorLabel.set_visible(true);
-              toast(reason);
-              return;
-            }
-          }
-          addError = "";
-          toast(`every painted shape now has opacity ${raw} on ${addAttr}`);
-          renderAll();
-          return;
-        }
-        if (shape === undefined) return;
-        const current = shapeOpacityValueOn(shape, addAttr, fields);
-        const already =
-          current !== null && Number.isFinite(Number(current)) && Number(current) === number;
-        if (already) {
-          addError = "";
-          toast(`already opacity ${raw} on ${addAttr}`);
-          renderAll();
-          return;
-        }
-        const existingToken = opacityPlaceholderToken(shapeAttrValue(shape.element, addAttr));
-        if (existingToken !== null) {
-          if (
-            !engine.stageScopedTokens(groupId, variant, selectedStyle, {
-              [existingToken]: { value: raw, scope: "drawing" },
-            })
-          ) {
-            const reason = "could not change opacity for this shape";
-            addError = reason;
-            errorLabel.set_label(reason);
-            errorLabel.set_visible(true);
-            toast(reason);
-            return;
-          }
-        } else {
-          const token = opacityTokenForAttr({ attr: addAttr, shapeId: shape.id, used });
-          const result = engine.addPlaceholder({
-            group: groupId,
-            variant,
-            shapeId: shape.id,
-            token,
-            attr: addAttr,
-            value: raw,
-          });
-          if (!result.ok) {
-            const reason = result.reason ?? "could not apply opacity";
-            addError = reason;
-            errorLabel.set_label(reason);
-            errorLabel.set_visible(true);
-            toast(reason);
-            return;
-          }
-        }
-        addError = "";
-        toast(`Shape ${shape.id} now has opacity ${raw} on ${addAttr}`);
-        renderAll();
-      });
-      applyButton.set_sensitive(applyEnabled);
-      actions.append(applyButton);
       actions.append(
         button("Clear selection", ["wb-ghost", "wb-pe-ghost"], () => {
           shapeSelection = null;
@@ -3207,6 +3261,18 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           ? "No changes yet. A Shows change is saved to the app's icon file and applied live; Save keeps drawing changes in the repo."
           : `${engine.stagedCount()} change${engine.stagedCount() === 1 ? "" : "s"} to save - Save writes the repo, then the desktop refreshes.`,
     );
+  }
+
+  /** Rebuild after a live opacity edit, restoring the entry caret on the next idle. */
+  function scheduleTypingRender(entry: Gtk.Entry): void {
+    pendingTypingCaret = entry.get_position();
+    if (typingRenderQueued) return;
+    typingRenderQueued = true;
+    GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+      typingRenderQueued = false;
+      renderAll();
+      return false;
+    });
   }
 
   function renderAll(): void {

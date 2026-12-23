@@ -66,6 +66,7 @@ import {
   stagedStyleToast,
 } from "../lib/workbench/copy.ts";
 import { spotInspectorModel } from "../lib/workbench/spot.ts";
+import { parseOpacityDraft } from "../lib/workbench/opacity.ts";
 import { canonicalize } from "../lib/workbench/serialize.ts";
 import {
   manifestSetSurfaceStyleArgv,
@@ -77,6 +78,8 @@ import {
   BAR_LAYOUT_PANELS,
   CORPUS,
   LIBRARY_CORPUS,
+  LIBRARY_FIXTURES,
+  LIBRARY_ROWS,
   MANIFEST_FILES,
   MANIFEST_LOAD,
   MANIFEST_LIBRARY,
@@ -916,6 +919,82 @@ await fixture("computed-unpin", async () => {
   const reloaded = workbench.tokenFields(group, variant, "wallpaper").find((entry) => entry.token === token);
   assert(reloaded?.value === "" && reloaded?.origin === "computed", "the reloaded fixture still carries a pin");
   return "disk variant pin -> computed stages one unset; preview, Save argv and reload all show no pin";
+});
+
+// ---- fixture 10d: immediate apply editor flows (REQ-030) -----------------
+await fixture("immediate-apply", async () => {
+  const rows = structuredClone(LIBRARY_ROWS);
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows, LIBRARY_FIXTURES))),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const clickStyleColor = (color) => {
+    const choice = workbench.colorTokenChoice(
+      "wifi",
+      "full-badge",
+      "dark-glass",
+      "badge",
+      color,
+      { scope: "style", shapeId: 1 },
+    );
+    return workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: 1,
+      token: choice.token,
+      ...(color === "" ? {} : { role: color }),
+      pin: color === "" ? false : choice.pin,
+      scope: "style",
+      style: "badge",
+    });
+  };
+  assert(clickStyleColor("primary").ok, "the immediate style color click was refused");
+  assert(
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+    "the immediate style color did not reach the preview",
+  );
+  const plan = JSON.stringify(workbench.writeInstructions());
+  assert(
+    clickStyleColor("primary").ok && JSON.stringify(workbench.writeInstructions()) === plan,
+    "clicking the already-current color changed staging",
+  );
+  const recolor = clickStyleColor("error");
+  assert(
+    recolor.ok && recolor.svgWrites === 0 &&
+      workbench.writeInstructions().filter((write) => write.kind === "stylePin").length === 1,
+    "the re-color did not edit just the style rule",
+  );
+  assert(
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+    "the re-colored preview did not update",
+  );
+  const choice = workbench.opacityTokenChoice(
+    "wifi",
+    "full-badge",
+    "dark-glass",
+    "badge",
+    2,
+    "fill-opacity",
+    "0.4",
+  );
+  assert(
+    workbench.stageScopedTokens("wifi", "full-badge", "badge", {
+      [choice.token]: { value: "0.4", scope: "drawing" },
+    }),
+    "the live opacity apply was refused",
+  );
+  assert(
+    workbench.render("wifi", "full-badge", "dark-glass").includes('fill-opacity="0.4"'),
+    "the live opacity did not reach the preview",
+  );
+  assert(
+    parseOpacityDraft("0.").ok === false &&
+      parseOpacityDraft("").ok === false &&
+      parseOpacityDraft("1.5").ok === false,
+    "invalid opacity text was accepted",
+  );
+  return "color clicks apply at style scope immediately (same color is a no-op, recolor edits one rule) and valid opacity applies live; invalid drafts are refused";
 });
 
 // ---- manifest/library helpers (REQ-019) ---------------------------------

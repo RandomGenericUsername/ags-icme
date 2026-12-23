@@ -70,6 +70,7 @@ import {
   validateNewIcon,
 } from "../lib/workbench/create.ts";
 import { loadV12Corpus } from "./corpus-fixture.mjs";
+import { parseOpacityDraft } from "../lib/workbench/opacity.ts";
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -1907,6 +1908,92 @@ function unpinBench({ groupPin = false, variantPin = true } = {}) {
   check("mapping argv refuses both --variant and --style", both instanceof Error, true);
 }
 
+// ---- immediate apply editor flows (REQ-030) ------------------------------
+{
+  check("opacity draft accepts complete 0..1 values", [
+    parseOpacityDraft("0"),
+    parseOpacityDraft("0.5"),
+    parseOpacityDraft(".25"),
+    parseOpacityDraft("1.0"),
+  ], [
+    { ok: true, value: "0", number: 0 },
+    { ok: true, value: "0.5", number: 0.5 },
+    { ok: true, value: ".25", number: 0.25 },
+    { ok: true, value: "1.0", number: 1 },
+  ]);
+  check("opacity draft refuses intermediate/out-of-range text", [
+    parseOpacityDraft("0."),
+    parseOpacityDraft(""),
+    parseOpacityDraft("1.5"),
+    parseOpacityDraft("1."),
+    parseOpacityDraft("-0.1"),
+    parseOpacityDraft("abc"),
+  ].map((result) => result.ok), [false, false, false, false, false, false]);
+}
+{
+  const rows = structuredClone(LIBRARY_ROWS);
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows, LIBRARY_FIXTURES))),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const clickStyleColor = (color) => {
+    const choice = workbench.colorTokenChoice(
+      "wifi",
+      "full-badge",
+      "dark-glass",
+      "badge",
+      color,
+      { scope: "style", shapeId: 1 },
+    );
+    return workbench.addPlaceholder({
+      group: "wifi",
+      variant: "full-badge",
+      shapeId: 1,
+      token: choice.token,
+      ...(color === "" ? {} : { role: color }),
+      pin: color === "" ? false : choice.pin,
+      scope: "style",
+      style: "badge",
+    });
+  };
+  const first = clickStyleColor("primary");
+  check("a color click applies immediately at style scope", [
+    first.ok,
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+  ], [true, true]);
+  const planAfterFirst = JSON.stringify(workbench.writeInstructions());
+  const repeat = clickStyleColor("primary");
+  check("clicking the already-current style color is a no-op", [
+    repeat.ok,
+    JSON.stringify(workbench.writeInstructions()) === planAfterFirst,
+  ], [true, true]);
+  const recolor = clickStyleColor("error");
+  const recolorPlan = workbench.writeInstructions();
+  check("a second style color click edits the style rule directly", [
+    recolor.ok,
+    recolor.svgWrites,
+    recolorPlan.filter((write) => write.kind === "stylePin").length,
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.error),
+  ], [true, 0, 1, true]);
+  const opacityChoice = workbench.opacityTokenChoice(
+    "wifi",
+    "full-badge",
+    "dark-glass",
+    "badge",
+    2,
+    "fill-opacity",
+    "0.4",
+  );
+  const opacityApplied = workbench.stageScopedTokens("wifi", "full-badge", "badge", {
+    [opacityChoice.token]: { value: "0.4", scope: "drawing" },
+  });
+  check("a valid opacity edit applies immediately at drawing scope", [
+    opacityApplied,
+    opacityChoice.token,
+    workbench.render("wifi", "full-badge", "dark-glass").includes('fill-opacity="0.4"'),
+  ], [true, "OPACITY_ARC_1", true]);
+}
 // ---- the one-stop spot inspector (REQ-024) -------------------------------
 const spotLayout = [
   {
