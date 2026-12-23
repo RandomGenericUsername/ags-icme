@@ -365,9 +365,11 @@ consumers and the prepared manifest edit beside it. The retired
   The library tree (left) and the inspector/drawing manager (right) each fill
   the body and scroll independently; a long inspector never clips at the top
   of the pane. The right pane keeps its vertical scroll position across
-  in-place rebuilds (clicking a shape or palette color, live opacity typing,
-  tab/scope switches, style Change/Remove) and resets to the top when
-  navigating to a different icon, drawing/state/style, place or New icon.
+  in-place rebuilds and in-icon navigation (clicking a drawing cell or shape,
+  changing state/style, palette color or live opacity, default/category
+  overrides, the + Style form, tab/scope switches, style Change/Remove) and
+  resets to the top only when switching to a different icon, a place or the
+  New icon wizard.
 - **Save verbs** (D5: Python owns YAML, itr v0.4.0; surface styles itr v0.5.0;
   opacity placeholders itr v0.6.0; computed unpin itr v0.6.1; style mappings
   itr v0.7.5) - every staged row is one pinned CLI verb:

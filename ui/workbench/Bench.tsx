@@ -3520,23 +3520,16 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   }
 
   /**
-   * Identity of the right pane's current content. In-place edits (shape
-   * selection, palette color click, live opacity, scope/tab switch, style
-   * Change/Remove) keep it unchanged so renderPane() preserves the scroll
-   * offset. Navigating to another icon, drawing (state/style), place or New
-   * icon changes it and starts the fresh pane at the top.
+   * Identity of the right pane's current content. Every in-icon interaction
+   * (shape/color selection, live opacity, state/style/drawing cell clicks,
+   * default/category overrides, + Style form, tab/scope switches, style
+   * Change/Remove) stays in the same `icon|<group>` pane, so renderPane()
+   * preserves the scroll offset. Navigation to another icon/group, a place
+   * row or the New icon wizard changes the identity and starts at the top.
    */
   function rightPaneIdentity(): string {
     if (newIconOpen) return "new-icon";
-    if (selectedGroup !== null) {
-      const groupId = selectedGroup;
-      const styles = engine.stylesOf(groupId);
-      const style = styles.includes(selectedStyle) ? selectedStyle : (styles[0] ?? "default");
-      const states = engine.stateKeys(groupId);
-      const state =
-        selectedState !== null && states.includes(selectedState) ? selectedState : (states[0] ?? "");
-      return `icon|${groupId}|${style}|${state}`;
-    }
+    if (selectedGroup !== null) return `icon|${selectedGroup}`;
     const slot = selectedSlot;
     return slot === null
       ? "place|none"

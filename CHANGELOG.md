@@ -1,3 +1,20 @@
+## v0.63.6 - 2026-12-23
+
+- **Icon-page scroll preservation across state/style/drawing changes —
+  BUG-013.** Clicking any element in **Its drawings** (state × style drawing
+  cells, missing-cell pickers, default/category style overrides, the inline
+  `+ Style` form) or changing state/style on the same icon no longer jumps the
+  right pane back to the top. `rightPaneIdentity()` is now `icon|<group>` for
+  icon pages (independent of state/style/drawing), `place|<consumer>|<panel>|<slot>`
+  for place panes and `new-icon` for the wizard, so in-icon rebuilds keep the
+  BUG-012 post-allocation/clamped scroll restore while selecting another icon
+  in the sidebar, a place pane/row or New icon still resets to the top.
+  Immediate apply, before→after/Revert, style Remove undo, focus/caret,
+  geometry-neutral hover/fixed status slots and no-token-name UI are unchanged.
+- **Tests.** `tests/app-contract.test.mjs` pins the group-only icon identity,
+  the in-place rendering path of the Its drawings controls and state pills,
+  and the identity reset on sidebar icon/place/New-icon navigation.
+
 ## v0.63.5 - 2026-12-23
 
 - **Right-pane scroll preservation — BUG-012.** Clicking a shape in the preview

@@ -855,20 +855,70 @@ test("the right pane preserves scroll across in-place rebuilds and resets on nav
   assert.match(bench, /function renderAll\(\): void \{[\s\S]*?renderPane\(\);/, "every rebuild goes through renderPane");
   assert.equal((bench.match(/clearHost\(right\)/g) ?? []).length, 1, "only renderPane clears the right pane");
 
-  // Pane identity: New icon, icon (group + normalized style/state), or place
-  // slot. In-place edits leave it unchanged; navigation changes it.
+  // Pane identity: New icon, icon group (state/style/drawing independent), or
+  // place slot. In-icon interactions leave it unchanged; navigation changes it.
   assert.match(bench, /function rightPaneIdentity\(\): string \{/, "the pane has a documented identity helper");
-  assert.match(bench, /if \(newIconOpen\) return "new-icon";/, "New icon is its own pane identity");
-  assert.match(bench, /engine\.stylesOf\(groupId\)/, "icon identity uses the normalized style");
-  assert.match(bench, /engine\.stateKeys\(groupId\)/, "icon identity uses the effective state");
-  assert.match(bench, /return `icon\|\$\{groupId\}\|\$\{style\}\|\$\{state\}`;/, "icon identity names group/style/state");
+  const identityFn = bench.slice(
+    bench.indexOf("function rightPaneIdentity()"),
+    bench.indexOf("function cancelPendingRightScroll()"),
+  );
+  assert.match(identityFn, /if \(newIconOpen\) return "new-icon";/, "New icon is its own pane identity");
+  assert.match(identityFn, /if \(selectedGroup !== null\) return `icon\|\$\{selectedGroup\}`;/, "icon identity names only the group");
+  assert.doesNotMatch(
+    identityFn,
+    /selectedStyle|selectedState|stylesOf|stateKeys|engine\./,
+    "icon identity ignores state/style/drawing changes",
+  );
   assert.match(
-    bench,
+    identityFn,
     /`place\|\$\{slot\.consumer\}\|\$\{slot\.panel\}\|\$\{slot\.id\}`/,
     "place identity names consumer/panel/slot",
   );
-  assert.match(bench, /selectedStyle = style[\s\S]*?selectedState = state[\s\S]*?renderAll\(\)/, "selectIcon changes identity (resets to top)");
-  assert.match(bench, /selectedState = candidate;[\s\S]*?renderAll\(\)/, "state pill switches identity");
+
+  // Genuine context switches change the identity and reset the pane to top:
+  // another sidebar icon/group, a place row, or the New icon wizard.
+  assert.match(bench, /row\.connect\("clicked", \(\) => selectIcon\(groupId\)\)/, "sidebar icon row navigates via selectIcon");
+  assert.match(bench, /selectedGroup = groupId;\s*selectedSlot = null;[\s\S]*?renderAll\(\)/, "selectIcon switches the pane identity");
+  assert.match(bench, /row\.connect\("clicked", \(\) => selectPlace\(consumer, panelLabel, slot\)\)/, "sidebar place row navigates via selectPlace");
+  assert.match(bench, /selectedSlot = slot;[\s\S]*?selectedGroup = null;[\s\S]*?renderAll\(\)/, "selectPlace switches to the place pane identity");
+  assert.match(bench, /newIconOpen = true;\s*selectedGroup = null;[\s\S]*?renderAll\(\)/, "openNewIcon switches to the New icon identity");
+
+  // In-icon controls (Its drawings cells, style/default/category overrides,
+  // + Style form, state pills) rebuild through renderAll() while the
+  // rightPaneIdentity() stays icon|<group>, so scroll is preserved.
+  assert.equal(
+    (bench.match(/selectedState = state;\s*selectedStyle = style;\s*renderAll\(\);/g) ?? []).length,
+    2,
+    "drawn and missing drawing cells select state/style in place through renderAll()",
+  );
+  assert.match(
+    bench,
+    /engine\.setDefaultStyle\(groupId, style\)[\s\S]*?renderAll\(\);/,
+    "default drawing selection rebuilds in place",
+  );
+  assert.match(
+    bench,
+    /engine\.setCategoryStyle\(groupId, category, style\)[\s\S]*?renderAll\(\);/,
+    "category style override rebuilds in place",
+  );
+  assert.match(
+    bench,
+    /engine\.unsetCategoryStyle\(groupId, category\);[\s\S]*?renderAll\(\);/,
+    "category style reset rebuilds in place",
+  );
+  assert.match(bench, /button\("\+ Style", "wb-axisbtn", \(\) => openAddStyle\(groupId\)\)/, "+ Style opens the inline form");
+  assert.match(bench, /function openAddStyle\(groupId: string\): void \{[\s\S]*?renderAll\(\);/, "openAddStyle rebuilds in place");
+  assert.match(bench, /function addStyle\(groupId: string\): void \{[\s\S]*?selectedStyle = name;[\s\S]*?renderAll\(\);/, "addStyle changes style in place");
+  assert.match(
+    bench,
+    /substitutionMenu\(groupId, state, style, info\.current, info\.explicit, renderAll\)/,
+    "missing-cell dropdown changes use renderAll()",
+  );
+  assert.match(
+    bench,
+    /selectedState = candidate;\s*resetAddDraft\(\);\s*renderAll\(\);/,
+    "state pill switches state in place without changing pane identity",
+  );
 
   // renderPane captures the adjustment position before clearHost and only
   // restores it when the identity is unchanged; a navigation resets to top.
