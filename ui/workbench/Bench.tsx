@@ -80,6 +80,7 @@ import {
   revertedStatus,
   styleColorChangeStatus,
   styleOpacityChangeStatus,
+  styleRuleRemovedStatus,
   targetFooterLabel,
 } from "../../lib/workbench/copy.ts";
 import { paletteFingerprint } from "../../lib/palette.ts";
@@ -419,6 +420,8 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   };
   let lastApplied: LastAppliedChange | null = null;
   let lastReverted: { key: string; mode: "color" | "opacity"; status: string } | null = null;
+  /** Status after removing a style rule (BUG-011), shown until the next edit. */
+  let styleRemoveStatus: { group: string; style: string; text: string } | null = null;
   /** Selection identity the pending choices were initialized for. */
   let editorSelectionKey = "";
   /** Live-opacity typing: restore the entry caret across an idle rebuild. */
@@ -486,6 +489,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     editorSelectionKey = "";
     lastApplied = null;
     lastReverted = null;
+    styleRemoveStatus = null;
   }
 
   function idPixbufFor(template: string): GdkPixbuf.Pixbuf | null {
@@ -536,6 +540,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     engine.discard();
     lastApplied = null;
     lastReverted = null;
+    styleRemoveStatus = null;
     props.onReload?.();
     loadCorpus();
     reloadManifests();
@@ -547,6 +552,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     engine.discard();
     lastApplied = null;
     lastReverted = null;
+    styleRemoveStatus = null;
     renderAll();
     toast("staging discarded - the desktop never changed");
   });
@@ -806,6 +812,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       engine.discard();
       lastApplied = null;
       lastReverted = null;
+      styleRemoveStatus = null;
       toast("target changed - staging discarded");
     }
     corpusTarget = current.iconsYaml;
@@ -2727,6 +2734,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       }
 
       function colorStatusText(): string {
+        if (
+          styleRemoveStatus !== null &&
+          styleRemoveStatus.group === groupId &&
+          styleRemoveStatus.style === selectedStyle
+        ) {
+          return styleRemoveStatus.text;
+        }
         const key = currentChangeKey();
         if (lastApplied !== null && lastApplied.key === key && lastApplied.mode === "color") {
           return lastApplied.appliedStatus;
@@ -2797,6 +2811,13 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
       }
 
       function opacityStatusText(): string {
+        if (
+          styleRemoveStatus !== null &&
+          styleRemoveStatus.group === groupId &&
+          styleRemoveStatus.style === selectedStyle
+        ) {
+          return styleRemoveStatus.text;
+        }
         const draft = parseOpacityDraft(addValue);
         if (!draft.ok) return draft.message;
         const key = currentChangeKey();
@@ -2949,6 +2970,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         }
         addError = "";
         pendingColor = color;
+        styleRemoveStatus = null;
         if (!outcome.noop) {
           if (outcome.applied !== undefined) {
             lastApplied = {
@@ -3061,6 +3083,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           }
           const noop = before === JSON.stringify(engine.writeInstructions());
           if (!noop) {
+            styleRemoveStatus = null;
             lastOpacityError = "";
             recordApplied(snapshot, status, reverted, beforeText);
             const subject = whole
@@ -3390,6 +3413,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
           addError = "";
           lastApplied = null;
           lastReverted = null;
+          styleRemoveStatus = null;
           renderAll();
         }),
       );
@@ -3398,6 +3422,7 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         const change = lastApplied;
         engine.restoreStaging(change.snapshot);
         lastApplied = null;
+        styleRemoveStatus = null;
         lastReverted = { key: change.key, mode: change.mode, status: change.revertedStatusText };
         addError = "";
         pendingColor = change.previousPendingColor;
@@ -3467,8 +3492,19 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
         );
         row.append(
           button("Remove", ["wb-ghost", "wb-pe-ghost"], () => {
-            if (engine.removeStylePin(groupId, selectedStyle, pin.token)) {
-              toast(`removed ${summary} from the ${selectedStyle} style`);
+            const result = engine.removeStylePinResult(groupId, selectedStyle, pin.token);
+            if (result.ok) {
+              addError = "";
+              lastApplied = null;
+              lastReverted = null;
+              const message = styleRuleRemovedStatus(selectedStyle, summary, result.restored === true);
+              styleRemoveStatus = { group: groupId, style: selectedStyle, text: message };
+              toast(message);
+            } else {
+              const message = result.reason ?? "Could not remove this style color.";
+              styleRemoveStatus = null;
+              addError = message;
+              toast(message);
             }
             renderAll();
           }),

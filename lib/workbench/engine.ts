@@ -51,7 +51,12 @@ import {
   type GroupDef,
 } from "./corpus.ts";
 import { analyzeFiles, EMPTY_PROPOSAL, type ArtProposal } from "./import.ts";
-import { SAVE_PROMOTION_NOTE, reviewChangesLabel, surfaceStyleActionLabel } from "./copy.ts";
+import {
+  SAVE_PROMOTION_NOTE,
+  STYLE_RULE_NO_FALLBACK,
+  reviewChangesLabel,
+  surfaceStyleActionLabel,
+} from "./copy.ts";
 import {
   CHROME,
   deriveSlots,
@@ -142,6 +147,57 @@ export interface StagedPlaceholder {
   templateRel: string;
   tpl: string;
   attr?: OpacityAttr;
+  /** Undo record id when a style-apply normalization authored this rewrite. */
+  undoId?: string;
+  /** The drawer op describing this rewrite (restored when an undo removes a later spec). */
+  op?: StagedOp;
+}
+
+/** Prior staged pin state for one placeholder token (BUG-011 style undo). */
+interface StyleApplyTokenStaging {
+  variantSets: Record<string, string>;
+  variantUnsets: Record<string, true>;
+  groupSet?: string;
+  groupUnset: boolean;
+  styleSets: Record<string, string>;
+  styleUnsets: Record<string, true>;
+  pinScope?: PinScope;
+}
+
+/** A variant pin a style apply deleted, with the staging it replaced. */
+interface StyleApplyRemovedPin {
+  variant: string;
+  token: string;
+  stagedSet?: string;
+  stagedUnset: boolean;
+}
+
+/** One affected row's prior per-shape attribute state (evidence + audit). */
+interface StyleApplyUndoRow {
+  variant: string;
+  templateRel: string;
+  shapes: Array<{ shapeId: number; attr: string; priorRaw: string | null }>;
+}
+
+/** The targeted inverse of one style-scope apply, keyed group|style|token. */
+interface StyleApplyUndo {
+  id: string;
+  group: string;
+  style: string;
+  token: string;
+  /** Effective style pin value before the first apply (null = no rule). */
+  stylePinBefore: string | null;
+  tokenStaging: StyleApplyTokenStaging;
+  removedPins: StyleApplyRemovedPin[];
+  rows: Record<string, StyleApplyUndoRow>;
+}
+
+/** Result of removing one style rule (BUG-011). */
+export interface StylePinRemoveResult {
+  ok: boolean;
+  reason?: string;
+  /** True when an in-session style-apply undo record restored prior colors. */
+  restored?: boolean;
 }
 
 /**
@@ -769,6 +825,9 @@ export class Workbench {
   /** Pending token insertions into an existing template (template -> pin). */
   private stagedPlaceholders: Record<string, Record<string, StagedPlaceholder[]>> = {};
   private stagedOps: StagedOp[] = [];
+  /** In-session style-apply undo records keyed group|style|token (BUG-011). */
+  private styleApplyUndos: Record<string, StyleApplyUndo> = {};
+  private styleApplyUndoSeq = 0;
   /** Final paths chosen by the last write plan (copy-on-write aware). */
   private plannedStyleTargets: Record<
     string,
@@ -2107,25 +2166,322 @@ export class Workbench {
     return { token, pin: true };
   }
 
-  /** Stage removal of one style pin (falls back to group/default). */
-  removeStylePin(groupName: string, style: string, token: string): boolean {
+  /** Prior staged pin state for one token across every scope/style (BUG-011). */
+  private captureStyleTokenStaging(groupName: string, token: string): StyleApplyTokenStaging {
+    const variantSets: Record<string, string> = {};
+    for (const [variant, pins] of Object.entries(this.stagedTokens[groupName] ?? {})) {
+      if (pins[token] !== undefined && pins[token] !== "") variantSets[variant] = pins[token];
+    }
+    const variantUnsets: Record<string, true> = {};
+    for (const [variant, tokens] of Object.entries(this.stagedTokenUnsets[groupName] ?? {})) {
+      if (tokens[token] === true) variantUnsets[variant] = true;
+    }
+    const styleSets: Record<string, string> = {};
+    for (const [style, pins] of Object.entries(this.stagedStyleTokens[groupName] ?? {})) {
+      if (pins[token] !== undefined && pins[token] !== "") styleSets[style] = pins[token];
+    }
+    const styleUnsets: Record<string, true> = {};
+    for (const [style, tokens] of Object.entries(this.stagedStyleTokenUnsets[groupName] ?? {})) {
+      if (tokens[token] === true) styleUnsets[style] = true;
+    }
+    const groupSet = this.stagedGroupTokens[groupName]?.[token];
+    const groupUnset = this.stagedGroupTokenUnsets[groupName]?.[token] === true;
+    const pinScope = this.stagedPinScopes[groupName]?.[token];
+    return {
+      variantSets,
+      variantUnsets,
+      ...(groupSet !== undefined && groupSet !== "" ? { groupSet } : {}),
+      groupUnset,
+      styleSets,
+      styleUnsets,
+      ...(pinScope === undefined ? {} : { pinScope }),
+    };
+  }
+
+  /** Replace the current staging for `token` with the captured prior state. */
+  private restoreStyleTokenStaging(
+    groupName: string,
+    token: string,
+    staging: StyleApplyTokenStaging,
+  ): void {
+    this.clearStagedPin(groupName, token);
+    for (const [variant, value] of Object.entries(staging.variantSets)) {
+      this.stagedTokens[groupName] ??= {};
+      this.stagedTokens[groupName][variant] ??= {};
+      this.stagedTokens[groupName][variant][token] = value;
+    }
+    for (const variant of Object.keys(staging.variantUnsets)) {
+      this.stageTokenUnset(groupName, variant, token);
+    }
+    if (staging.groupSet !== undefined) {
+      this.stagedGroupTokens[groupName] ??= {};
+      this.stagedGroupTokens[groupName][token] = staging.groupSet;
+    }
+    if (staging.groupUnset) this.stageGroupTokenUnset(groupName, token);
+    for (const [style, value] of Object.entries(staging.styleSets)) {
+      this.stagedStyleTokens[groupName] ??= {};
+      this.stagedStyleTokens[groupName][style] ??= {};
+      this.stagedStyleTokens[groupName][style][token] = value;
+    }
+    for (const style of Object.keys(staging.styleUnsets)) {
+      this.stageStyleTokenUnset(groupName, style, token);
+    }
+    if (staging.pinScope !== undefined) {
+      this.stagedPinScopes[groupName] ??= {};
+      this.stagedPinScopes[groupName][token] = staging.pinScope;
+    }
+    this.cleanupEmptyPinMaps(groupName);
+  }
+
+  private cleanupEmptyPinMaps(groupName: string): void {
+    const sets = this.stagedTokens[groupName];
+    if (sets !== undefined) {
+      for (const [variant, pins] of Object.entries(sets)) {
+        if (Object.keys(pins).length === 0) delete sets[variant];
+      }
+      if (Object.keys(sets).length === 0) delete this.stagedTokens[groupName];
+    }
+    const unsets = this.stagedTokenUnsets[groupName];
+    if (unsets !== undefined) {
+      for (const [variant, tokens] of Object.entries(unsets)) {
+        if (Object.keys(tokens).length === 0) delete unsets[variant];
+      }
+      if (Object.keys(unsets).length === 0) delete this.stagedTokenUnsets[groupName];
+    }
+    if (this.stagedGroupTokens[groupName] !== undefined) {
+      if (Object.keys(this.stagedGroupTokens[groupName]).length === 0) {
+        delete this.stagedGroupTokens[groupName];
+      }
+    }
+    if (this.stagedGroupTokenUnsets[groupName] !== undefined) {
+      if (Object.keys(this.stagedGroupTokenUnsets[groupName]).length === 0) {
+        delete this.stagedGroupTokenUnsets[groupName];
+      }
+    }
+    const styleSets = this.stagedStyleTokens[groupName];
+    if (styleSets !== undefined) {
+      for (const [style, pins] of Object.entries(styleSets)) {
+        if (Object.keys(pins).length === 0) delete styleSets[style];
+      }
+      if (Object.keys(styleSets).length === 0) delete this.stagedStyleTokens[groupName];
+    }
+    const styleUnsets = this.stagedStyleTokenUnsets[groupName];
+    if (styleUnsets !== undefined) {
+      for (const [style, tokens] of Object.entries(styleUnsets)) {
+        if (Object.keys(tokens).length === 0) delete styleUnsets[style];
+      }
+      if (Object.keys(styleUnsets).length === 0) delete this.stagedStyleTokenUnsets[groupName];
+    }
+    const scopes = this.stagedPinScopes[groupName];
+    if (scopes !== undefined && Object.keys(scopes).length === 0) {
+      delete this.stagedPinScopes[groupName];
+    }
+  }
+
+  private styleApplyFingerprint(groupName: string, token: string): string {
+    return JSON.stringify({
+      token: this.captureStyleTokenStaging(groupName, token),
+      placeholders: this.stagedPlaceholders[groupName] ?? {},
+      tokens: this.stagedTokens[groupName] ?? {},
+      unsets: this.stagedTokenUnsets[groupName] ?? {},
+      scopes: this.stagedPinScopes[groupName] ?? {},
+    });
+  }
+
+  /** Row art before any staged placeholder rewrites (replay baseline). */
+  private baseTemplateForRow(groupName: string, variant: string, style: string): string {
     const group = this.groups[groupName];
-    if (!group) return false;
-    if (!this.styleScopeAvailable(groupName, style)) return false;
-    if (!/^[A-Z][A-Z0-9_]*$/.test(token)) return false;
+    if (!group) return emptyTemplate();
+    const state = this.stateOf(groupName, variant);
+    if (this.stagedStyles[groupName]?.[style] && !group.styles.includes(style)) {
+      return this.stagedStyleArt[groupName]?.[style]?.[state]?.tpl ?? emptyTemplate();
+    }
+    const staged = this.stagedStyleArt[groupName]?.[style]?.[state];
+    if (staged !== undefined) return staged.tpl;
+    const saved = this.savedStyleArt[groupName]?.[style]?.[state];
+    if (saved !== undefined) return saved.tpl;
+    const stagedImport = this.imported[groupName]?.[variant];
+    if (stagedImport !== undefined) return stagedImport.tpl;
+    return group.variants[variant]?.svg ?? emptyTemplate();
+  }
+
+  private placeholderOpForSpec(
+    groupName: string,
+    variant: string,
+    spec: StagedPlaceholder,
+  ): StagedOp {
+    const shapeText =
+      spec.shapeIds.length === 1 ? `shape ${spec.shapeIds[0]}` : `${spec.shapeIds.length} shapes`;
+    return {
+      kind: "placeholder",
+      group: groupName,
+      variant,
+      sentence: `${groupName} - ${variant} rewrites ${shapeText}`,
+      yaml:
+        `# ${spec.templateRel}\n` +
+        spec.shapeIds
+          .map(
+            (id) =>
+              `# itr template set-placeholder ${spec.templateRel} --shape ${id} --name ${spec.token}` +
+              `${spec.attr === undefined ? "" : ` --attr ${spec.attr}`}`,
+          )
+          .join("\n"),
+    };
+  }
+
+  /**
+   * Remove the placeholder rewrites authored by one style-apply record and
+   * re-apply later unrelated rewrites on the restored prior template (BUG-011).
+   * Before the removed spec a stored snapshot is kept verbatim; after it the
+   * remaining specs replay their shape/token rewrite in order.
+   */
+  private undoStyleApplyTemplates(groupName: string, record: StyleApplyUndo): void {
+    for (const variant of Object.keys(record.rows)) {
+      const specs = this.stagedPlaceholders[groupName]?.[variant];
+      if (specs === undefined) continue;
+      const kept: StagedPlaceholder[] = [];
+      let removedSeen = false;
+      let tpl: string | null = null;
+      for (const spec of specs) {
+        if (spec.undoId === record.id) {
+          removedSeen = true;
+          continue;
+        }
+        if (!removedSeen) {
+          kept.push(spec);
+          continue;
+        }
+        if (tpl === null) {
+          const previous = kept[kept.length - 1];
+          tpl =
+            previous?.tpl ??
+            this.baseTemplateForRow(groupName, variant, record.style);
+        }
+        const base: string =
+          tpl ?? this.baseTemplateForRow(groupName, variant, record.style);
+        let next: string = base;
+        for (const shapeId of spec.shapeIds) {
+          const rewritten =
+            spec.attr !== undefined
+              ? withOpacityPlaceholder(next, shapeId, spec.token, spec.attr)
+              : withPaintPlaceholder(next, shapeId, spec.token);
+          if (rewritten !== null) next = rewritten;
+        }
+        tpl = next;
+        kept.push({ ...spec, tpl: next });
+      }
+      if (kept.length === 0) {
+        delete this.stagedPlaceholders[groupName][variant];
+        if (Object.keys(this.stagedPlaceholders[groupName]).length === 0) {
+          delete this.stagedPlaceholders[groupName];
+        }
+      } else {
+        this.stagedPlaceholders[groupName][variant] = kept;
+      }
+      const last = kept[kept.length - 1];
+      const opIndex = this.stagedOps.findIndex(
+        (op) =>
+          op.kind === "placeholder" && op.group === groupName && op.variant === variant,
+      );
+      if (last === undefined) {
+        if (opIndex >= 0) this.stagedOps.splice(opIndex, 1);
+      } else {
+        const op = last.op ?? this.placeholderOpForSpec(groupName, variant, last);
+        if (opIndex >= 0) this.stagedOps[opIndex] = { ...op };
+        else this.stagedOps.push({ ...op });
+      }
+    }
+  }
+
+  private restoreStyleRemovedPins(groupName: string, record: StyleApplyUndo): void {
+    for (const pin of record.removedPins) {
+      if (this.stagedTokens[groupName]?.[pin.variant] !== undefined) {
+        delete this.stagedTokens[groupName][pin.variant][pin.token];
+      }
+      if (this.stagedTokenUnsets[groupName]?.[pin.variant] !== undefined) {
+        delete this.stagedTokenUnsets[groupName][pin.variant][pin.token];
+      }
+      if (pin.stagedSet !== undefined && pin.stagedSet !== "") {
+        this.stagedTokens[groupName] ??= {};
+        this.stagedTokens[groupName][pin.variant] ??= {};
+        this.stagedTokens[groupName][pin.variant][pin.token] = pin.stagedSet;
+      }
+      if (pin.stagedUnset) this.stageTokenUnset(groupName, pin.variant, pin.token);
+    }
+    this.cleanupEmptyPinMaps(groupName);
+  }
+
+  /** First style row whose template loses its only mapping when this rule goes. */
+  private styleRemoveWouldUnresolve(
+    groupName: string,
+    style: string,
+    token: string,
+  ): string | null {
+    const surface = this.groups[groupName]?.surface ?? "wallpaper";
+    for (const row of this.rowsInStyle(groupName, style)) {
+      const template = this.rowTemplateFor(groupName, row.name, style);
+      if (!tokenList(template).includes(token)) continue;
+      const variantPin = this.variantPinState(groupName, row.name, token);
+      if (variantPin !== null && variantPin.value !== "") continue;
+      const inherited = this.inheritedTokenValue(groupName, token, surface);
+      if (inherited !== undefined && inherited !== "") continue;
+      return row.name;
+    }
+    return null;
+  }
+
+  /**
+   * Remove one style pin (REQ-029). With an in-session style-apply undo record
+   * (BUG-011) this is the inverse of that apply: the normalized shapes return
+   * to their prior placeholder/literal paint, deleted variant pins and prior
+   * style pin staging are restored, and unrelated later staging survives. With
+   * no record (saved/loaded rule) plain unset is allowed only when every drawing
+   * using the token has a lower fallback; otherwise it refuses safely.
+   */
+  removeStylePinResult(
+    groupName: string,
+    style: string,
+    token: string,
+  ): StylePinRemoveResult {
+    const group = this.groups[groupName];
+    if (!group) return { ok: false, reason: `unknown group ${groupName}` };
+    if (!this.styleScopeAvailable(groupName, style)) {
+      return { ok: false, reason: `the ${style} style is not declared by ${groupName}` };
+    }
+    if (!/^[A-Z][A-Z0-9_]*$/.test(token)) return { ok: false, reason: "invalid token name" };
     const onDisk = group.styleMappings?.[style]?.[token] !== undefined;
     const staged =
       this.stagedStyleTokens[groupName]?.[style]?.[token] !== undefined ||
       this.stagedStyleTokenUnsets[groupName]?.[style]?.[token] === true;
-    if (!onDisk && !staged) return false;
+    if (!onDisk && !staged) return { ok: false, reason: "no style rule to remove" };
+    const key = `${groupName}|${style}|${token}`;
+    const record = this.styleApplyUndos[key];
+    if (record !== undefined) {
+      this.undoStyleApplyTemplates(groupName, record);
+      this.restoreStyleRemovedPins(groupName, record);
+      this.restoreStyleTokenStaging(groupName, token, record.tokenStaging);
+      delete this.styleApplyUndos[key];
+      this.syncPinOps(groupName);
+      return { ok: true, restored: true };
+    }
+    const unresolvedRow = this.styleRemoveWouldUnresolve(groupName, style, token);
+    if (unresolvedRow !== null) {
+      return { ok: false, reason: STYLE_RULE_NO_FALLBACK };
+    }
     this.clearStagedPin(groupName, token);
     if (onDisk) {
       this.stageStyleTokenUnset(groupName, style, token);
       this.stagedPinScopes[groupName] ??= {};
       this.stagedPinScopes[groupName][token] = "style";
     }
+    this.cleanupEmptyPinMaps(groupName);
     this.syncPinOps(groupName);
-    return true;
+    return { ok: true, restored: false };
+  }
+
+  /** Stage removal of one style pin (falls back to group/default). */
+  removeStylePin(groupName: string, style: string, token: string): boolean {
+    return this.removeStylePinResult(groupName, style, token).ok;
   }
 
   /** Live preview for the token editor: field values applied without staging. */
@@ -2940,6 +3296,7 @@ export class Workbench {
       tpl: string;
       shapeIds: number[];
       oldTokens: Set<string>;
+      priorShapes: Array<{ shapeId: number; attr: string; priorRaw: string | null }>;
     };
     const rowEdits: RowEdit[] = [];
     const finalTplByRow = new Map<string, string>();
@@ -2966,6 +3323,7 @@ export class Workbench {
       const uniqueIds = [...new Set(targetIds)];
       const affected: number[] = [];
       const oldTokens = new Set<string>();
+      const priorShapes: Array<{ shapeId: number; attr: string; priorRaw: string | null }> = [];
       for (const targetId of uniqueIds) {
         const shape = rowShapes.find((entry) => entry.id === targetId);
         if (shape === undefined) {
@@ -2986,6 +3344,7 @@ export class Workbench {
               reason: `cannot normalize ${groupName}/${row.name}: shape ${targetId} has no ${attr} attribute`,
             };
           }
+          priorShapes.push({ shapeId: targetId, attr, priorRaw: raw });
           tpl = next;
           affected.push(targetId);
           if (
@@ -3013,6 +3372,11 @@ export class Workbench {
               reason: `cannot normalize ${groupName}/${row.name}: shape ${targetId} has no paint attribute`,
             };
           }
+          priorShapes.push({
+            shapeId: targetId,
+            attr: shape.paintAttr,
+            priorRaw: elementAttrValue(shape.element, shape.paintAttr),
+          });
           tpl = next;
           affected.push(targetId);
           if (
@@ -3032,9 +3396,59 @@ export class Workbench {
       }
       finalTplByRow.set(row.name, tpl);
       if (affected.length > 0) {
-        rowEdits.push({ row, tpl, shapeIds: affected, oldTokens });
+        rowEdits.push({ row, tpl, shapeIds: affected, oldTokens, priorShapes });
       }
     }
+
+    const undoKey = `${groupName}|${style}|${ctx.token}`;
+    const existingUndo = this.styleApplyUndos[undoKey];
+    const priorFingerprint = this.styleApplyFingerprint(groupName, ctx.token);
+    const undoId = existingUndo?.id ?? `style-apply-${++this.styleApplyUndoSeq}`;
+    const undoRecord: StyleApplyUndo = existingUndo ?? {
+      id: undoId,
+      group: groupName,
+      style,
+      token: ctx.token,
+      stylePinBefore: this.stylePinState(groupName, style, ctx.token)?.value ?? null,
+      tokenStaging: this.captureStyleTokenStaging(groupName, ctx.token),
+      removedPins: [],
+      rows: {},
+    };
+    for (const edit of rowEdits) {
+      const rowRecord =
+        undoRecord.rows[edit.row.name] ??
+        { variant: edit.row.name, templateRel: edit.row.template, shapes: [] };
+      for (const prior of edit.priorShapes) {
+        if (
+          !rowRecord.shapes.some(
+            (shape) => shape.shapeId === prior.shapeId && shape.attr === prior.attr,
+          )
+        ) {
+          rowRecord.shapes.push(prior);
+        }
+      }
+      undoRecord.rows[edit.row.name] = rowRecord;
+    }
+    const recordRemovedPin = (variant: string, token: string): void => {
+      if (token !== ctx.token) {
+        if (
+          !undoRecord.removedPins.some(
+            (pin) => pin.variant === variant && pin.token === token,
+          )
+        ) {
+          const stagedSet = this.stagedTokens[groupName]?.[variant]?.[token];
+          const stagedUnset =
+            this.stagedTokenUnsets[groupName]?.[variant]?.[token] === true;
+          undoRecord.removedPins.push({
+            variant,
+            token,
+            ...(stagedSet !== undefined ? { stagedSet } : {}),
+            stagedUnset,
+          });
+        }
+      }
+      this.removeVariantPin(groupName, variant, token);
+    };
 
     const surface = ctx.group.surface ?? "wallpaper";
     this.clearStagedPin(groupName, ctx.token);
@@ -3071,7 +3485,7 @@ export class Workbench {
         for (const oldToken of edit.oldTokens) {
           if (oldToken === ctx.token) continue;
           if (!finalTokens.has(oldToken)) {
-            this.removeVariantPin(groupName, row.name, oldToken);
+            recordRemovedPin(row.name, oldToken);
           }
         }
       }
@@ -3081,7 +3495,7 @@ export class Workbench {
           variantPin !== null &&
           sameMappingValue(ctx.token, variantPin.value, lowerValue)
         ) {
-          this.removeVariantPin(groupName, row.name, ctx.token);
+          recordRemovedPin(row.name, ctx.token);
         }
       }
     }
@@ -3089,14 +3503,7 @@ export class Workbench {
     for (const edit of rowEdits) {
       this.stagedPlaceholders[groupName] ??= {};
       this.stagedPlaceholders[groupName][edit.row.name] ??= [];
-      this.stagedPlaceholders[groupName][edit.row.name].push({
-        token: ctx.token,
-        shapeIds: [...edit.shapeIds],
-        templateRel: edit.row.template,
-        tpl: edit.tpl,
-        ...(ctx.attr === undefined ? {} : { attr: ctx.attr }),
-      });
-      this.pushOp({
+      const op: StagedOp = {
         kind: "placeholder",
         group: groupName,
         variant: edit.row.name,
@@ -3113,9 +3520,25 @@ export class Workbench {
                 `${ctx.opacity ? ` --attr ${ctx.attr}` : ""}`,
             )
             .join("\n"),
+      };
+      this.stagedPlaceholders[groupName][edit.row.name].push({
+        token: ctx.token,
+        shapeIds: [...edit.shapeIds],
+        templateRel: edit.row.template,
+        tpl: edit.tpl,
+        ...(ctx.attr === undefined ? {} : { attr: ctx.attr }),
+        undoId,
+        op,
       });
+      this.pushOp(op);
     }
     this.syncPinOps(groupName);
+    if (
+      existingUndo === undefined &&
+      this.styleApplyFingerprint(groupName, ctx.token) !== priorFingerprint
+    ) {
+      this.styleApplyUndos[undoKey] = undoRecord;
+    }
     return {
       ok: true,
       shapeIds: chosen.map((shape) => shape.id),
@@ -3231,14 +3654,7 @@ export class Workbench {
     }
     this.stagedPlaceholders[args.group] ??= {};
     this.stagedPlaceholders[args.group][args.variant] ??= [];
-    this.stagedPlaceholders[args.group][args.variant].push({
-      token,
-      shapeIds,
-      templateRel: row.template,
-      tpl,
-      ...(attr === undefined ? {} : { attr }),
-    });
-    this.pushOp({
+    const op: StagedOp = {
       kind: "placeholder",
       group: args.group,
       variant: args.variant,
@@ -3255,7 +3671,16 @@ export class Workbench {
               `${opacity ? ` --attr ${attr}` : ""}`,
           )
           .join("\n"),
+    };
+    this.stagedPlaceholders[args.group][args.variant].push({
+      token,
+      shapeIds,
+      templateRel: row.template,
+      tpl,
+      ...(attr === undefined ? {} : { attr }),
+      op,
     });
+    this.pushOp(op);
     if (args.pin !== false && (opacity || role !== "")) {
       // The insert's pin is a fresh drawing-scope edit: it supersedes any
       // pending unset (or set) for the same token.
@@ -3642,6 +4067,7 @@ export class Workbench {
     this.stagedCategoryStyles = {};
     this.stagedSubstitutions = {};
     this.stagedPlaceholders = {};
+    this.styleApplyUndos = {};
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;
     this.tokenTarget = null;
@@ -4487,6 +4913,7 @@ export class Workbench {
     this.stagedCategoryStyles = {};
     this.stagedSubstitutions = {};
     this.stagedPlaceholders = {};
+    this.styleApplyUndos = {};
     this.proposal = EMPTY_PROPOSAL;
     this.importTarget = null;
     this.tokenTarget = null;

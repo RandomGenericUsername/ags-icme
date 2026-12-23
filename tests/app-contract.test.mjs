@@ -622,6 +622,33 @@ test("the workbench is a manifest-driven library-first bench", () => {
   assert.match(copy, /styleOpacityChangeStatus\(/, "style opacity transitions use human attr copy");
   assert.match(copy, /revertedStatus\(/, "the reverted status line has a pure copy helper");
   assert.match(copy, /Reverted: \$\{subject\} back to \$\{before\}/, "revert status copy is pinned");
+  assert.match(copy, /styleRuleRemovedStatus\(/, "style rule removal has a pure status helper");
+  assert.match(copy, /STYLE_RULE_NO_FALLBACK/, "the no-fallback refusal copy is pinned");
+  assert.match(
+    copy,
+    /Cannot remove this style color because the drawing has no fallback color\./,
+    "the no-fallback refusal copy is clear and pinned",
+  );
+  assert.match(
+    copy,
+    /the drawing is back to its previous color/,
+    "the removed style rule status says the drawing is back to its previous color",
+  );
+  assert.match(engine, /removeStylePinResult\(/, "the engine exposes a typed style-rule removal result");
+  assert.match(engine, /styleApplyUndos/, "the engine keeps per-rule style-apply undo records");
+  assert.match(engine, /undoStyleApplyTemplates\(/, "Remove reverses the apply's template rewrites");
+  assert.match(engine, /restoreStyleRemovedPins\(/, "Remove restores variant pins the apply deleted");
+  assert.match(engine, /restoreStyleTokenStaging\(/, "Remove restores the prior style/token staging");
+  assert.match(engine, /styleRemoveWouldUnresolve\(/, "saved rules are checked for a fallback before removal");
+  assert.match(
+    engine,
+    /STYLE_RULE_NO_FALLBACK/,
+    "an unsafe saved-rule removal refuses with clear copy",
+  );
+  assert.match(bench, /engine\.removeStylePinResult\(/, "the Remove button uses the typed result");
+  assert.match(bench, /styleRuleRemovedStatus\(/, "the Remove button reports the restored status");
+  assert.match(bench, /styleRemoveStatus/, "the status line shows the removed-rule status");
+  assert.match(bench, /result\.reason \?\?/, "a refused Remove surfaces its reason inline and as a toast");
   assert.match(engine, /captureStaging\(\)/, "the engine captures staging for revert");
   assert.match(engine, /restoreStaging\(snapshot: WorkbenchStagingSnapshot\)/, "the engine restores a staging snapshot");
   assert.match(engine, /this\.stagedPlaceholders = cloneStaging\(snapshot\.stagedPlaceholders\)/, "revert restores staged placeholder rewrites");

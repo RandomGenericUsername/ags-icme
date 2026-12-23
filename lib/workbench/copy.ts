@@ -104,6 +104,21 @@ export function revertedStatus(subject: string, before: string): string {
   return `Reverted: ${subject} back to ${before}`;
 }
 
+/** Inline error when a saved style rule cannot be removed safely (BUG-011). */
+export const STYLE_RULE_NO_FALLBACK =
+  "Cannot remove this style color because the drawing has no fallback color.";
+
+/** Status after removing a style color rule (BUG-011). */
+export function styleRuleRemovedStatus(
+  style: string,
+  summary: string,
+  restored: boolean,
+): string {
+  return restored
+    ? `Removed ${summary} from the ${style} style — the drawing is back to its previous color.`
+    : `Removed ${summary} from the ${style} style.`;
+}
+
 /** The label on the panel action. */
 export const ADD_SPOT_LABEL = "Add a spot...";
 /** The label on the new-panel action. */

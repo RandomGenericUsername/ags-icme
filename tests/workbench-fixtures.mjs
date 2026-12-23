@@ -67,6 +67,8 @@ import {
   STRUCTURE_BOUNDARY,
   styleColorChangeStatus,
   styleOpacityChangeStatus,
+  styleRuleRemovedStatus,
+  STYLE_RULE_NO_FALLBACK,
   reviewChangesLabel,
   stagedStyleToast,
 } from "../lib/workbench/copy.ts";
@@ -1105,6 +1107,152 @@ await fixture("revert-apply", async () => {
     "revert status copy is wrong",
   );
   return "before→after copy covers shape/style color + opacity; reverting style color, drawing color and drawing opacity restores the exact pre-apply plan with no leftover pins/rewrites";
+});
+
+// ---- fixture 10f: Remove undoes a style apply (BUG-011) ------------------
+await fixture("style-remove-undo", async () => {
+  const names = ["full-badge", "high-badge", "medium-badge", "low-badge"];
+  const badges = () => {
+    const rows = structuredClone(LIBRARY_ROWS);
+    const workbench = new Workbench({
+      corpus: buildCorpus(rows, artFromShow(fixtureShow(rows, LIBRARY_FIXTURES))),
+      layout: SLOTS,
+      palette: FALLBACK_PALETTE,
+    });
+    const apply = (color, variant = "low-badge") => {
+      const choice = workbench.colorTokenChoice(
+        "wifi",
+        variant,
+        "dark-glass",
+        "badge",
+        color,
+        { scope: "style", shapeId: 1 },
+      );
+      const result = workbench.addPlaceholder({
+        group: "wifi",
+        variant,
+        shapeId: 1,
+        token: choice.token,
+        role: color,
+        pin: choice.pin,
+        scope: "style",
+        style: "badge",
+      });
+      return { choice, result };
+    };
+    return { workbench, apply };
+  };
+
+  // Fresh apply -> Remove: exact pre-apply template bytes, plan and render,
+  // and no unresolved/hatched shape.
+  {
+    const { workbench, apply } = badges();
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preArts = Object.fromEntries(names.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")]));
+    const preRenders = Object.fromEntries(names.map((name) => [name, workbench.render("wifi", name, "dark-glass")]));
+    const applied = apply("primary");
+    assert(applied.result.ok && applied.result.svgWrites === 4, "the style color apply did not normalize the style");
+    assert(workbench.styleMappingsOf("wifi", "badge").length === 1, "the style rule was not staged");
+    const removed = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+    assert(removed.ok && removed.restored === true, `Remove failed to undo the apply: ${JSON.stringify(removed)}`);
+    assert(JSON.stringify(workbench.writeInstructions()) === prePlan, "Remove left a different write plan than pre-apply");
+    assert(
+      names.every((name) => workbench.artFor("wifi", name, "dark-glass") === preArts[name]),
+      "Remove did not restore the exact pre-apply template bytes",
+    );
+    assert(
+      names.every((name) => workbench.render("wifi", name, "dark-glass") === preRenders[name]),
+      "Remove did not restore the previous rendered colors",
+    );
+    assert(
+      !workbench.render("wifi", "full-badge", "dark-glass").includes("icme-unresolved") &&
+        workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.surface_container_high),
+      "the restored full-badge drawing is colorless",
+    );
+    assert(workbench.styleMappingsOf("wifi", "badge").length === 0, "the style rule is still present after Remove");
+    assert(
+      !workbench.removeStylePinResult("wifi", "badge", applied.choice.token).ok,
+      "a repeated Remove was not a no-op",
+    );
+    assert(
+      styleRuleRemovedStatus("badge", "Background · surface_container_high", true) ===
+        "Removed Background · surface_container_high from the badge style — the drawing is back to its previous color.",
+      "the Remove status copy is wrong",
+    );
+  }
+
+  // A later unrelated staged edit survives Remove.
+  {
+    const { workbench, apply } = badges();
+    const preArts = Object.fromEntries(names.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")]));
+    const applied = apply("primary");
+    const later = workbench.addPlaceholder({
+      group: "wifi",
+      variant: "low-badge",
+      shapeId: 2,
+      token: "OPACITY_DIM",
+      attr: "fill-opacity",
+      value: "0.3",
+      pin: true,
+    });
+    assert(later.ok, "the later unrelated drawing edit was refused");
+    const removed = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+    const writes = workbench.writeInstructions();
+    assert(removed.ok && removed.restored === true, "Remove failed with a later edit staged");
+    assert(
+      writes.some((write) => write.kind === "placeholder" && write.variant === "low-badge" && write.token === "OPACITY_DIM") &&
+        writes.some((write) => write.kind === "pin" && write.token === "OPACITY_DIM" && write.value === "0.3") &&
+        !writes.some((write) => write.kind === "stylePin" || write.kind === "stylePinUnset" || write.token === "COLOR_PRIMARY"),
+      "Remove clobbered the later unrelated edit or left the style rule",
+    );
+    assert(
+      workbench.artFor("wifi", "low-badge", "dark-glass").includes('fill="{{COLOR_BACKGROUND}}"') &&
+        workbench.artFor("wifi", "low-badge", "dark-glass").includes('fill-opacity="{{OPACITY_DIM}}"') &&
+        workbench.artFor("wifi", "full-badge", "dark-glass") === preArts["full-badge"] &&
+        workbench.render("wifi", "low-badge", "dark-glass").includes('fill-opacity="0.3"'),
+      "the later edit's art did not survive on the restored prior template",
+    );
+  }
+
+  // Repeated apply-change then Remove restores the original pre-rule state.
+  {
+    const { workbench, apply } = badges();
+    const prePlan = JSON.stringify(workbench.writeInstructions());
+    const preArts = Object.fromEntries(names.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")]));
+    const first = apply("primary");
+    const second = apply("error");
+    assert(first.choice.token === second.choice.token && second.result.svgWrites === 0, "re-color did not edit the same rule");
+    const removed = workbench.removeStylePinResult("wifi", "badge", first.choice.token);
+    assert(removed.ok && removed.restored === true, "Remove after a repeated apply-change failed");
+    assert(
+      JSON.stringify(workbench.writeInstructions()) === prePlan &&
+        names.every((name) => workbench.artFor("wifi", name, "dark-glass") === preArts[name]) &&
+        workbench.styleMappingsOf("wifi", "badge").length === 0,
+      "Remove after a repeated apply-change did not restore the original pre-rule state",
+    );
+  }
+
+  // A saved rule has no undo record; an unresolvable generated token refuses.
+  {
+    const { workbench, apply } = badges();
+    const applied = apply("primary");
+    const saved = await workbench.save({ async apply() {} });
+    assert(saved.ok, `the style color save failed: ${saved.error}`);
+    const before = workbench.render("wifi", "full-badge", "dark-glass");
+    const refused = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+    assert(
+      !refused.ok &&
+        refused.reason === STYLE_RULE_NO_FALLBACK &&
+        workbench.writeInstructions().length === 0 &&
+        workbench.styleMappingsOf("wifi", "badge").length === 1 &&
+        workbench.render("wifi", "full-badge", "dark-glass") === before &&
+        before.includes(FALLBACK_PALETTE.primary) &&
+        !before.includes("icme-unresolved"),
+      `a saved rule with no fallback was not refused safely: ${JSON.stringify(refused)}`,
+    );
+  }
+
+  return "style apply -> Remove restores exact prior template bytes, variant pins, style state and plan; later unrelated edits survive; repeated apply-change removes to pre-rule colors; saved no-fallback rules refuse safely";
 });
 
 // ---- manifest/library helpers (REQ-019) ---------------------------------

@@ -298,7 +298,14 @@ consumers and the prepared manifest edit beside it. The retired
   only the rule (zero SVG writes); variant pins still win as per-state
   exceptions. A **Defined for the `<style>` style** section lists the rules as
   human summaries (`Background · surface_container_high`, `opacity 0.5`) with
-  Change/Remove actions; no `{{TOKEN}}` names appear in the UI or toasts.
+  Change/Remove actions; **Remove** undoes that style apply for the rule
+  (restoring the affected shapes' prior paint/placeholder and deleted variant
+  pins, so the drawing returns to its previous color instead of turning
+  colorless; later unrelated staged edits survive; repeated apply-change keeps
+  the original pre-rule record). A style rule loaded from disk/saved earlier has
+  no in-session undo record: Remove falls back safely when the token has a lower
+  mapping and otherwise refuses with an inline error rather than corrupting the
+  drawing. No `{{TOKEN}}` names appear in the UI or toasts.
   Precedence is
   `defaults < group color_mappings < style_mappings[style] < variant`.
 - **Corpus** - the groups, styles, state tables and art are the authoring

@@ -1,3 +1,24 @@
+## v0.63.4 - 2026-12-23
+
+- **Style rule Remove undoes the style apply — BUG-011.** Removing a rule in
+  **Defined for the `<style>` style** no longer leaves the drawing
+  unresolved/colorless. A style-scope apply records a targeted undo record
+  (prior template rewrites, prior style/token staging, deleted variant pins and
+  per-shape paint state); **Remove** reverses only that apply, so the affected
+  shapes return to their previous placeholder/literal paint and per-row variant
+  pins, the style rule is gone, and unrelated staged edits made afterwards
+  (another shape, another style rule) survive. Repeated apply-changes on the
+  same token keep the original pre-rule record, so Remove returns to the
+  pre-rule colors; opacity style applies undo the same way. Style rules loaded
+  from disk/saved earlier have no undo record: removal still falls back safely
+  when the token has a lower mapping, and otherwise refuses with a clear inline
+  error instead of corrupting the icon.
+- **Tests.** `tests/workbench.mjs`, the new `style-remove-undo` fixture in
+  `tests/workbench-fixtures.mjs` (30 fixtures) and
+  `tests/app-contract.test.mjs` cover exact template/pin/style restoration,
+  later unrelated edits, repeated apply-change, opacity normalization, safe
+  refusal without a fallback, and the Remove button status/error wiring.
+
 ## v0.63.3 - 2026-12-23
 
 - **Geometry-neutral hover and fixed-height status line — BUG-010.** Moving

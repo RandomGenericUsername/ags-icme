@@ -28,8 +28,10 @@ import {
   revertedStatus,
   SPOT_STATE_OWNED_WARNING,
   SPOT_STATE_UNKNOWN_WARNING,
+  STYLE_RULE_NO_FALLBACK,
   styleColorChangeStatus,
   styleOpacityChangeStatus,
+  styleRuleRemovedStatus,
   surfaceStyleActionLabel,
   surfaceStyleSummary,
 } from "../lib/workbench/copy.ts";
@@ -1911,6 +1913,427 @@ function unpinBench({ groupPin = false, variantPin = true } = {}) {
     both = error;
   }
   check("mapping argv refuses both --variant and --style", both instanceof Error, true);
+}
+
+// ---- style rule Remove undoes the style apply (BUG-011) ------------------
+const badgeNames = ["full-badge", "high-badge", "medium-badge", "low-badge"];
+const badgeBench = (rows = LIBRARY_ROWS) =>
+  new Workbench({
+    corpus: buildCorpus(structuredClone(rows), artFromShow(fixtureShow(structuredClone(rows), LIBRARY_FIXTURES))),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+const applyBadgeStyleColor = (workbench, color, variant = "low-badge", shapeId = 1) => {
+  const choice = workbench.colorTokenChoice("wifi", variant, "dark-glass", "badge", color, {
+    scope: "style",
+    shapeId,
+  });
+  return {
+    choice,
+    result: workbench.addPlaceholder({
+      group: "wifi",
+      variant,
+      shapeId,
+      token: choice.token,
+      role: color,
+      pin: choice.pin,
+      scope: "style",
+      style: "badge",
+    }),
+  };
+};
+{
+  const workbench = badgeBench();
+  const pre = {
+    plan: JSON.stringify(workbench.writeInstructions()),
+    ops: JSON.stringify(workbench.ops()),
+    count: workbench.stagedCount(),
+    arts: Object.fromEntries(badgeNames.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")])),
+    renders: Object.fromEntries(badgeNames.map((name) => [name, workbench.render("wifi", name, "dark-glass")])),
+  };
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  check("style remove setup normalizes all drawings and writes one rule", [
+    applied.result.ok,
+    applied.result.svgWrites,
+    workbench.styleMappingsOf("wifi", "badge").length,
+  ], [true, 4, 1]);
+  const removed = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+  check("Removing a style rule undoes the style apply", removed, { ok: true, restored: true });
+  check("Remove restores the exact pre-apply template bytes", badgeNames.map((name) => workbench.artFor("wifi", name, "dark-glass")), badgeNames.map((name) => pre.arts[name]));
+  check("Remove restores the exact pre-apply render and no unresolved hatch", [
+    badgeNames.every((name) => workbench.render("wifi", name, "dark-glass") === pre.renders[name]),
+    badgeNames.every((name) => !workbench.render("wifi", name, "dark-glass").includes("icme-unresolved")),
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.surface_container_high),
+  ], [true, true, true]);
+  check("Remove restores the exact pre-apply write plan and ops", [
+    JSON.stringify(workbench.writeInstructions()),
+    JSON.stringify(workbench.ops()),
+    workbench.stagedCount(),
+    workbench.styleMappingsOf("wifi", "badge"),
+  ], [pre.plan, pre.ops, pre.count, []]);
+  check("a repeated Remove is a safe no-op", workbench.removeStylePinResult("wifi", "badge", applied.choice.token), {
+    ok: false,
+    reason: "no style rule to remove",
+  });
+  check("the restored op count stays zero", workbench.stagedCount(), 0);
+}
+{
+  // A later edit to another shape (its own placeholder rewrite + pin) survives
+  // the style-rule removal.
+  const workbench = badgeBench();
+  const preArts = Object.fromEntries(badgeNames.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")]));
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const later = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 2,
+    token: "OPACITY_DIM",
+    attr: "fill-opacity",
+    value: "0.3",
+    pin: true,
+  });
+  check("a later drawing-scope edit stages", later.ok, true);
+  const removed = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+  const writes = workbench.writeInstructions();
+  check("Remove keeps a later unrelated staged rewrite", [
+    removed,
+    writes.some((write) => write.kind === "placeholder" && write.variant === "low-badge" && write.token === "OPACITY_DIM"),
+    writes.some((write) => write.kind === "pin" && write.token === "OPACITY_DIM" && write.value === "0.3"),
+    writes.some((write) => write.kind === "stylePin" || write.kind === "stylePinUnset" || write.token === "COLOR_PRIMARY"),
+  ], [{ ok: true, restored: true }, true, true, false]);
+  check("the later edit's art survives on the restored prior template", [
+    workbench.artFor("wifi", "low-badge", "dark-glass").includes('fill="{{COLOR_BACKGROUND}}"'),
+    workbench.artFor("wifi", "low-badge", "dark-glass").includes('fill-opacity="{{OPACITY_DIM}}"'),
+    workbench.artFor("wifi", "full-badge", "dark-glass") === preArts["full-badge"],
+    workbench.render("wifi", "low-badge", "dark-glass").includes(FALLBACK_PALETTE.surface_container_high),
+    workbench.render("wifi", "low-badge", "dark-glass").includes('fill-opacity="0.3"'),
+  ], [true, true, true, true, true]);
+}
+{
+  // A later style rule for another token survives too.
+  const workbench = badgeBench();
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const choice = workbench.opacityTokenChoice(
+    "wifi",
+    "low-badge",
+    "dark-glass",
+    "badge",
+    2,
+    "fill-opacity",
+    "0.4",
+    { scope: "style" },
+  );
+  const later = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 2,
+    token: choice.token,
+    attr: "fill-opacity",
+    value: "0.4",
+    pin: true,
+    scope: "style",
+    style: "badge",
+  });
+  const removed = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+  const rules = workbench.styleMappingsOf("wifi", "badge");
+  check("Remove keeps another style rule made later", [
+    later.ok,
+    removed,
+    rules.map((rule) => [rule.token, rule.value]),
+    workbench.writeInstructions().filter((write) => write.kind === "stylePin").map((write) => [write.token, write.value]),
+    workbench.writeInstructions().filter((write) => write.kind === "stylePinUnset"),
+  ], [
+    true,
+    { ok: true, restored: true },
+    [[choice.token, "0.4"]],
+    [[choice.token, "0.4"]],
+    [],
+  ]);
+  check(
+    "the restored color still renders while the later rule stays",
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.surface_container_high) &&
+      workbench.render("wifi", "full-badge", "dark-glass").includes('fill-opacity="0.4"'),
+    true,
+  );
+}
+{
+  // A prior drawing-scope staging before the style apply keeps its spec/op.
+  const workbench = badgeBench();
+  workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 2,
+    token: "OPACITY_DIM",
+    attr: "fill-opacity",
+    value: "0.3",
+    pin: true,
+  });
+  const pre = {
+    plan: JSON.stringify(workbench.writeInstructions()),
+    ops: JSON.stringify(workbench.ops()),
+    arts: Object.fromEntries(badgeNames.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")])),
+  };
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const removed = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+  check("Remove restores prior staging verbatim", [
+    removed,
+    JSON.stringify(workbench.writeInstructions()),
+    JSON.stringify(workbench.ops()),
+    badgeNames.every((name) => workbench.artFor("wifi", name, "dark-glass") === pre.arts[name]),
+  ], [{ ok: true, restored: true }, pre.plan, pre.ops, true]);
+}
+{
+  // Repeated apply-change on the same token keeps the original pre-rule undo.
+  const workbench = badgeBench();
+  const pre = {
+    plan: JSON.stringify(workbench.writeInstructions()),
+    arts: Object.fromEntries(badgeNames.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")])),
+  };
+  const first = applyBadgeStyleColor(workbench, "primary");
+  const second = applyBadgeStyleColor(workbench, "error");
+  check("a repeated style color edits the same rule with zero rewrites", [
+    first.choice.token,
+    second.choice.token,
+    second.result.svgWrites,
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+  ], [
+    first.choice.token,
+    first.choice.token,
+    0,
+    [[first.choice.token, "error"]],
+  ]);
+  const removed = workbench.removeStylePinResult("wifi", "badge", first.choice.token);
+  check("Remove after a repeated apply-change restores the original pre-rule state", [
+    removed,
+    JSON.stringify(workbench.writeInstructions()),
+    badgeNames.every((name) => workbench.artFor("wifi", name, "dark-glass") === pre.arts[name]),
+    workbench.styleMappingsOf("wifi", "badge"),
+  ], [{ ok: true, restored: true }, pre.plan, true, []]);
+}
+{
+  // A rule that already existed on disk keeps its prior value on Remove after
+  // an in-session color change (documented undo-to-prior choice).
+  const rows = structuredClone(LIBRARY_ROWS);
+  rows.wifi.styleMappings = { badge: { COLOR_BACKGROUND: "primary" } };
+  const workbench = badgeBench(rows);
+  const applied = applyBadgeStyleColor(workbench, "error");
+  check("changing a disk style rule stages one style pin", [
+    applied.result.ok,
+    applied.result.svgWrites,
+    workbench.writeInstructions(),
+  ], [
+    true,
+    0,
+    [{ kind: "stylePin", group: "wifi", style: "badge", token: "COLOR_BACKGROUND", value: "error" }],
+  ]);
+  const removed = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+  check("Remove undoes the change back to the prior disk rule", [
+    removed,
+    workbench.writeInstructions(),
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    workbench.render("wifi", "full-badge", "dark-glass").includes(FALLBACK_PALETTE.primary),
+  ], [
+    { ok: true, restored: true },
+    [],
+    [["COLOR_BACKGROUND", "primary"]],
+    true,
+  ]);
+}
+{
+  // A literal paint color normalized by the style apply returns to its exact
+  // prior value on Remove (no corruption, not a placeholder left behind).
+  const rows = structuredClone(LIBRARY_ROWS);
+  const art = artFromShow(fixtureShow(rows, LIBRARY_FIXTURES));
+  art.wifi["full-badge"].svg = art.wifi["full-badge"].svg.replace(
+    'fill="{{COLOR_BACKGROUND}}"',
+    'fill="#123456"',
+  );
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, art),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const preArt = workbench.artFor("wifi", "full-badge", "dark-glass");
+  const prePlan = JSON.stringify(workbench.writeInstructions());
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  check("style apply normalizes a literal paint", applied.result.ok && applied.result.svgWrites === 4 && !workbench.artFor("wifi", "full-badge", "dark-glass").includes("#123456"), true);
+  const removed = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+  check("Remove restores the previous literal paint exactly", [
+    removed,
+    workbench.artFor("wifi", "full-badge", "dark-glass") === preArt,
+    workbench.artFor("wifi", "full-badge", "dark-glass").includes('fill="#123456"'),
+    JSON.stringify(workbench.writeInstructions()) === prePlan,
+  ], [{ ok: true, restored: true }, true, true, true]);
+}
+{
+  // Opacity style apply normalizing old tokens/pins undoes the same way.
+  const rows = structuredClone(LIBRARY_ROWS);
+  const art = artFromShow(fixtureShow(rows, LIBRARY_FIXTURES));
+  const full = rows.wifi.variants.find((entry) => entry.name === "full-badge");
+  full.mappings = { ...(full.mappings ?? {}), OPACITY_LEGACY: "0.5" };
+  art.wifi["full-badge"].svg = art.wifi["full-badge"].svg.replace(
+    'fill-opacity="{{OPACITY_ARC_1}}"',
+    'fill-opacity="{{OPACITY_LEGACY}}"',
+  );
+  art.wifi["medium-badge"].svg = art.wifi["medium-badge"].svg.replace(
+    'fill-opacity="{{OPACITY_ARC_1}}"',
+    'fill-opacity="0.25"',
+  );
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, art),
+    layout: SLOTS,
+    palette: FALLBACK_PALETTE,
+  });
+  const pre = {
+    plan: JSON.stringify(workbench.writeInstructions()),
+    arts: Object.fromEntries(badgeNames.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")])),
+  };
+  const choice = workbench.opacityTokenChoice(
+    "wifi",
+    "low-badge",
+    "dark-glass",
+    "badge",
+    2,
+    "fill-opacity",
+    "0.75",
+    { scope: "style" },
+  );
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 2,
+    token: choice.token,
+    attr: "fill-opacity",
+    value: "0.75",
+    pin: choice.pin,
+    scope: "style",
+    style: "badge",
+  });
+  check("opacity style apply normalizes the old token, literal and pin", [
+    result.ok,
+    workbench.writeInstructions().filter((write) => write.kind === "placeholder").map((write) => write.variant).sort(),
+    workbench.writeInstructions().filter((write) => write.kind === "pinUnset").map((write) => [write.variant, write.token]),
+  ], [true, ["full-badge", "medium-badge"], [["full-badge", "OPACITY_LEGACY"]]]);
+  const removed = workbench.removeStylePinResult("wifi", "badge", choice.token);
+  check("Remove undoes an opacity style apply exactly", [
+    removed,
+    JSON.stringify(workbench.writeInstructions()),
+    badgeNames.every((name) => workbench.artFor("wifi", name, "dark-glass") === pre.arts[name]),
+    workbench.styleMappingsOf("wifi", "badge"),
+    workbench.render("wifi", "full-badge", "dark-glass").includes('fill-opacity="0.5"'),
+    workbench.render("wifi", "medium-badge", "dark-glass").includes('fill-opacity="0.25"'),
+  ], [{ ok: true, restored: true }, pre.plan, true, [], true, true]);
+}
+{
+  // A new opacity attribute added across the style (stroke-opacity) is removed.
+  const workbench = badgeBench();
+  const pre = {
+    plan: JSON.stringify(workbench.writeInstructions()),
+    arts: Object.fromEntries(badgeNames.map((name) => [name, workbench.artFor("wifi", name, "dark-glass")])),
+  };
+  const choice = workbench.opacityTokenChoice(
+    "wifi",
+    "low-badge",
+    "dark-glass",
+    "badge",
+    2,
+    "stroke-opacity",
+    "0.4",
+    { scope: "style" },
+  );
+  const result = workbench.addPlaceholder({
+    group: "wifi",
+    variant: "low-badge",
+    shapeId: 2,
+    token: choice.token,
+    attr: "stroke-opacity",
+    value: "0.4",
+    pin: true,
+    scope: "style",
+    style: "badge",
+  });
+  const removed = workbench.removeStylePinResult("wifi", "badge", choice.token);
+  check("Remove undoes an opacity style apply that added an attribute", [
+    result.ok,
+    result.svgWrites,
+    removed,
+    JSON.stringify(workbench.writeInstructions()),
+    badgeNames.every((name) => workbench.artFor("wifi", name, "dark-glass") === pre.arts[name]),
+    workbench.styleMappingsOf("wifi", "badge"),
+  ], [
+    true,
+    4,
+    { ok: true, restored: true },
+    pre.plan,
+    true,
+    [],
+  ]);
+}
+{
+  // A saved rule has no undo record and the generated token has no fallback:
+  // removal refuses safely instead of leaving the drawing unresolved.
+  const workbench = badgeBench();
+  const applied = applyBadgeStyleColor(workbench, "primary");
+  const saved = await workbench.save({ async apply() {} });
+  check("saved style color commits and clears staging", [
+    saved.ok,
+    workbench.writeInstructions(),
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+  ], [true, [], [[applied.choice.token, "primary"]]]);
+  const beforeRender = workbench.render("wifi", "full-badge", "dark-glass");
+  const refused = workbench.removeStylePinResult("wifi", "badge", applied.choice.token);
+  check("removing a saved rule with no fallback refuses safely", [
+    refused,
+    workbench.writeInstructions(),
+    workbench.styleMappingsOf("wifi", "badge").map((rule) => [rule.token, rule.value]),
+    workbench.render("wifi", "full-badge", "dark-glass") === beforeRender,
+    beforeRender.includes(FALLBACK_PALETTE.primary) && !beforeRender.includes("icme-unresolved"),
+  ], [
+    { ok: false, reason: STYLE_RULE_NO_FALLBACK },
+    [],
+    [[applied.choice.token, "primary"]],
+    true,
+    true,
+  ]);
+  check("the refusal repeats without mutating staging", workbench.removeStylePinResult("wifi", "badge", applied.choice.token), {
+    ok: false,
+    reason: STYLE_RULE_NO_FALLBACK,
+  });
+}
+{
+  // A saved/loaded rule with a lower group fallback still unsets plainly.
+  const rows = structuredClone(ROWS);
+  rows.network.styleMappings = { default: { OPACITY_ARC_4: "0.75" } };
+  const workbench = new Workbench({
+    corpus: buildCorpus(rows, artFromShow(fixtureShow(rows))),
+    layout: SLOTS,
+  });
+  const removed = workbench.removeStylePinResult("network", "default", "OPACITY_ARC_4");
+  const rendered = workbench.render("network", "wifi-low-default", "wallpaper");
+  check("removing a saved rule with a fallback stages the plain unset", [
+    removed,
+    workbench.writeInstructions(),
+    !rendered.includes("icme-unresolved") && rendered.includes('fill-opacity="1"'),
+  ], [
+    { ok: true, restored: false },
+    [{ kind: "stylePinUnset", group: "network", style: "default", token: "OPACITY_ARC_4" }],
+    true,
+  ]);
+}
+{
+  check(
+    "style Remove copy reports restored and safe-removal status",
+    [
+      styleRuleRemovedStatus("badge", "Background · surface_container_high", true),
+      styleRuleRemovedStatus("badge", "Background · surface_container_high", false),
+      STYLE_RULE_NO_FALLBACK,
+    ],
+    [
+      "Removed Background · surface_container_high from the badge style — the drawing is back to its previous color.",
+      "Removed Background · surface_container_high from the badge style.",
+      "Cannot remove this style color because the drawing has no fallback color.",
+    ],
+  );
 }
 
 // ---- immediate apply editor flows (REQ-030) ------------------------------
