@@ -55,6 +55,7 @@
 - [BUG-011-style-remove-undo/ticket.md](./BUG-011-style-remove-undo/ticket.md) — Removing a style color rule leaves the drawing colorless instead of restoring its previous color | `done` | severity: high | tag: v0.63.4 | links: worktree .worktrees/BUG-011/, branch ticket/BUG-011-style-remove-undo
 - [BUG-012-right-pane-scroll-reset/ticket.md](./BUG-012-right-pane-scroll-reset/ticket.md) — Clicking a shape or color in the icon page Colors editor scrolls the right pane back to the top | `done` | severity: medium | tag: v0.63.5 | links: worktree .worktrees/BUG-012/, branch ticket/BUG-012-right-pane-scroll-reset
 - [BUG-013-icon-scroll-state-style/ticket.md](./BUG-013-icon-scroll-state-style/ticket.md) — Clicking state/style/drawing cells on the icon page scrolls the right pane back to the top | `done` | severity: medium | tag: v0.63.6 | links: worktree .worktrees/BUG-013/, branch ticket/BUG-013-icon-scroll-state-style
+- [BUG-014-drawing-scope-preserves-style-pins/ticket.md](./BUG-014-drawing-scope-preserves-style-pins/ticket.md) — Editing a single drawing at This drawing scope wipes staged style color rules | `in-progress` | severity: high | links: worktree .worktrees/BUG-014/, branch ticket/BUG-014-drawing-scope-preserves-style-pins
 
 ## Ops tasks
 
