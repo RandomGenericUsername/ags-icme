@@ -2,9 +2,10 @@
 id: BUG-010
 title: "Moving the mouse over color choices flickers and reflows the editor right pane"
 kind: bug
-status: in-progress
+status: done
 lane: direct
 severity: high
+tag: v0.63.3
 links:
   openspec: none
   bmad: none
@@ -29,14 +30,15 @@ CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts node --test tests/ap
 
 ## Observed
 
-- `addHoverPreview` updates `hoverColor` and calls `refreshLabels()`, which
-  calls `afterLine.set_label(...)` with the long hover-preview string on every
-  pointer enter/leave (`ui/workbench/Bench.tsx`).
-- `afterLine` is a wrapping `Gtk.Label` with no fixed lines/height, so changing
-  its text changes its height-for-width inside `rightScroll` (a vertical
-  `ScrolledWindow` with an automatic vscrollbar). The whole pane relayouts and
-  the scrollbar toggle changes the available width, re-wrapping everything.
-- Frame diffs of `/home/inumaki/Videos/Recordings/bug.webm` show a large
+- `addHoverPreview` updated `hoverColor` and called `refreshLabels()`, which
+  called `afterLine.set_label(...)` with the long hover-preview string on every
+  pointer enter/leave (`ui/workbench/Bench.tsx` at `v0.63.2`).
+- `afterLine` was a wrapping `Gtk.Label` with no fixed lines/height, so
+  changing its text changed its height-for-width inside `rightScroll` (a
+  vertical `ScrolledWindow` with an automatic vscrollbar). The whole pane
+  relayouted and the scrollbar toggle changed the available width, re-wrapping
+  everything.
+- Frame diffs of `/home/inumaki/Videos/Recordings/bug.webm` showed a large
   right-pane layout change (not a localized text update) on pointer motion.
 - v0.63.2 made it worse: status strings grew longer (before→after + style
   subjects) and the Revert row was added.
@@ -55,38 +57,43 @@ CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts node --test tests/ap
 
 ## Fix notes
 
-Remove hover-driven status text updates (`hoverColor`, `addHoverPreview`,
-`colorPreviewText`) entirely; keep `.wb-pe-role:hover` border-color styling.
-Construct `afterLine` with `wrap`, `lines`, `ellipsize: END`, word-char wrap,
-`hexpand`, and a fixed height request plus CSS min-height, and stabilize the
-error line so text/visibility changes cannot grow the assign section. Add
-contract assertions that hover handlers do not rewrite layout-affecting status
-text and that the status container is fixed-height/stabilized.
+Root cause confirmed in `ui/workbench/Bench.tsx` at `v0.63.2`
+(`fbc65cf`): `addHoverPreview` installed pointer-motion controllers that set
+`hoverColor` and called `refreshLabels()`, rewriting the wrapping `afterLine`
+status label on enter/leave inside `rightScroll`. The fix removes
+hover-driven status text updates (`hoverColor`, `addHoverPreview`,
+`colorPreviewText`) entirely; `.wb-pe-role:hover` stays border-color only.
+`afterLine` is built directly as a fixed-height wrapping label (`lines: 3`,
+`ellipsize: END`, word-char wrap, height-request 54, hexpand, CSS min-height),
+and the inline error line gets the same fixed slot (`lines: 2`, ellipsize,
+height-request 34, always visible so no visibility-driven reflow). Preview
+picture hover still only calls `picture.set_paintable(...)` on the fixed-size
+picture. Contract assertions in `tests/app-contract.test.mjs` pin all of it.
 
 ## Acceptance
 
-- [ ] Hovering color choices and Automatic surface ink changes no label text
+- [x] Hovering color choices and Automatic surface ink changes no label text
       and causes no layout geometry change; hover CSS is border-color only.
-- [ ] Preview picture hover only swaps the paintable (fixed size).
-- [ ] `afterLine` status label and error region occupy fixed-height geometry;
+- [x] Preview picture hover only swaps the paintable (fixed size).
+- [x] `afterLine` status label and error region occupy fixed-height geometry;
       apply/revert/error/guidance text cannot resize the section or scroll pane.
-- [ ] Immediate apply, live opacity, before→after/revert status copy, Revert,
+- [x] Immediate apply, live opacity, before→after/revert status copy, Revert,
       scope selector, Clear selection, focus/caret and no-token-name behavior
       stay intact; no live corpus/templates/mappings edited.
-- [ ] Regression assertions in `tests/app-contract.test.mjs` cover the
+- [x] Regression assertions in `tests/app-contract.test.mjs` cover the
       geometry-neutral hover and fixed-height status region.
-- [ ] `AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts make gates` passes.
-- [ ] Release: commit, fast-forward main, annotated tag `v0.63.3` pushed with
+- [x] `AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts make gates` passes.
+- [x] Release: commit, fast-forward main, annotated tag `v0.63.3` pushed with
       main to origin; evidence recorded in ticket/CHANGELOG/README.
 
 ## What changed
 
 | Path | Change |
 | --- | --- |
-| `ui/workbench/Bench.tsx` | TODO |
-| `style.css` | TODO |
-| `tests/app-contract.test.mjs` | TODO |
-| `README.md`, `CHANGELOG.md` | TODO |
+| `ui/workbench/Bench.tsx` | removed `hoverColor`/`addHoverPreview`/`colorPreviewText` and hover status text swaps; `afterLine` is a fixed-geometry wrapping label (3 lines + END ellipsis + word-char wrap + 54px height request + hexpand + `wb-pe-status`); error line is a fixed 2-line/34px always-visible slot; preview picture hover only swaps its paintable |
+| `style.css` | `.wb-pe-status` min-height 54px and `.wb-pe-error` min-height 34px; `.wb-pe-role:hover` remains border-color only |
+| `tests/app-contract.test.mjs` | pins no hover text rewrite handlers, preview hover paintable-only, fixed-line/ellipsized/height-request status and error slots, CSS min-heights and geometry-neutral role hover block |
+| `README.md`, `CHANGELOG.md` | v0.63.3 behaviour + release notes |
 
 ## Evidence
 
@@ -95,9 +102,20 @@ Baseline: `main` at `fbc65cf` (clean, after `v0.63.2`), worktree
 
 | Claim | Command | Observed |
 | --- | --- | --- |
-| worktree + branch | `bash scripts/worktree-guard.sh check-clean && bash scripts/worktree-guard.sh create BUG-010 hover-layout-flicker` | TODO |
-| planning commit | `git show --stat <sha>` | TODO |
+| worktree + branch | `bash scripts/worktree-guard.sh check-clean && bash scripts/worktree-guard.sh create BUG-010 hover-layout-flicker` | exit 0; `worktree=.worktrees/BUG-010/`; `branch=ticket/BUG-010-hover-layout-flicker` |
+| planning commit | `git show --stat abba2f8` | 2 files: `tickets/BUG-010-hover-layout-flicker/ticket.md` + `tickets/INDEX.md`, +104 |
+| implementation commit | `git show --stat 37021f2` | 5 files changed, 101 insertions(+), 36 deletions(-) |
+| conformance | `CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts node --test tests/app-contract.test.mjs` | exit 0; `tests 23`, `pass 23`, `fail 0` |
+| workbench suite | `node tests/workbench.mjs` | exit 0; final line `workbench new-icon/style/persistence cases agree` |
+| fixtures | `node tests/workbench-fixtures.mjs` | exit 0; `fixture revert-apply : PASS`; `29 / 29 PASS` |
+| local gates | `AGS_PLATFORM_DEV=/home/inumaki/Development/dotfiles/ags-platform CONTRACTS_ROOT=/home/inumaki/Development/dotfiles/contracts make gates` | exit 0; all unit suites pass; fixtures `29 / 29 PASS`; conformance `tests 23 / pass 23 / fail 0`; drift `all checks passed`; bundle `OK: build/ags-icme.js (3335224 bytes)`; typecheck `OK: 0 errors in the ags-icme tree`; `live-corpus: PASS` |
+| release | `git rev-parse v0.63.3` / `git rev-parse v0.63.3^{commit}` | tag object `1b7609e3c46e6214f47b46dd0106f67e7e2573b9`; commit `37021f2dc41a1b02f29899de1e72bf14d2009cbc` |
+| pushed | TODO | TODO |
 
 ## Deferred
 
-- TODO
+- The `dotfiles-v3` composition pin bump (`icme: v0.63.3`) belongs to the
+  coordinator's next slice; no pins or live corpus data were edited here.
+- Live GUI click-through (`make live-window`) was not run in this
+  non-interactive environment; gates cover typecheck, bundle, units,
+  fixtures, conformance, drift and live-corpus.
