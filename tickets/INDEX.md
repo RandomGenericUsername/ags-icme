@@ -38,7 +38,7 @@
 - [REQ-028-persistent-edit-target/ticket.md](./REQ-028-persistent-edit-target/ticket.md) — Persist the edit target so the bench edits the repo checkout, not the spine | `done` | tag: v0.18.10 | links: worktree .worktrees/REQ-028/, branch ticket/REQ-028-persistent-edit-target
 - [REQ-029-style-level-colors/ticket.md](./REQ-029-style-level-colors/ticket.md) — Persist style-level color mappings and apply colors across a style | `done` | tag: v0.63.0 | links: worktree .worktrees/REQ-029/, branch ticket/REQ-029-style-level-colors
 - [REQ-030-immediate-apply-color-opacity/ticket.md](./REQ-030-immediate-apply-color-opacity/ticket.md) — Apply colors and opacity immediately in the workbench editor | `done` | tag: v0.63.1 | links: worktree .worktrees/REQ-030/, branch ticket/REQ-030-immediate-apply-color-opacity
-- [REQ-031-before-after-revert/ticket.md](./REQ-031-before-after-revert/ticket.md) — Show before-to-after transitions and a per-change Revert in the immediate-apply editor | `in-progress` | links: worktree .worktrees/REQ-031/, branch ticket/REQ-031-before-after-revert
+- [REQ-031-before-after-revert/ticket.md](./REQ-031-before-after-revert/ticket.md) — Show before-to-after transitions and a per-change Revert in the immediate-apply editor | `done` | tag: v0.63.2 | links: worktree .worktrees/REQ-031/, branch ticket/REQ-031-before-after-revert
 
 ## Bugs
 
