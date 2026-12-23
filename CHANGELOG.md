@@ -1,3 +1,20 @@
+## v0.63.5 - 2026-12-23
+
+- **Right-pane scroll preservation — BUG-012.** Clicking a shape in the preview
+  or shapes list, clicking a palette color or Automatic surface ink, typing
+  opacity live, switching the Color/Opacity tab or Apply-to scope, and style
+  Change/Remove no longer jump the right pane back to the top. `renderPane()`
+  captures the vertical adjustment value before rebuilding, restores it only
+  when the pane identity (New icon / icon group+style+effective state / place
+  slot) is unchanged, and waits for GTK layout (adjustment `changed` + idle
+  fallback) before clamping the target to the new maximum. Navigating to a
+  different icon, drawing/state/style, place or New icon keeps starting at the
+  top. Immediate apply, Revert, style-rule Remove undo, focus/caret restore,
+  geometry-neutral hover/fixed status slots and no-token-name UI are unchanged.
+- **Tests.** `tests/app-contract.test.mjs` pins the pane-identity rule, capture
+  before `clearHost(right)`, post-layout clamped restoration, different-pane
+  reset, and the shape-click/palette-color in-place paths.
+
 ## v0.63.4 - 2026-12-23
 
 - **Style rule Remove undoes the style apply — BUG-011.** Removing a rule in

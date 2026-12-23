@@ -847,6 +847,86 @@ test("the workbench fills the window and scrolls the right pane and drawer", () 
   assert.match(css, /\.wb-drawer-scroll\b/, "the capped drawer scroller is styled");
 });
 
+test("the right pane preserves scroll across in-place rebuilds and resets on navigation", () => {
+  const bench = stripComments(readText("ui", "workbench", "Bench.tsx"));
+
+  assert.match(bench, /const rightScroll = new Gtk\.ScrolledWindow\(/, "the right pane has its own scroller");
+  assert.match(bench, /rightScroll\.set_child\(right\)/, "the pane host is the scrolled child");
+  assert.match(bench, /function renderAll\(\): void \{[\s\S]*?renderPane\(\);/, "every rebuild goes through renderPane");
+  assert.equal((bench.match(/clearHost\(right\)/g) ?? []).length, 1, "only renderPane clears the right pane");
+
+  // Pane identity: New icon, icon (group + normalized style/state), or place
+  // slot. In-place edits leave it unchanged; navigation changes it.
+  assert.match(bench, /function rightPaneIdentity\(\): string \{/, "the pane has a documented identity helper");
+  assert.match(bench, /if \(newIconOpen\) return "new-icon";/, "New icon is its own pane identity");
+  assert.match(bench, /engine\.stylesOf\(groupId\)/, "icon identity uses the normalized style");
+  assert.match(bench, /engine\.stateKeys\(groupId\)/, "icon identity uses the effective state");
+  assert.match(bench, /return `icon\|\$\{groupId\}\|\$\{style\}\|\$\{state\}`;/, "icon identity names group/style/state");
+  assert.match(
+    bench,
+    /`place\|\$\{slot\.consumer\}\|\$\{slot\.panel\}\|\$\{slot\.id\}`/,
+    "place identity names consumer/panel/slot",
+  );
+  assert.match(bench, /selectedStyle = style[\s\S]*?selectedState = state[\s\S]*?renderAll\(\)/, "selectIcon changes identity (resets to top)");
+  assert.match(bench, /selectedState = candidate;[\s\S]*?renderAll\(\)/, "state pill switches identity");
+
+  // renderPane captures the adjustment position before clearHost and only
+  // restores it when the identity is unchanged; a navigation resets to top.
+  assert.match(
+    bench,
+    /function renderPane\(\): void \{[\s\S]*?const identity = rightPaneIdentity\(\);[\s\S]*?const samePane = identity === rightPaneKey;[\s\S]*?const adjustment = rightScroll\.get_vadjustment\(\);[\s\S]*?const previousScroll =[\s\S]*?clearHost\(right\);/,
+    "renderPane captures identity and scroll before clearing the host",
+  );
+  assert.match(
+    bench,
+    /clearHost\(right\);[\s\S]*?right\.append\([\s\S]*?rightPaneKey = identity;[\s\S]*?samePane && previousScroll > 0\) restoreRightScrollAfterLayout\(previousScroll\);[\s\S]*?else if \(!samePane\) postAdjustment\.set_value\(postAdjustment\.get_lower\(\)\);/,
+    "renderPane restores same-pane scroll after append and resets other panes",
+  );
+
+  // Restoration waits for GTK layout to publish the new range and clamps to
+  // the new maximum (setting value before allocation would clamp to 0).
+  assert.match(
+    bench,
+    /function restoreRightScrollAfterLayout\(target: number\): void \{/,
+    "scroll restoration has a named post-layout helper",
+  );
+  assert.match(
+    bench,
+    /adjustment\.connect\("changed", \(\) => apply\(false\)\)/,
+    "restoration listens for the new adjustment range",
+  );
+  assert.match(
+    bench,
+    /GLib\.idle_add\(GLib\.PRIORITY_DEFAULT_IDLE,[\s\S]*?apply\(true\)/,
+    "restoration settles on a post-layout idle fallback",
+  );
+  assert.match(bench, /if \(!final && max <= lower\) return;/, "restoration ignores the empty cleared range");
+  assert.match(
+    bench,
+    /Math\.max\(lower, adjustment\.get_upper\(\) - adjustment\.get_page_size\(\)\)/,
+    "restoration clamps to upper - page_size",
+  );
+  assert.match(bench, /adjustment\.set_value\(Math\.min\(target, max\)\)/, "restoration sets the clamped target");
+
+  // The shape-click and palette-color paths rebuild through renderAll(), so
+  // they inherit the preserving renderPane() path instead of clearing right.
+  assert.match(
+    bench,
+    /shapeSelection = next;\s*addError = "";\s*renderAll\(\);/,
+    "preview shape click selects and rebuilds in place",
+  );
+  assert.match(
+    bench,
+    /shapeSelection = shape\.id;\s*addError = "";\s*renderAll\(\);/,
+    "shapes-list click selects and rebuilds in place",
+  );
+  assert.match(
+    bench,
+    /chooseColor = \(color: string\) => \{[\s\S]*?renderAll\(\);/,
+    "palette color click applies and rebuilds in place",
+  );
+});
+
 test("no user-facing workbench string carries developer jargon", () => {
   const banned = /phase 2|deferred|descriptive-only|honest structure note|HONEST_STRUCTURE_NOTE/i;
   for (const [name, source] of [

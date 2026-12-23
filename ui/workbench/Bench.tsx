@@ -427,6 +427,9 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
   /** Live-opacity typing: restore the entry caret across an idle rebuild. */
   let pendingTypingCaret: number | null = null;
   let typingRenderQueued = false;
+  /** Right-pane identity + pending vertical scroll restore across rebuilds. */
+  let rightPaneKey: string | null = null;
+  let pendingRightScroll: { changedId: number; value: number } | null = null;
   /** Offscreen ID-buffer pixbufs keyed by the raw template bytes. */
   const shapeIdCache = new Map<string, GdkPixbuf.Pixbuf | null>();
   /**
@@ -3516,11 +3519,95 @@ export function BenchView(props: WorkbenchProps): Gtk.Widget {
     return section;
   }
 
+  /**
+   * Identity of the right pane's current content. In-place edits (shape
+   * selection, palette color click, live opacity, scope/tab switch, style
+   * Change/Remove) keep it unchanged so renderPane() preserves the scroll
+   * offset. Navigating to another icon, drawing (state/style), place or New
+   * icon changes it and starts the fresh pane at the top.
+   */
+  function rightPaneIdentity(): string {
+    if (newIconOpen) return "new-icon";
+    if (selectedGroup !== null) {
+      const groupId = selectedGroup;
+      const styles = engine.stylesOf(groupId);
+      const style = styles.includes(selectedStyle) ? selectedStyle : (styles[0] ?? "default");
+      const states = engine.stateKeys(groupId);
+      const state =
+        selectedState !== null && states.includes(selectedState) ? selectedState : (states[0] ?? "");
+      return `icon|${groupId}|${style}|${state}`;
+    }
+    const slot = selectedSlot;
+    return slot === null
+      ? "place|none"
+      : `place|${slot.consumer}|${slot.panel}|${slot.id}`;
+  }
+
+  function cancelPendingRightScroll(): void {
+    if (pendingRightScroll === null) return;
+    const adjustment = rightScroll.get_vadjustment();
+    if (adjustment !== null) {
+      try {
+        adjustment.disconnect(pendingRightScroll.changedId);
+      } catch {
+        // The adjustment can already be disposed while the view tears down.
+      }
+    }
+    pendingRightScroll = null;
+  }
+
+  /**
+   * Restore the captured right-pane scroll after the replacement child is
+   * laid out: the `changed` signal fires once GTK publishes the new upper
+   * bound, and the post-layout idle settles short panes/clamps the target.
+   * A naive synchronous set_value before allocation would clamp to 0.
+   */
+  function restoreRightScrollAfterLayout(target: number): void {
+    cancelPendingRightScroll();
+    if (target <= 0) return;
+    const adjustment = rightScroll.get_vadjustment();
+    if (adjustment === null) return;
+    let changedId = 0;
+    let settled = false;
+    const apply = (final: boolean): void => {
+      if (settled || pendingRightScroll?.changedId !== changedId) return;
+      const lower = adjustment.get_lower();
+      const max = Math.max(lower, adjustment.get_upper() - adjustment.get_page_size());
+      if (!final && max <= lower) return;
+      adjustment.set_value(Math.min(target, max));
+      if (final) {
+        settled = true;
+        adjustment.disconnect(changedId);
+        pendingRightScroll = null;
+      }
+    };
+    changedId = adjustment.connect("changed", () => apply(false));
+    pendingRightScroll = { changedId, value: target };
+    GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+      apply(true);
+      return false;
+    });
+  }
+
   function renderPane(): void {
+    const identity = rightPaneIdentity();
+    const samePane = identity === rightPaneKey;
+    const adjustment = rightScroll.get_vadjustment();
+    const previousScroll =
+      samePane && adjustment !== null
+        ? (pendingRightScroll?.value ?? adjustment.get_value())
+        : 0;
+    cancelPendingRightScroll();
     clearHost(right);
     if (newIconOpen) right.append(newIconPane());
     else if (selectedGroup !== null) right.append(iconPane());
     else right.append(placePane());
+    rightPaneKey = identity;
+    const postAdjustment = rightScroll.get_vadjustment();
+    if (postAdjustment !== null) {
+      if (samePane && previousScroll > 0) restoreRightScrollAfterLayout(previousScroll);
+      else if (!samePane) postAdjustment.set_value(postAdjustment.get_lower());
+    }
     const notice = props.notice();
     status.set_label(
       notice !== null
